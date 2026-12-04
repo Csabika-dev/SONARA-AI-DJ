@@ -164,3 +164,11 @@ test/              node:test suites, one file per area
 ```
 
 Plain JavaScript ES modules, no build step. Runtime dependencies: `@anthropic-ai/sdk` and `zod`, server only.
+
+## License
+
+Copyright (C) 2026 SONARA contributors.
+
+SONARA is free software under the **GNU General Public License v3.0** ([LICENSE](LICENSE)): you can use, change and share it, and anyone who shares a changed copy, for free or paid, has to publish their source code under the same license.
+
+YouTube, YouTube Music and the music you play are owned by their respective rights holders; SONARA does not include or redistribute any music.

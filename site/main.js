@@ -15,7 +15,7 @@ const CONFIG = {
   EXTENSION_URL: '', // TODO: Chrome Web Store listing; default: the extension/ folder in the repo
   ROADMAP_URL: '', // TODO: public roadmap / project board
   CONTRIBUTING_URL: '', // default: REPO_URL + '/blob/<branch>/CONTRIBUTING.md' — only once that file exists
-  LICENSE_NAME: '', // TODO: e.g. 'MIT' once a LICENSE file is added
+  LICENSE_NAME: 'GPL-3.0', // same license as BeamMP EasyServer (LICENSE in the repo root)
   LICENSE_URL: '', // default: REPO_URL + '/blob/<branch>/LICENSE' when LICENSE_NAME is set
   VERSION: '0.1.0', // keep in sync with package.json
 };

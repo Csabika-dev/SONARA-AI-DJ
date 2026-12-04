@@ -2,6 +2,7 @@
   "name": "sonara",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "description": "SONARA, an autonomous AI DJ: desktop web app, local Node server and Android remote.",
   "scripts": {
