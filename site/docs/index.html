@@ -46,7 +46,7 @@
           <li><a href="#install">1. Install</a></li>
           <li><a href="#run">2. Run</a></li>
           <li><a href="#music">3. Add your music</a></li>
-          <li><a href="#claude">4. Claude (optional)</a></li>
+          <li><a href="#ai">4. AI planning (optional)</a></li>
         </ul>
       </div>
       <div class="group">
@@ -80,7 +80,7 @@
           <li><strong>Node.js 22 or newer.</strong></li>
           <li><strong>A modern browser:</strong> Chrome, Edge or Firefox. Full mixing on YouTube Music (<a href="#capture">capture mode</a>) needs <strong>Chrome or Chromium 116+</strong>, and choosing the <a href="#output">output device</a> needs Chrome or Edge.</li>
           <li><strong>Music:</strong> a folder of MP3, FLAC, WAV, OGG, M4A, AAC or Opus files, and/or YouTube Music.</li>
-          <li><em>Optional:</em> an Android phone on the same Wi-Fi, an Anthropic API key for Claude mood planning, a YouTube Data API key.</li>
+          <li><em>Optional:</em> an Android phone on the same Wi-Fi; for AI mood planning a free local model (Ollama or LM Studio), the Claude desktop app or Claude Code, or an Anthropic API key; a YouTube Data API key.</li>
         </ul>
       </section>
 
@@ -123,7 +123,7 @@ npm install</code></pre>
         <p>No Git? Download the ZIP from the repository page instead. It unpacks to a folder named <code>SONARA-AI-DJ-main</code>: open a terminal there and run <code>npm install</code>.</p>
         <div class="callout">
           <span class="callout-title">Info</span>
-          <p>The only runtime dependencies are the Anthropic SDK and zod. There's no build step.</p>
+          <p>The only runtime dependencies are the Anthropic SDK, the MCP SDK (for the Claude app) and zod. There's no build step.</p>
         </div>
       </section>
 
@@ -161,9 +161,79 @@ npm install</code></pre>
         </div>
       </section>
 
-      <section aria-labelledby="claude">
-        <h2 id="claude"><span class="num">4</span>Claude mood planning (optional)</h2>
-        <p>With a Claude API key, SONARA asks Claude to turn your mood, or the vibe you typed, into a journey. Without one, it uses its built-in parser. Set the key before <code>npm start</code>:</p>
+      <section aria-labelledby="ai">
+        <h2 id="ai"><span class="num">4</span>AI mood planning (optional, can be free)</h2>
+        <p>A journey is a plan of genres, tempo and energy over the set. There are two places an AI can make one, none of them required:</p>
+        <ul>
+          <li><strong>In SONARA</strong>, when you type a vibe into <strong>Describe a vibe</strong>: <a href="#local-ai"><strong>local AI</strong></a> (Ollama or LM Studio on your own computer; free, private, no account) or <a href="#claude"><strong>a Claude API key</strong></a> (paid per use). Pick which in <strong>Settings → AI planner</strong>. Without either, SONARA uses its built-in parser, and any AI failure falls back to it silently, so the music never waits.</li>
+          <li><strong>In the Claude app</strong>: you ask Claude in <a href="#claude-app">Claude Desktop or Claude Code</a> to design the set, and it hands the plan to SONARA over MCP, using your normal Claude plan. No API key. This doesn't change SONARA's own Describe a vibe box, which never uses the Claude app.</li>
+        </ul>
+
+        <h3 id="local-ai"><span class="num">4.1</span>Free local AI (Ollama or LM Studio)</h3>
+        <details class="os-branch" open>
+          <summary>4.1.a Ollama</summary>
+          <div class="body">
+            <p>Install Ollama from ollama.com, then download a model (any 7-14B instruct model works):</p>
+<pre><code>ollama pull qwen3:8b</code></pre>
+            <p>Ollama serves on port 11434 automatically.</p>
+          </div>
+        </details>
+        <details class="os-branch">
+          <summary>4.1.b LM Studio</summary>
+          <div class="body">
+            <p>Download a model in LM Studio, then <strong>Developer → Start server</strong> (port 1234).</p>
+          </div>
+        </details>
+        <p>In SONARA's <strong>Settings → AI planner</strong>, choose <strong>Auto (recommended)</strong> or <strong>Local AI (free, on this PC)</strong>, press <strong>Refresh</strong> and pick a model (or leave it on Automatic). <strong>Test</strong> plans a sample vibe and shows how long it took. The first request can take 10-60 s while the model loads. In Auto, a described vibe goes to local AI first; the mood presets stay instant. A plan gets at most 140 s in total (Claude, if configured, only gets the time the local model left), then SONARA uses its built-in planner.</p>
+        <div class="callout">
+          <span class="callout-title">Privacy</span>
+          <p>Local AI runs on your computer: nothing leaves it. SONARA only ever talks to models on <code>127.0.0.1</code> / <code>localhost</code>. Ollama "cloud" models (names ending in <code>-cloud</code>) run on ollama.com instead: SONARA labels them "(cloud)" and never picks one automatically.</p>
+        </div>
+
+        <h3 id="claude-app"><span class="num">4.2</span>Control SONARA from the Claude app (MCP)</h3>
+        <p>Claude Desktop or Claude Code can read what's playing and drive SONARA: start and stop, skip, change the vibe, set intensity, volume and sound, queue specific songs, and design a whole journey itself that SONARA then picks, beat-matches and mixes. It uses your Claude subscription's normal limits; no API key.</p>
+        <p>Before you connect Claude:</p>
+        <ol>
+          <li>Use <strong>Node.js 22 or newer</strong>, and run <code>npm install</code> in the Sonara folder (again after every update: the MCP server needs a package that <code>npm start</code> doesn't).</li>
+          <li>Start SONARA (<code>npm start</code>), open <code>http://localhost:4870</code> in your browser (the DJ runs in that page) and <strong>click anywhere in the SONARA page once</strong>. Browsers only play sound after a click on the page; until then Claude can start a set but you won't hear it, and Claude tells you to click.</li>
+        </ol>
+        <p>The Claude app starts SONARA's MCP server (<code>server/mcp.js</code>) on its own; replace the example path with the folder you installed SONARA in. If Claude can't find <code>node</code>, put the full path to it in <code>command</code> instead (for example <code>"command": "C:\\Program Files\\nodejs\\node.exe"</code> on Windows; <code>which node</code> shows it on macOS).</p>
+        <details class="os-branch" open>
+          <summary>4.2.a Claude Desktop</summary>
+          <div class="body">
+            <p>In Claude Desktop open <strong>Settings → Developer → Edit Config</strong>, or edit the file directly: <code>%APPDATA%\Claude\claude_desktop_config.json</code> on Windows, <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> on macOS. Add:</p>
+<pre><code>{
+  "mcpServers": {
+    "sonara": {
+      "command": "node",
+      "args": ["C:\\path\\to\\Sonara\\server\\mcp.js"],
+      "env": { "SONARA_URL": "http://127.0.0.1:4870" }
+    }
+  }
+}</code></pre>
+            <p>On macOS use a path like <code>/path/to/Sonara/server/mcp.js</code>. Keep the double backslashes on Windows. Then fully quit Claude Desktop (also from the tray / menu bar) and open it again.</p>
+          </div>
+        </details>
+        <details class="os-branch">
+          <summary>4.2.b Claude Code</summary>
+          <div class="body">
+<pre><code>claude mcp add sonara --scope user -e SONARA_URL=http://127.0.0.1:4870 -- node /path/to/Sonara/server/mcp.js</code></pre>
+            <p>On Windows: <code>-- node C:\path\to\Sonara\server\mcp.js</code>. Check it with <code>claude mcp list</code>.</p>
+          </div>
+        </details>
+        <p>Then ask Claude, for example: <em>"Plan a 60-minute sunset set that starts with deep house and peaks with melodic techno, then start it."</em></p>
+        <div class="callout callout-check">
+          <span class="callout-title">Verify it works</span>
+          <p>Ask Claude <em>"What is SONARA playing?"</em>. It calls <code>get_status</code>. If SONARA isn't running or its page isn't open, Claude says so and what to start. Without Claude, try <code>npx @modelcontextprotocol/inspector node server/mcp.js</code> in the Sonara folder.</p>
+        </div>
+        <p>What Claude can do: <code>get_status</code>, <code>list_moods</code>, <code>search_library</code>, <code>search_youtube</code>, <code>start_set</code>, <code>stop_set</code>, <code>pause</code>, <code>resume</code>, <code>skip_track</code>, <code>set_vibe</code>, <code>plan_journey</code>, <code>queue_tracks</code>, <code>set_intensity</code>, <code>set_volume</code> and <code>set_sound</code>, plus a planning guide resource and a <code>dj_set</code> prompt.</p>
+        <div class="callout">
+          <span class="callout-title">Security</span>
+          <p>The MCP server only connects to SONARA on this computer (<code>SONARA_URL</code> must be <code>127.0.0.1</code>, <code>localhost</code> or <code>[::1]</code>) and uses the desktop host's own access. It is separate from paired phones: <strong>Forget paired phones</strong> doesn't disconnect it. Claude sees track titles and the mood, never your files or tokens.</p>
+        </div>
+
+        <h3 id="claude"><span class="num">4.3</span>Claude API key (paid)</h3>
+        <p>With a Claude API key, SONARA asks Claude to turn your mood, or the vibe you typed, into a journey. Set the key before <code>npm start</code>:</p>
 <pre><code><span class="c"># Windows PowerShell</span>
 $env:ANTHROPIC_API_KEY = "your-key"
 
@@ -286,7 +356,16 @@ npx expo start</code></pre>
           <li>Supported: <code>.mp3 .flac .wav .ogg .m4a .aac .opus</code>.</li>
         </ul>
         <h3>The mood text seems ignored</h3>
-        <p>Check the <strong>AI planner</strong> section in Settings (it says whether Claude is connected) or <code>"claude": true</code> in <code>/api/health</code>. If it's false, the API key isn't set in the terminal that runs <code>npm start</code>; SONARA then uses its built-in parser, which knows fewer words.</p>
+        <p>Check <strong>AI planner</strong> in Settings: it shows which planner a described vibe uses right now and whether Ollama or LM Studio is running. Press <strong>Test</strong> to see why a local model failed. <code>/api/health</code> shows the same in its <code>ai</code> field. With a Claude API key, <code>"claude": true</code> means the key was found; if it's false, the key isn't set in the terminal that runs <code>npm start</code>. Without any AI, SONARA uses its built-in parser, which knows fewer words.</p>
+        <h3>Claude says it can't reach SONARA</h3>
+        <ul>
+          <li>Start SONARA (<code>npm start</code>) and open <code>http://localhost:4870</code>: Claude drives the DJ through that page.</li>
+          <li>Check the path to <code>server/mcp.js</code> in the Claude config, then fully restart Claude Desktop.</li>
+          <li>Changed the port? Set <code>SONARA_URL</code> in the config to the same port (for example <code>http://127.0.0.1:5000</code>).</li>
+          <li>Claude lists the <code>sonara</code> server as failed? Run <code>npm install</code> in the Sonara folder (needed again after updating) and check that <code>node --version</code> shows 22 or newer. If Claude picks up an older Node, put the full path to a Node 22+ <code>node</code> in <code>command</code>.</li>
+          <li>Claude says the set started but you hear nothing? Click once anywhere in the SONARA page: the browser blocks sound until you do.</li>
+          <li>"Too many Claude connections"? Each Claude session holds a connection while it uses SONARA and lets it go after a few idle minutes; wait a moment or close a Claude window.</li>
+        </ul>
         <h3>Some YouTube tracks are skipped</h3>
         <p>Some videos can't be embedded or played. SONARA marks them unplayable and moves on without stopping the music.</p>
         <h3>Transitions don't sound tempo-matched</h3>
@@ -324,7 +403,7 @@ npx expo start</code></pre>
         <li><a href="#install">Install</a></li>
         <li><a href="#run">Run</a></li>
         <li><a href="#music">Add your music</a></li>
-        <li><a href="#claude">Claude</a></li>
+        <li><a href="#ai">AI planning</a></li>
         <li><a href="#phone">Pair the phone</a></li>
         <li><a href="#capture">Connect decks</a></li>
         <li><a href="#output">Output device</a></li>

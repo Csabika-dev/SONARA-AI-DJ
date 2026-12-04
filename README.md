@@ -48,19 +48,93 @@ Then open **http://localhost:4870** on the same computer.
 
 Keys: **Space** pauses or resumes, **→** skips, **Esc** closes the Sound drawer.
 
-Settings live in `data/` (git-ignored): `config.json` (music folder), `tokens.json` (paired phones) and
+Settings live in `data/` (git-ignored): `config.json` (music folder, AI planner), `tokens.json` (paired phones) and
 `analysis/` (the analysis cache). Set `PORT` to use another port.
 
-### Optional: Claude for "Describe a vibe"
+### AI planner for "Describe a vibe": free local AI, Claude, or built-in
 
-With Claude, SONARA turns any free-text description into an energy journey (genres, tempo and energy per phase,
-search queries). Give the server credentials in one of two ways, then restart it:
+When you describe a vibe in your own words, an AI turns it into an energy journey (genres, tempo and energy per
+phase, search queries). **Settings → AI planner** chooses who does that:
 
-- set `ANTHROPIC_API_KEY` in the environment, or
-- run `ant auth login` once (the Anthropic CLI profile is picked up automatically).
+| Planner | Cost | What it needs |
+|---|---|---|
+| **Auto** (default) | free when a local model runs | a described vibe goes to the local model, then Claude (if configured), then the built-in parser; presets use Claude if configured, else their built-in shapes (they never wait for a local model) |
+| **Local AI** | free, private: nothing leaves your computer | [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) running on this computer |
+| **Claude API** | paid API usage | `ANTHROPIC_API_KEY`, or `ant auth login` once (the Anthropic CLI profile is picked up automatically); restart the server after setting it |
+| **Built-in** | free | nothing: SONARA's own mood parser, which understands phrases such as "start X … build into Y", "gradually", "never lose momentum" and "late-night drive" |
 
-Without credentials (or if a request fails), SONARA uses its built-in mood parser, which understands phrases such as
-"start X … build into Y", "gradually", "never lose momentum" and "late-night drive". Settings shows which one is active.
+Whatever goes wrong (no model running, a slow or confused model, no credentials), SONARA quietly falls back to the
+built-in parser, so the music always starts.
+
+**Free local AI in three steps**
+
+1. Install [Ollama](https://ollama.com) and download a model: `ollama pull qwen3:8b` (any 7-14B instruct model works,
+   for example `llama3.1:8b` or `qwen2.5:7b`; small 1-4B models plan less carefully). Ollama serves on port 11434 by itself.
+   Or use LM Studio: download a model, then **Developer → Start server** (port 1234).
+2. In SONARA open **Settings → AI planner**, keep **Auto** (or pick **Local AI**) and press **Refresh**. SONARA finds
+   what is running and picks a model; choose another one in the **Model** list if you like.
+3. Press **Test**. It shows something like `Planned "Sunset to midnight" in 8.4 s with qwen3:8b`, or why it failed.
+
+The first request can take 10-60 s while the model loads from disk. A plan gets at most 140 s in total: the local
+model gets up to 120 s, and in Auto, Claude (if configured) only gets the time that is left (it is
+skipped when less than 20 s remain); after that SONARA uses the built-in parser. If you leave the page, the
+request is cancelled. Local AI is only ever contacted on this computer (`127.0.0.1`, `localhost` or `[::1]`).
+Ollama "cloud" models (names ending in `-cloud`) run on ollama.com, so SONARA marks them "(cloud)" and never picks
+one automatically; embedding models are not listed, since they cannot plan. The choice is saved in
+`data/config.json` (key `ai`); `SONARA_AI_PROVIDER=auto|local|claude|builtin` overrides it at startup.
+`/api/health` reports which planner is active (the model name only to this computer and paired devices). How the
+planner routing works is described in [docs/FREE-AI.md](docs/FREE-AI.md).
+
+### Control SONARA from Claude (Claude Desktop or Claude Code, no API key)
+
+SONARA includes an MCP server, so the Claude app can DJ with your normal Claude subscription: read what is playing,
+start, stop, pause and skip, set the vibe, set intensity, volume and sound, queue specific tracks, and hand SONARA a
+complete journey that Claude designs itself (Claude designs the arc; SONARA picks, beat-matches and mixes the tracks).
+It uses your Claude plan's normal limits and needs no API key.
+
+This is separate from SONARA's own "Describe a vibe" box, which never uses the Claude app: here you ask Claude, and
+Claude hands the plan to SONARA.
+
+Before you connect Claude:
+
+1. Use **Node.js 22 or newer** and run `npm install` in the Sonara folder (again after every update: the MCP server
+   needs `@modelcontextprotocol/sdk`, which `npm start` does not).
+2. Start SONARA (`npm start`), open http://localhost:4870 (the DJ runs in that page) and **click anywhere in the
+   SONARA page once**. Browsers only play sound after a click on the page; until then Claude can start a set but you
+   hear nothing, and Claude tells you to click.
+
+The MCP server only talks to SONARA on this computer. If Claude can't find `node` (or finds an older one), put the
+full path to a Node 22+ `node` in `command` (e.g. `"C:\\Program Files\\nodejs\\node.exe"`; `which node` shows it on
+macOS/Linux). If you changed `PORT`, set `SONARA_URL` to the same port.
+
+**Claude Desktop:** edit `claude_desktop_config.json` (Windows: `%APPDATA%\Claude\claude_desktop_config.json`, macOS:
+`~/Library/Application Support/Claude/claude_desktop_config.json`; or **Settings → Developer → Edit Config**), add
+the `sonara` entry with the real path to your Sonara folder, then fully quit and reopen Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "sonara": {
+      "command": "node",
+      "args": ["C:\\path\\to\\Sonara\\server\\mcp.js"],
+      "env": { "SONARA_URL": "http://127.0.0.1:4870" }
+    }
+  }
+}
+```
+
+**Claude Code:**
+
+```bash
+claude mcp add sonara --scope user -e SONARA_URL=http://127.0.0.1:4870 -- node /path/to/Sonara/server/mcp.js
+```
+
+Then ask Claude, for example: "Plan a 60-minute sunset set that starts with deep house and peaks with melodic techno,
+then start it." `npm run mcp` starts the same server by hand; to try it without Claude, run
+`npx @modelcontextprotocol/inspector node server/mcp.js`.
+
+If Claude shows the `sonara` server as failed, run `npm install` again and check `node --version` (22+). Each Claude
+session keeps a connection to SONARA while it uses it and closes it after a few idle minutes (at most 4 at once).
 
 ### Optional: YouTube Data API key
 
@@ -147,9 +221,10 @@ at a time: `node --test test/engine-*.test.js` (also `audio-`, `analysis-`, `cap
 
 ```
 server/            Node HTTP + WebSocket server (no framework): REST API, library scan and tags, pairing/auth,
-                   YouTube search, Claude planner, phone hub
+                   YouTube search, AI planner (local model / Claude), MCP server for the Claude app, phone hub
 web/               Desktop app (the "host"): index.html, app.js (bootstrap), controller.js (every command), ui/ views,
                    analysis-worker.js
+src/ai/            Journey-plan schema and the local AI client (Ollama, LM Studio), shared by server, web and extension
 src/engine/        The DJ brain (pure JS, Node-testable): moods, journeys, track selection, transitions, FX automation,
                    the DJSession
 src/audio/         Web Audio engine (two decks, EQ, effects, limiter, safety) and its pure helpers (profiles, curves)
@@ -163,7 +238,7 @@ docs/              ARCHITECTURE.md (design, protocol, limitations) and CONTRACTS
 test/              node:test suites, one file per area
 ```
 
-Plain JavaScript ES modules, no build step. Runtime dependencies: `@anthropic-ai/sdk` and `zod`, server only.
+Plain JavaScript ES modules, no build step. Runtime dependencies: `@anthropic-ai/sdk`, `@modelcontextprotocol/sdk` (the Claude app bridge) and `zod`, server only.
 
 ## License
 

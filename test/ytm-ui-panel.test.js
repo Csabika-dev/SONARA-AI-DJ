@@ -577,3 +577,28 @@ describe('ytm ui: sound tab', () => {
     assert.ok(t.includes('Esc'));
   });
 });
+
+describe('ytm ui: AI planner block (local AI)', () => {
+  test('the Mix tab shows the AI planner with provider, detected backends and model; buttons dispatch', () => {
+    const { ui, calls } = setup();
+    const ai = ui.parts.mix.ai;
+    assert.ok(ai, 'mix tab exposes the AI block');
+    assert.ok(ui.parts.mix.el.textContent.includes('AI planner'));
+    ui.update(baseState({ ai: { provider: 'auto', backend: 'auto', model: null, permission: true, selected: { backend: 'ollama', model: 'qwen3:8b' },
+      status: { ollama: { running: true, models: [{ id: 'qwen3:8b', label: 'qwen3:8b (8.2B)' }] }, lmstudio: { running: false, error: 'not running' } } } }));
+    assert.equal(ai.provider.value, 'auto');
+    assert.equal(ai.lines.ollama.textContent, 'Ollama: running, qwen3:8b (8.2B)');
+    assert.equal(ai.lines.lmstudio.textContent, 'LM Studio: not running');
+    ai.testBtn.click();
+    assert.deepEqual(calls.at(-1), ['testAi', {}]);
+    ui.update(baseState({ ai: { provider: 'auto', backend: 'auto', model: null, permission: false } }));
+    assert.equal(ai.allowBtn.hidden, false);
+    ai.allowBtn.click();
+    assert.deepEqual(calls.at(-1), ['openAiSetup', {}]);
+  });
+
+  test('a state without ai (older controller) renders without errors', () => {
+    const { ui } = setup();
+    assert.doesNotThrow(() => ui.update(baseState()));
+  });
+});

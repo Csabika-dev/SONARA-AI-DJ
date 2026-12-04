@@ -1,9 +1,9 @@
-﻿# SONARA — module contracts
+# SONARA — module contracts
 
 Every module is plain JavaScript ES modules (`"type": "module"`), no build step. Browser code imports by relative
 path (the server serves `/src/*` and `/web/*`). Tests: `node:test` + `node:assert/strict`, files `test/<area>-*.test.js`,
 run with `npm test` (`node --test "test/**/*.test.js" "mobile/test/**/*.test.js"`). Only runtime dependencies allowed:
-`@anthropic-ai/sdk` and `zod` (server only). Read `ARCHITECTURE.md` first: the Track shape (§3), analysis output (§3),
+`@anthropic-ai/sdk`, `@modelcontextprotocol/sdk` (`server/mcp*.js` only) and `zod` (server only). Read `ARCHITECTURE.md` first: the Track shape (§3), analysis output (§3),
 remote protocol and `DJState` (§4) and transition styles (§5) are defined there and are binding.
 
 IDs used everywhere:
@@ -75,7 +75,7 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
 `export class DJSession` — the autonomous brain. Constructor `{ catalog, performer, planner, clock = { now: () => ms }, storage, rng, log }`.
 
 - `catalog` (Catalog interface below), `performer` (Performer interface below), `planner` = `{ planJourney({ moodId, text }) → Promise<JourneySpec|null> }`, `storage` = `{ get(key), set(key, value) }` (localStorage-like; may be null).
-- Methods: `start({ moodId, text, intensity })`, `stop()`, `pause()`, `resume()`, `skip()` (performs a quick musical transition to the next track — not a hard cut unless the style is cut), `setMood({ moodId, text })` (replans the journey without stopping; current track keeps playing), `setIntensity(v)`, `tick()` (host calls every 250 ms), `getState()` → the session-owned subset of DJState: `running, paused, provider, capabilities, mood, intensity, energy, track, upcoming, transition, session, status`.
+- Methods: `start({ moodId, text, intensity, spec? })`, `stop()`, `pause()`, `resume()`, `skip()` (performs a quick musical transition to the next track — not a hard cut unless the style is cut), `setMood({ moodId, text, spec? })` (replans the journey without stopping; current track keeps playing; with `spec`, a JourneySpec designed elsewhere such as by the Claude app, the journey is `journeyFromSpec(spec)` and the planner is not called; `start` with `spec` also ignores a restored saved journey), `enqueue(refs, { replace = false })` → `Promise<{ queued, skipped: [{ id, reason }] }>` (play specific tracks next, see 8.), `setIntensity(v)`, `tick()` (host calls every 250 ms), `getState()` → the session-owned subset of DJState: `running, paused, provider, capabilities, mood, intensity, energy, track, upcoming, transition, session, status, journey, queue`.
 - `on(event, fn)` / `off`; events: `'state'` (whenever state changes), `'log'` (`{ level, message }`).
 - Behaviour:
   1. On start: planner → JourneySpec (fallback `parseMoodText`/`journeyFromMood`), discover candidates for the current target, pick + `prepare` + `performer.load('A', track, { cue })` + `play('A')`.
@@ -85,13 +85,17 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
   5. Keep the candidate pool topped up (discover again when < 8 unplayed candidates or the journey segment changes). Discovery failure → retry with backoff (2 s, 5 s, 15 s…), meanwhile fall back to a pool of earlier candidates or replays older than 20 tracks.
   6. Recovery: `prepare`/`load` failure → mark `unplayable`, pick another (up to 5 attempts) without interrupting playback. `performer.onError(deck)` for the playing deck → try to resume at the same position once; if that fails, transition (quick `echoOut`/`crossfade`) to the prepared next track; if nothing is prepared, load the best candidate immediately. `performer.onEnded(deck)` before a planned transition (e.g. a short track) → start next immediately.
   7. Memory: played ids, last 50 tracks (id, artist, energy), journey and elapsed time saved via `storage` under `sonara.session`; `start` with an unexpired saved session (< 2 h) continues its journey timeline and avoids its played ids.
+  8. Queue (`enqueue`): refs `{ id, title?, artist? }` are resolved with the optional `catalog.lookup(refs)` (missing → Error `Queueing specific tracks isn't supported with this music source`); needs a running set. Max 50 queued, de-duplicated by id; the playing track and unknown ids are skipped with a reason. The next track is taken from the queue head first (a queued track that fails `prepare`/`load` is dropped and the next queued one is tried, then the pool). A track leaves the queue when it starts playing. Changing the queue head invalidates a prepared next track unless a transition is running. `stop()` clears the queue; mood/journey changes keep it.
 - Must never throw out of `tick`; every async failure is logged and handled.
 
 ### Catalog interface (implemented in `src/providers/`)
 ```js
 { id: 'local'|'youtube'|'youtube-capture', capabilities: { tempo, eq, fx },
   discover(target, { journey, exclude: Set, limit = 40 }) → Promise<Track[]>,
-  prepare(track) → Promise<Track>   // attaches analysis (local) or estimates (youtube); throws Error with .code = 'UNPLAYABLE' }
+  prepare(track) → Promise<Track>,  // attaches analysis (local) or estimates (youtube); throws Error with .code = 'UNPLAYABLE'
+  lookup?(refs: [{ id, title?, artist? }]) → Promise<Track[]> }  // optional: tracks for specific ids (DJSession.enqueue);
+  // local: library ids from the cached /api/library list; youtube / youtube-capture: 11-char video ids → Tracks with
+  // discovery's genre estimates (genres named in the title). Unknown ids are left out.
 ```
 ### Performer interface
 ```js
@@ -153,7 +157,7 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
 | Route | Auth | Notes |
 |---|---|---|
 | `GET /` , `/web/*`, `/src/*` | none | static files (correct MIME, no directory traversal) |
-| `GET /api/health` | none | `{ ok, version, claude: bool, youtubeApi: bool, tracks }`; `musicDir` is added only for loopback requests (the path usually contains the OS account name) |
+| `GET /api/health` | none | `{ ok, version, claude: bool, youtubeApi: bool, tracks, ai: { provider, active, backend?, model? } }` (`ai` from the cached planner status, FREE-AI §2.3; `backend`/`model` only for loopback requests or a valid token); `musicDir` is added only for loopback requests (the path usually contains the OS account name) |
 | `GET /api/host-token` | loopback only | `{ token, pairingCode, lanUrls, musicDir }` |
 | `POST /api/pair` `{ code }` | none, rate-limited (5 tries / min / IP) | `{ token }` or 401. 20 wrong codes (any address) within 15 min replace the code: that 401 says so, the terminal prints the new code and the host page gets `{ type: 'pairingCode' }` (ARCHITECTURE §4) |
 | `POST /api/pairing/regenerate`, `POST /api/tokens/revoke-all` | host token | |
@@ -163,11 +167,15 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
 | `GET /api/artwork/:id` | token or `?token=` | embedded cover art (ID3 APIC / folder.jpg / cover.jpg), 404 otherwise |
 | `GET`/`PUT /api/analysis/:id` | token | analysis cache JSON (validated, ≤ 256 KB) |
 | `GET /api/yt/search?q=&limit=` | token | `[{ id, title, artist, album, duration, artwork, popularity }]` — Data API v3 when `YOUTUBE_API_KEY` set, otherwise YouTube Music web search (`WEB_REMIX` client, songs filter `EgWKAQIIAWoMEA4QChADEAQQCRAF`); 1 h in-memory cache |
-| `POST /api/plan` `{ moodId, text }` | token | `{ spec: JourneySpec }` from Claude, or `{ spec: null }` when Claude is unavailable/failed |
-| `GET /ws?role=host|remote&token=` | token (host role requires the host token) | WebSocket hub per ARCHITECTURE §4. A bad host token is refused at the upgrade (HTTP 401/403); a missing or invalid remote token completes the handshake and is closed at once with code 4401 (close codes: ARCHITECTURE §4) |
+| `POST /api/plan` `{ moodId, text }` | token | `{ spec: JourneySpec, source: 'local'|'claude' }` from the planner the AI settings select, or `{ spec: null, source: null }` when no AI is available or it failed (the caller then uses the built-in parser) |
+| `GET /api/ai` (`?refresh=1` re-probes) | host token, loopback | `{ settings: AiSettings, status: AiStatus, lastPlan: LastPlan|null }` (shapes: FREE-AI §2) |
+| `POST /api/ai/settings` `{ provider?, local?: { backend?, model?, ollamaUrl?, lmstudioUrl? } }` | host token, loopback | `{ settings, status }`; 400 `{ error }` on invalid input (URLs must be loopback); saved in `data/config.json` under `ai` |
+| `POST /api/ai/test` `{ text? ≤ 1000 }` | host token, loopback | `{ ok, provider, backend?, model?, ms, spec: JourneySpec|null, error? }`; 409 while another test runs |
+| `GET /ws?role=host|remote|agent&token=` | token (host and agent roles require the host token and a loopback client: 403 otherwise) | WebSocket hub per ARCHITECTURE §4. A bad host token is refused at the upgrade (HTTP 401/403); a missing or invalid remote token completes the handshake and is closed at once with code 4401 (close codes: ARCHITECTURE §4) |
 
 - `server/ws.js` — minimal RFC 6455: handshake, masked client frames, text/close/ping/pong, fragmentation, 64-bit lengths, 1 MB max message.
-- `server/hub.js` — routing: remote `command` → host (track which remote sent which id → route `ack` back); host `state` → cache + broadcast to remotes; `hostStatus` on host connect/disconnect; new remote gets `hello`, `hostStatus` and the cached state immediately.
+- `server/hub.js` — routing: remote/agent `command` → host with the id rewritten to `"<connection seq>:<id>"` (client ids are only unique per connection; the `ack` goes back to that client with its own id, with an optional `result` object ≤ 4 KB); host `state` → cache + broadcast to remotes and agents; `hostStatus` on host connect/disconnect; new remote/agent gets `hello`, `hostStatus` and the cached state immediately. Agents (≤ 4) are a separate set: `disconnectRemotes()` leaves them, `closeAll()` closes them, the host gets `{ type: 'agentStatus', count }`.
+- `server/mcp.js` (`npm run mcp`) — MCP server over stdio for Claude Desktop / Claude Code (official `@modelcontextprotocol/sdk`): 15 tools, the `sonara://guide/journey-planning` resource and the `dj_set` prompt (FREE-AI §3.5). `server/mcp-link.js` connects lazily to SONARA at `SONARA_URL` (default `http://127.0.0.1:4870`, loopback only, else exit 2): host token from `/api/host-token` (never logged or returned), WebSocket `role=agent`, ack timeout 10 s, reconnect on the next call. `server/mcp-tools.js` — the pure tool table. Logs go to stderr (stdout is JSON-RPC).
 - `server/library.js` — recursive scan of `.mp3 .flac .wav .ogg .m4a .aac .opus`; id = first 16 hex of sha1(relative path); ID3v2.3/2.4 parsing (TIT2, TPE1, TALB, TCON, TBPM, TKEY, APIC) for mp3; FLAC Vorbis comments optional; fallback "Artist - Title" from filename; genres from TCON + parent folder name; duration estimate optional (client measures).
 - `server/ai.js` — Claude planner using the official SDK: `new Anthropic()`, `client.messages.parse({ model: 'claude-opus-5-5', max_tokens: 16000, output_config: { effort: 'low', format: zodOutputFormat(JourneySpecSchema) }, system, messages })`; check `stop_reason` (refusal → null); clamp/validate; any error or missing credentials → `null`. `claudeAvailable()` → whether `ANTHROPIC_API_KEY` / an `ant auth login` profile exists (best effort: try SDK construction, catch).
 - `server/youtube.js` — search + parsing as above.

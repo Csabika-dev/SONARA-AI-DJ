@@ -8,7 +8,11 @@
 // - Toolbar click elsewhere: focus an open YouTube Music tab, or open a new one.
 // - Host permissions missing (Firefox lets the user withhold them): open the welcome page with "Grant access".
 // - Install/update: open the welcome page when permissions are missing.
+// - Local AI ({ type: 'sonara-llm' } from the bridge): detect / plan with Ollama or LM Studio on this computer
+//   (ai/llmService.js), or open the welcome page at its "Local AI" section.
 import { ext, isYtmUrl, hasHostPermissions, focusOrOpenYtm } from './shared/env.js';
+import { createLlmService } from './ai/llmService.js';
+import { LOCAL_AI_ANCHOR } from './ai/messages.js';
 
 export const WELCOME_PAGE = 'pages/welcome.html';
 export const TOGGLE_MESSAGE = Object.freeze({ type: 'toggle-panel' });
@@ -24,19 +28,25 @@ export function isNoReceiverError(err) {
  * @param {object} api  the extension namespace (browser/chrome or a fake)
  * @param {{ log?: (...args: any[]) => void }} [opts]
  */
-export function installBackground(api, { log = () => {} } = {}) {
-  async function openWelcome() {
+export function installBackground(api, { log = () => {}, fetchImpl, llm } = {}) {
+  /** Opens (or focuses) the welcome page; `anchor` scrolls to a section, e.g. 'local-ai'. */
+  async function openWelcome(anchor = '') {
     const url = api.runtime.getURL(WELCOME_PAGE);
+    const target = anchor ? `${url}#${anchor}` : url;
     try {
-      const open = await api.tabs.query({ url });
+      let open = await api.tabs.query({ url });
+      if (!open?.length && anchor) {
+        // Chrome ignores the fragment when matching; elsewhere a tab already at #section needs the wildcard.
+        try { open = await api.tabs.query({ url: `${url}#*` }); } catch { open = []; }
+      }
       if (open && open[0]) {
-        await api.tabs.update(open[0].id, { active: true });
+        await api.tabs.update(open[0].id, anchor ? { active: true, url: target } : { active: true });
         return { action: 'welcome', tabId: open[0].id, reused: true };
       }
     } catch {
       // querying by extension URL is not allowed everywhere: just open a new tab
     }
-    const tab = await api.tabs.create({ url });
+    const tab = await api.tabs.create({ url: target });
     return { action: 'welcome', tabId: tab?.id, reused: false };
   }
 
@@ -105,11 +115,21 @@ export function installBackground(api, { log = () => {} } = {}) {
         return { action: 'error', error: String(err?.message ?? err) };
       });
 
+  const llmService = createLlmService({
+    api,
+    log,
+    openSetup: () => openWelcome(LOCAL_AI_ANCHOR),
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(llm ? { llm } : {}),
+  });
+
   const handlers = {
     onActionClicked: guard(onActionClicked, 'action click'),
     onInstalled: guard(onInstalled, 'install check'),
+    onMessage: llmService.onMessage,
     openWelcome,
     togglePanel,
+    llm: llmService,
   };
 
   api.action.onClicked.addListener((tab) => {
@@ -118,6 +138,7 @@ export function installBackground(api, { log = () => {} } = {}) {
   api.runtime.onInstalled.addListener((details) => {
     handlers.onInstalled(details);
   });
+  api.runtime.onMessage?.addListener?.(llmService.onMessage);
   return handlers;
 }
 

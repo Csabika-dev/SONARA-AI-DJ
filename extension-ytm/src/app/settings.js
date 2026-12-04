@@ -11,6 +11,10 @@ export const SOURCE_MODES = ['stick', 'similar'];
 export const TABS = ['mix', 'music', 'sound'];
 export const MAX_ARTISTS = 20;
 export const MAX_TEXT = 300;
+/** AI planner for "Describe a vibe": 'auto' (local AI for described vibes), 'local' (always), 'builtin' (never). */
+export const AI_PROVIDERS = ['auto', 'local', 'builtin'];
+export const AI_BACKENDS = ['auto', 'ollama', 'lmstudio'];
+export const MAX_MODEL_ID = 200;
 
 const clamp01 = (x, fallback) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : fallback);
 const str = (v, max = MAX_TEXT) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -27,7 +31,24 @@ export function defaultSettings() {
     intensity: 0.5,
     mood: 'club',
     text: '',
+    ai: defaultAi(),
     ui: { tab: 'mix' },
+  };
+}
+
+export function defaultAi() {
+  return { provider: 'auto', backend: 'auto', model: null };
+}
+
+/** AI planner settings: enums fall back to the defaults; a model id is a trimmed string ≤ 200 chars, else null. */
+export function clampAi(ai = {}) {
+  const d = defaultAi();
+  const a = ai && typeof ai === 'object' ? ai : {};
+  const model = typeof a.model === 'string' ? a.model.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
+  return {
+    provider: AI_PROVIDERS.includes(a.provider) ? a.provider : d.provider,
+    backend: AI_BACKENDS.includes(a.backend) ? a.backend : d.backend,
+    model: model && model.length <= MAX_MODEL_ID ? model : null,
   };
 }
 
@@ -89,6 +110,7 @@ export function clampSettings(settings = {}) {
     intensity: clamp01(s.intensity, d.intensity),
     mood,
     text: str(s.text),
+    ai: clampAi(s.ai),
     ui: { tab: TABS.includes(s.ui?.tab) ? s.ui.tab : d.ui.tab },
   };
 }

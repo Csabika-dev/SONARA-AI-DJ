@@ -31,6 +31,13 @@ function fakeClient(replyText, { stopReason = 'end_turn', throwError = null, sto
   };
 }
 
+/** Local AI is never probed in these tests: nothing runs on this computer. */
+const noLocal = async (endpoints) => ({
+  ollama: { running: false, url: endpoints.ollama, models: [], error: 'not running' },
+  lmstudio: { running: false, url: endpoints.lmstudio, models: [], error: 'not running' },
+});
+const refuseFetch = async () => { throw new Error('connect ECONNREFUSED'); };
+
 const VALID = {
   label: 'Melodic dusk into warehouse',
   segments: [
@@ -97,7 +104,7 @@ describe('normalizeSpec', () => {
 describe('createPlanner', () => {
   test('sends the contract request and returns a clean spec', async () => {
     const client = fakeClient(JSON.stringify(VALID));
-    const planner = createPlanner({ client });
+    const planner = createPlanner({ client, detect: noLocal });
     assert.equal(await planner.available(), true);
     const spec = await planner.planJourney({ moodId: 'techno', text: 'start melodic, build into techno' });
     assert.equal(spec.segments.length, 3);
@@ -118,7 +125,7 @@ describe('createPlanner', () => {
 
   test('clamps sloppy but schema-valid output', async () => {
     const sloppy = { ...VALID, familiarity: 1.7, segments: [{ ...VALID.segments[0], share: 5, bpmMin: 140, bpmMax: 120 }] };
-    const spec = await createPlanner({ client: fakeClient(JSON.stringify(sloppy)) }).planJourney({ moodId: 'custom', text: 'x' });
+    const spec = await createPlanner({ client: fakeClient(JSON.stringify(sloppy)), detect: noLocal }).planJourney({ moodId: 'custom', text: 'x' });
     assert.equal(spec.familiarity, 1);
     assert.equal(spec.segments[0].share, 1);
     assert.deepEqual([spec.segments[0].bpmMin, spec.segments[0].bpmMax], [120, 140]);
@@ -127,32 +134,32 @@ describe('createPlanner', () => {
   test('malformed or schema-invalid output → null', async () => {
     const logs = [];
     const log = (level, message) => logs.push({ level, message });
-    assert.equal(await createPlanner({ client: fakeClient('{"label": "broken"', {}), log }).planJourney({}), null);
-    assert.equal(await createPlanner({ client: fakeClient(JSON.stringify({ label: 'x', segments: 'nope' })), log }).planJourney({}), null);
-    assert.equal(await createPlanner({ client: fakeClient(JSON.stringify({ ...VALID, segments: [] })), log }).planJourney({}), null);
+    assert.equal(await createPlanner({ client: fakeClient('{"label": "broken"', {}), log, detect: noLocal }).planJourney({}), null);
+    assert.equal(await createPlanner({ client: fakeClient(JSON.stringify({ label: 'x', segments: 'nope' })), log, detect: noLocal }).planJourney({}), null);
+    assert.equal(await createPlanner({ client: fakeClient(JSON.stringify({ ...VALID, segments: [] })), log, detect: noLocal }).planJourney({}), null);
     assert.ok(logs.length >= 3);
     assert.ok(logs.every((l) => l.level === 'warn'));
   });
 
   test('refusal and truncation → null', async () => {
     const logs = [];
-    const refused = createPlanner({ client: fakeClient('', { stopReason: 'refusal', stopDetails: { type: 'refusal', category: 'cyber' } }), log: (l, m) => logs.push(m) });
+    const refused = createPlanner({ client: fakeClient('', { stopReason: 'refusal', stopDetails: { type: 'refusal', category: 'cyber' } }), log: (l, m) => logs.push(m), detect: noLocal });
     assert.equal(await refused.planJourney({ moodId: 'club' }), null);
     assert.match(logs[0], /declined/);
-    const cut = createPlanner({ client: fakeClient('{"label":', { stopReason: 'max_tokens' }) });
+    const cut = createPlanner({ client: fakeClient('{"label":', { stopReason: 'max_tokens' }), detect: noLocal });
     assert.equal(await cut.planJourney({ moodId: 'club' }), null);
   });
 
   test('API errors → null with a safe log line', async () => {
     const logs = [];
     const err = new Anthropic.APIConnectionError({ message: 'socket hang up' });
-    const planner = createPlanner({ client: fakeClient('', { throwError: err }), log: (l, m) => logs.push(m) });
+    const planner = createPlanner({ client: fakeClient('', { throwError: err }), log: (l, m) => logs.push(m), detect: noLocal });
     assert.equal(await planner.planJourney({ moodId: 'house' }), null);
     assert.deepEqual(logs, ['Could not reach the Claude API']);
   });
 
   test('without credentials no request is made', async () => {
-    const planner = createPlanner({ checkCredentials: async () => false });
+    const planner = createPlanner({ checkCredentials: async () => false, detect: noLocal });
     assert.equal(await planner.available(), false);
     assert.equal(await planner.planJourney({ moodId: 'house' }), null);
   });
@@ -160,21 +167,23 @@ describe('createPlanner', () => {
   test('/api/plan returns { spec } from the injected client, or { spec: null }', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'sonara-ai-'));
     const client = fakeClient(JSON.stringify(VALID));
-    const app = await createServer({ port: 0, host: '127.0.0.1', dataDir: path.join(dir, 'data'), musicDir: dir, anthropicClient: client, log: () => {} });
+    const app = await createServer({ port: 0, host: '127.0.0.1', dataDir: path.join(dir, 'data'), musicDir: dir, anthropicClient: client, fetchImpl: refuseFetch, log: () => {} });
     try {
       await app.ready;
       const headers = { Authorization: `Bearer ${app.auth.hostToken}`, 'Content-Type': 'application/json' };
       const res = await fetch(`${app.url}/api/plan`, { method: 'POST', headers, body: JSON.stringify({ moodId: 'techno', text: 'warehouse at 3am' }) });
       assert.equal(res.status, 200);
-      const { spec } = await res.json();
+      const { spec, source } = await res.json();
       assert.equal(spec.label, VALID.label);
+      assert.equal(source, 'claude', 'no local model runs, so auto falls through to Claude');
       assert.match(client.calls[0].params.messages[0].content, /warehouse at 3am/);
       const health = await (await fetch(`${app.url}/api/health`)).json();
       assert.equal(health.claude, true);
+      assert.deepEqual(health.ai, { provider: 'auto', active: 'claude' });
 
       client.messages.parse = async () => { throw new Error('boom'); };
       const failed = await fetch(`${app.url}/api/plan`, { method: 'POST', headers, body: JSON.stringify({ moodId: 'techno' }) });
-      assert.deepEqual(await failed.json(), { spec: null });
+      assert.deepEqual(await failed.json(), { spec: null, source: null });
     } finally {
       await app.close();
       await rm(dir, { recursive: true, force: true });

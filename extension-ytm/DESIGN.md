@@ -660,6 +660,64 @@ root `.gitignore`. `extension-ytm/.gitignore` with `dist/` is owned by B4.
 
 ---
 
+## 9a. Free local AI planner (docs/FREE-AI.md section 4)
+
+The extension has no server, so "Describe a vibe" used only the built-in parser (`planner: null`). It can now use a
+model running on the user's own PC (Ollama or LM Studio): no API key, nothing leaves the computer. There is no Claude
+API path in the extension.
+
+```
+MAIN world (ytm-main)              ISOLATED (ytm-bridge)            background (SW / event page)       this PC
+DJSession.#planJourney
+  → ai/planner.js planJourney
+  → storage client .llm(msg) ──postMessage (bridge secret)──▶ relayLlm: cleanLlmRequest
+                                       └──runtime.sendMessage({ type: 'sonara-llm', op, … })──▶ ai/llmService.js
+                                                                     sender check, permission check,
+                                                                     src/ai/localLlm.js with its own fetch ──▶ 127.0.0.1:11434 / :1234
+  ◀── { ok, raw, backend, model, ms } | { ok: false, code, error } ─────────────────────────────┘
+  acceptSpec(raw) = matchesSpecShape(raw) → normalizeSpec(raw)  (else null → built-in parser)
+```
+
+- **Why the background.** The MAIN world is a music.youtube.com page: it cannot fetch `http://127.0.0.1` (CORS,
+  private-network rules). The background holds the optional host permission, so its `fetch` is not subject to CORS.
+  The MAIN-world bundle never contains the local client (the build test checks that `/api/chat` is absent).
+- **Permissions.** `manifest/base.json` declares `optional_host_permissions: ["http://127.0.0.1/*",
+  "http://localhost/*"]` (no port in a match pattern means any port, in Chrome and Firefox). Content scripts cannot
+  call `permissions.request`, so the panel's **Allow local AI** sends `op: 'open-setup'` and the background opens
+  `pages/welcome.html#local-ai`, whose button calls `permissions.request` inside the click (Firefox requires the user
+  gesture). `hasHostPermissions` still checks only the required YouTube origins.
+- **Ollama and the Origin header.** Requests from an extension carry `Origin: chrome-extension://<id>` or
+  `moz-extension://<uuid>`. Ollama's built-in allow-list (`envconfig.AllowedOrigins`: localhost / 127.0.0.1 / 0.0.0.0
+  on http(s), `app://`, `file://`, `tauri://`, `vscode-webview://`, `vscode-file://`) does not include extension
+  schemes, so Ollama answers 403 until the user sets `OLLAMA_ORIGINS=chrome-extension://*,moz-extension://*`. A 403
+  becomes `code: 'forbidden'` and the panel and the welcome page show that exact instruction. LM Studio does not check
+  the Origin.
+- **Runtime message** (`ai/messages.js`, validated by `cleanLlmRequest` in both the bridge and the background):
+  `{ type: 'sonara-llm', op: 'detect', refresh? }` → `{ ok: true, status: { ollama, lmstudio }, selected }`;
+  `{ op: 'plan', backend: 'auto'|'ollama'|'lmstudio', model: string|null, moodId, text ≤ 1000 }` →
+  `{ ok: true, raw, backend, model, ms }` | `{ ok: false, code, error }`; `{ op: 'open-setup' }` → `{ ok: true }`.
+  Codes: `no-permission`, `not-running`, `forbidden`, `unreachable`, `timeout`, `http`, `bad-json` (plus
+  `forbidden-sender`, `bad-request`). The listener answers with `sendResponse` and `return true` (works in both
+  browsers) and ignores other message types.
+- **Guards.** `sender.id === runtime.id`, `sender.tab` present and the sender URL on music.youtube.com; only
+  `DEFAULT_ENDPOINTS` (loopback) are passed to `planWithLocal`, which itself refuses non-loopback URLs. Detection is
+  cached 30 s; an `unreachable` plan clears the cache.
+- **Lifetime.** A first request may load the model (10-60 s). While a plan runs the background calls
+  `runtime.getPlatformInfo()` every 20 s so the Chrome service worker / Firefox event page is not suspended as idle.
+  If the reply is lost anyway, the MAIN world times out (130 s) and the built-in parser runs.
+- **Planner routing** (`settings.ai.provider`): `builtin` → null; `local` → always; `auto` (default) → only when the
+  vibe is described in words (presets stay instant). While planning, the status line says "Asking your local AI to
+  plan the set…".
+- **Settings** (`app/settings.js`): `ai: { provider: 'auto'|'local'|'builtin', backend: 'auto'|'ollama'|'lmstudio',
+  model: string ≤ 200 | null }`, clamped like the rest; `SETTINGS_VERSION` stays 1.
+- **UI** (`ui/aiSection.js`, in the Mix tab under the moods): provider select, one status line per backend, model
+  select (`Automatic` + detected models, value `backend|id`), **Detect**, **Test** (plans the default text and shows
+  "Planned "<label>" in 8.4 s with qwen3:8b (Ollama)" or the reason), **Allow local AI** when the permission is
+  missing. Controller commands: `setAi`, `detectAi`, `testAi`, `openAiSetup`; state `ai`. The panel detects once when
+  opened (at most every 30 s).
+
+---
+
 ## 10. Known limits (shown in README and UI where relevant)
 
 - The first track of a session starts on estimates (no wait). Every later track is pre-listened at 2x on the idle deck

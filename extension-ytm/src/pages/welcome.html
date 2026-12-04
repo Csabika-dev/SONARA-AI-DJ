@@ -38,6 +38,11 @@
   .status { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
   .status[data-state="granted"] { color: var(--a1); border-color: var(--a4); }
   .status[data-state="missing"] { color: var(--text); border-color: var(--a3); }
+  ul.detected { margin: 14px 0 0; padding-left: 20px; color: var(--muted); }
+  ul.detected:empty { display: none; }
+  p.note { margin: 14px 0 0; font-size: 13px; }
+  p.note[hidden] { display: none; }
+  a { color: var(--a1); }
   footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
   footer p { margin: 6px 0; }
   code { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-size: 12.5px; }
@@ -75,6 +80,19 @@
     <div class="row">
       <button id="open-ytm" type="button" class="secondary">Open YouTube Music</button>
     </div>
+  </section>
+
+  <section class="step" id="local-ai">
+    <h2><span class="num">3</span> Free local AI (optional)</h2>
+    <p>"Describe a vibe" can be planned by an AI model running on your own computer: free, private, no API key. Install <a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama</a> and run <code>ollama pull qwen3:8b</code> (any 7-14B instruct model works), or start the local server in LM Studio. Then allow SONARA to talk to it. SONARA only contacts <code>127.0.0.1</code> on this computer; nothing leaves your PC.</p>
+    <div class="row">
+      <button id="grant-ai" type="button">Allow local AI</button>
+      <button id="detect-ai" type="button" class="secondary">Detect</button>
+      <span class="status" id="ai-status" data-state="checking" role="status" aria-live="polite">Checking…</span>
+    </div>
+    <ul class="detected" id="ai-detected"></ul>
+    <p class="note" id="ai-forbidden" hidden>Ollama blocked the extension. Set the environment variable <code>OLLAMA_ORIGINS</code> to <code>chrome-extension://*,moz-extension://*</code> and restart Ollama (on Windows: Settings, System, About, Advanced system settings, Environment Variables; then quit Ollama from the tray and start it again).</p>
+    <p class="note">Then pick the AI planner and model in the SONARA panel (Mix tab, "AI planner") and press Test. If the model fails or is not running, SONARA quietly uses its built-in planner.</p>
   </section>
 
   <footer>

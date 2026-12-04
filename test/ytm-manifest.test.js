@@ -66,6 +66,15 @@ test('content scripts: bridge ISOLATED at document_start, app MAIN at document_i
   for (const c of cs) for (const m of c.matches) assert.ok(chrome.host_permissions.includes(m), m);
 });
 
+test('local AI: loopback-only OPTIONAL host permissions, requested at runtime (both browsers)', () => {
+  for (const m of [chrome, firefox]) {
+    assert.deepEqual(m.optional_host_permissions, ['http://127.0.0.1/*', 'http://localhost/*']);
+    for (const h of m.optional_host_permissions) assert.match(h, /^http:\/\/(127\.0\.0\.1|localhost)\/\*$/);
+    assert.ok(!m.host_permissions.some((h) => /127\.0\.0\.1|localhost/.test(h)), 'never a required permission');
+    assert.equal(m.optional_permissions, undefined);
+  }
+});
+
 test('web accessible resources: only the analyzer, only to music.youtube.com', () => {
   assert.deepEqual(chrome.web_accessible_resources, [{ resources: ['analyzer/*'], matches: ['https://music.youtube.com/*'] }]);
   assert.ok(builtFiles.has('analyzer/analyzer.html'));

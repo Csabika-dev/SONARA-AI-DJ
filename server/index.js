@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPlanner } from './ai.js';
+import { PROVIDERS, cleanAiSettings, createPlanner } from './ai.js';
 import { createApi, lanUrls } from './api.js';
 import { createAuth } from './auth.js';
 import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.js';
@@ -55,6 +55,16 @@ async function packageVersion() {
   }
 }
 
+/** data/config.json `ai` (lenient) plus the SONARA_AI_PROVIDER env override (startup only). */
+export function resolveAiSettings(raw, envProvider, log = () => {}) {
+  const settings = cleanAiSettings(raw);
+  if (envProvider) {
+    if (PROVIDERS.includes(envProvider)) settings.provider = envProvider;
+    else log('warn', `SONARA_AI_PROVIDER must be one of ${PROVIDERS.join(', ')}; ignoring it`);
+  }
+  return settings;
+}
+
 /** Upgrade handler: authenticates, then hands the socket to the hub. */
 function createUpgradeHandler({ auth, hub, sockets }) {
   return (req, socket, head) => {
@@ -66,9 +76,13 @@ function createUpgradeHandler({ auth, hub, sockets }) {
     if (url.pathname !== '/ws') return rejectUpgrade(socket, 404, 'Not found');
     const role = url.searchParams.get('role');
     const token = url.searchParams.get('token') ?? bearerToken(req);
-    if (role !== 'host' && role !== 'remote') return rejectUpgrade(socket, 400, 'role must be host or remote');
+    if (role !== 'host' && role !== 'remote' && role !== 'agent') return rejectUpgrade(socket, 400, 'role must be host, remote or agent');
     if (role === 'host') {
       if (!isLocalRequest(req)) return rejectUpgrade(socket, 403, 'The host must run on this computer');
+      if (!auth.isHostToken(token)) return rejectUpgrade(socket, 401, 'Host token required');
+    } else if (role === 'agent') {
+      // The MCP bridge (Claude Desktop / Claude Code) on this computer: loopback and the host token only.
+      if (!isLocalRequest(req)) return rejectUpgrade(socket, 403, 'Agents must run on this computer');
       if (!auth.isHostToken(token)) return rejectUpgrade(socket, 401, 'Host token required');
     } else if (!auth.isValidToken(token)) {
       // Finish the handshake and close with an auth code: a refused HTTP upgrade reaches browser and
@@ -97,6 +111,8 @@ export async function createServer({
   musicDir,
   fetchImpl = globalThis.fetch,
   anthropicClient = null,
+  aiSettings = null, // overrides data/config.json `ai` (tests)
+  aiDetect = null, // local-AI detector override (tests); default probes Ollama / LM Studio with fetchImpl
   youtubeApiKey = process.env.YOUTUBE_API_KEY || null,
   rootDir = ROOT_DIR,
   log = consoleLog,
@@ -119,7 +135,13 @@ export async function createServer({
   await auth.load();
   const library = createLibrary({ dataDir, musicDir: initialMusicDir, log });
   await library.init();
-  const planner = createPlanner({ client: anthropicClient, log });
+  const planner = createPlanner({
+    client: anthropicClient,
+    log,
+    fetchImpl,
+    settings: resolveAiSettings(aiSettings ?? config.ai, process.env.SONARA_AI_PROVIDER, log),
+    ...(aiDetect ? { detect: aiDetect } : {}),
+  });
   const youtube = createYouTubeSearch({ fetchImpl, apiKey: youtubeApiKey });
   const handleApi = createApi({
     auth,

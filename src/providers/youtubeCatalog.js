@@ -54,7 +54,26 @@ export function createYouTubeCatalog({ api, maxQueries = MAX_QUERIES, log = () =
     };
   }
 
-  return { id: 'youtube', capabilities: { tempo: false, eq: false, fx: false }, discover, prepare };
+  return { id: 'youtube', capabilities: { tempo: false, eq: false, fx: false }, discover, prepare, lookup: lookupYouTube };
+}
+
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+/**
+ * Tracks for specific YouTube video ids (DJSession.enqueue, e.g. picked by the Claude app): { id, title?, artist? }
+ * refs become Tracks with the same genre estimates discovery gives (genres named in the title). Ids that are not
+ * YouTube video ids are left out.
+ */
+export async function lookupYouTube(refs) {
+  const out = [];
+  for (const ref of Array.isArray(refs) ? refs : []) {
+    const id = typeof ref?.id === 'string' ? ref.id.trim() : '';
+    if (!VIDEO_ID_RE.test(id)) continue;
+    const title = typeof ref.title === 'string' ? ref.title.slice(0, 200) : '';
+    const artist = typeof ref.artist === 'string' ? ref.artist.slice(0, 200) : '';
+    out.push(toTrack({ id, title, artist, duration: 0 }, { text: '', genres: [] }));
+  }
+  return out;
 }
 
 /**

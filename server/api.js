@@ -5,7 +5,7 @@ import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, TRACK_ID_RE, validateAnalysis } from './analysis-store.js';
-import { MAX_TEXT_LENGTH } from './ai.js';
+import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import {
   HttpError, bearerToken, clientIp, isLocalRequest, readJson, sendJson,
 } from './http-util.js';
@@ -101,13 +101,45 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
   }
 
   // ---- handlers ----
-  async function health(req, res) {
+  /** { provider, active, backend?, model? } from the cached status (a stale cache costs one ≤ 1.5 s probe). */
+  // `detailed` adds backend + model (which model the user installed): only for this computer or a paired
+  // device, like musicDir. Anyone else on the LAN sees only { provider, active } (the status is cached for
+  // STATUS_TTL_MS, so health costs at most one short probe per 30 s whoever asks).
+  async function aiSummary(detailed) {
+    if (typeof planner.status !== 'function') return { provider: 'claude', active: (await planner.available()) ? 'claude' : 'builtin' };
+    const s = await planner.status();
+    const out = { provider: s.provider, active: s.active };
+    if (detailed && s.active === 'local' && s.local?.selected) Object.assign(out, s.local.selected);
+    return out;
+  }
+
+  /** A request from this computer, or one carrying a valid (paired or host) token. */
+  function isTrusted(req, url) {
+    if (isLocalRequest(req)) return true;
+    try {
+      return auth.isValidToken(tokenFrom(req, url, false));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Aborts when the HTTP client goes away before the answer was sent (browser timeout, tab closed). */
+  function clientGone(res) {
+    const ctrl = new AbortController();
+    res.once('close', () => {
+      if (!res.writableEnded) ctrl.abort();
+    });
+    return ctrl.signal;
+  }
+
+  async function health(req, res, url) {
     const body = {
       ok: true,
       version,
       claude: await planner.available(),
       youtubeApi: youtube.mode === 'data-api',
       tracks: library.size,
+      ai: await aiSummary(isTrusted(req, url)),
     };
     // The absolute music path usually contains the OS account name, so only this computer sees it
     // (the desktop Settings panel reads it from here; LAN devices use the token-gated /api/library).
@@ -231,7 +263,49 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     const body = await readJson(req, 8 * 1024);
     const moodId = typeof body.moodId === 'string' ? body.moodId.slice(0, 40) : 'custom';
     const text = typeof body.text === 'string' ? body.text.slice(0, MAX_TEXT_LENGTH) : '';
-    sendJson(res, 200, { spec: await planner.planJourney({ moodId, text }) });
+    if (typeof planner.plan === 'function') {
+      const { spec, source } = await planner.plan({ moodId, text, signal: clientGone(res) });
+      if (res.writableEnded || res.destroyed) return;
+      return sendJson(res, 200, { spec, source: spec ? source : null });
+    }
+    const spec = await planner.planJourney({ moodId, text });
+    sendJson(res, 200, { spec, source: spec ? 'claude' : null });
+  }
+
+  // ---- AI planner settings (docs/FREE-AI.md 2.3; host only) ----
+  let aiTestRunning = false;
+
+  async function aiInfo(req, res, url) {
+    requireHost(req, url);
+    const refresh = url.searchParams.get('refresh') === '1';
+    const status = await planner.status({ refresh });
+    sendJson(res, 200, { settings: planner.getSettings(), status, lastPlan: planner.lastPlan ?? null });
+  }
+
+  async function aiSettings(req, res, url) {
+    requireHost(req, url);
+    const body = await readJson(req, 4 * 1024);
+    const checked = validateAiPatch(body, planner.getSettings());
+    if (!checked.ok) throw new HttpError(400, checked.error);
+    const settings = planner.setSettings(checked.value);
+    await saveConfig({ ai: settings });
+    sendJson(res, 200, { settings, status: await planner.status() });
+  }
+
+  async function aiTest(req, res, url) {
+    requireHost(req, url);
+    const body = await readJson(req, 8 * 1024);
+    if (body.text !== undefined && (typeof body.text !== 'string' || body.text.length > MAX_TEXT_LENGTH)) {
+      throw new HttpError(400, `text must be a string of at most ${MAX_TEXT_LENGTH} characters`);
+    }
+    if (aiTestRunning) throw new HttpError(409, 'A test is already running');
+    aiTestRunning = true;
+    try {
+      const result = await planner.test({ text: body.text, signal: clientGone(res) });
+      if (!res.writableEnded && !res.destroyed) sendJson(res, 200, result);
+    } finally {
+      aiTestRunning = false;
+    }
   }
 
   // ---- routing ----
@@ -249,6 +323,9 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['PUT', /^\/api\/analysis\/([^/]+)$/, putAnalysis],
     ['GET', /^\/api\/yt\/search$/, ytSearch],
     ['POST', /^\/api\/plan$/, plan],
+    ['GET', /^\/api\/ai$/, aiInfo],
+    ['POST', /^\/api\/ai\/settings$/, aiSettings],
+    ['POST', /^\/api\/ai\/test$/, aiTest],
   ];
 
   /** Handles /api/* requests. Returns false for paths that aren't API routes. */

@@ -801,3 +801,114 @@ describe('ytm controller: dispose', () => {
     assert.equal(env.decks().disposed, true);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------
+// Local AI planner (docs/FREE-AI.md section 4)
+
+const AI_SPEC = {
+  label: 'Warehouse at dawn',
+  segments: [
+    { share: 0.5, genres: ['deep house'], energyStart: 0.4, energyEnd: 0.6, bpmMin: 118, bpmMax: 123 },
+    { share: 0.5, genres: ['melodic techno'], energyStart: 0.6, energyEnd: 0.85, bpmMin: 122, bpmMax: 126 },
+  ],
+  familiarity: 0.5,
+  searchQueries: ['Bicep Glue', 'Tale Of Us'],
+};
+
+class LlmStorage extends FakeStorage {
+  llmCalls = [];
+  replies = {
+    detect: { ok: true, status: { ollama: { running: true, url: 'http://127.0.0.1:11434', models: [{ id: 'qwen3:8b', label: 'qwen3:8b (8.2B)' }] }, lmstudio: { running: false, url: 'http://127.0.0.1:1234', models: [], error: 'not running' } }, selected: { backend: 'ollama', model: 'qwen3:8b' } },
+    plan: { ok: true, raw: AI_SPEC, backend: 'ollama', model: 'qwen3:8b', ms: 4200 },
+    'open-setup': { ok: true },
+  };
+  async llm(msg) { this.llmCalls.push(msg); return this.replies[msg.op]; }
+}
+
+describe('ytm controller: local AI planner', () => {
+  test('settings.ai defaults to auto and is exposed in state; opening the panel detects local AI', async () => {
+    const storage = new LlmStorage();
+    const env = makeEnv({ storage });
+    await env.app.init();
+    assert.deepEqual(env.app._internals().settings.ai, { provider: 'auto', backend: 'auto', model: null });
+    assert.equal(env.state().ai.provider, 'auto');
+    await env.app.dispatch('openPanel');
+    await flush();
+    assert.deepEqual(storage.llmCalls[0], { op: 'detect', refresh: false });
+    const ai = env.state().ai;
+    assert.equal(ai.permission, true);
+    assert.equal(ai.status.ollama.running, true);
+    assert.deepEqual(ai.selected, { backend: 'ollama', model: 'qwen3:8b' });
+  });
+
+  test('a described vibe is planned by the local model; a preset is not', async () => {
+    const storage = new LlmStorage();
+    const env = await started({ storage }, { mood: 'custom', text: 'warehouse at dawn' });
+    const plans = storage.llmCalls.filter((m) => m.op === 'plan');
+    assert.equal(plans.length, 1);
+    assert.equal(plans[0].text, 'warehouse at dawn');
+    assert.equal(env.app._internals().engine.session.journey.label, 'Warehouse at dawn');
+    assert.equal(env.state().ai.last.ok, true);
+    assert.equal(env.state().ai.planning, false, 'planning status cleared');
+
+    const s2 = new LlmStorage();
+    const env2 = await started({ storage: s2 }, { mood: 'techno' });
+    assert.equal(s2.llmCalls.filter((m) => m.op === 'plan').length, 0, 'presets stay instant in auto');
+    assert.ok(env2.app._internals().engine.session.running);
+  });
+
+  test('a failing or invalid local reply falls back to the built-in planner', async () => {
+    const storage = new LlmStorage();
+    storage.replies.plan = { ok: true, raw: { label: 'broken', segments: 'nope' }, backend: 'ollama', model: 'qwen3:8b' };
+    const env = await started({ storage }, { mood: 'custom', text: 'dark techno' });
+    const session = env.app._internals().engine.session;
+    assert.ok(session.running, 'still plays');
+    assert.notEqual(session.journey.label, 'broken');
+    assert.equal(env.state().ai.last.ok, false);
+    assert.equal(env.state().ai.last.code, 'invalid');
+  });
+
+  test('setAi validates and persists; builtin never asks the model; works without a bridge (memory storage)', async () => {
+    const storage = new LlmStorage();
+    const env = makeEnv({ storage });
+    await env.app.init();
+    assert.equal((await env.app.dispatch('setAi', { provider: 'builtin' })).ok, true);
+    assert.equal(JSON.parse(storage.get(SETTINGS_KEY)).ai.provider, 'builtin');
+    const bad = await env.app.dispatch('setAi', { provider: 'claude' });
+    assert.equal(bad.ok, false);
+    await env.app.dispatch('setAi', { backend: 'ollama', model: 'llama3.1:8b' });
+    assert.deepEqual(env.app._internals().settings.ai, { provider: 'builtin', backend: 'ollama', model: 'llama3.1:8b' });
+    await env.app.dispatch('openPanel');
+    await env.app.dispatch('start', { mood: 'custom', text: 'anything' });
+    await flush();
+    assert.equal(storage.llmCalls.filter((m) => m.op === 'plan').length, 0);
+
+    const noBridge = makeEnv({ storage: new FakeStorage({ fail: true }) });
+    await noBridge.app.init();
+    await noBridge.app.dispatch('setAi', { provider: 'local' });
+    const t = await noBridge.app.dispatch('testAi', {});
+    assert.equal(t.test.ok, false);
+    assert.equal(t.test.code, 'no-bridge');
+  });
+
+  test('testAi reports the plan; detectAi refreshes; no permission shows Allow; openAiSetup asks the background', async () => {
+    const storage = new LlmStorage();
+    const env = makeEnv({ storage });
+    await env.app.init();
+    const r = await env.app.dispatch('testAi', {});
+    assert.equal(r.ok, true);
+    assert.deepEqual({ ...env.state().ai.test, ms: 0 }, { ok: true, label: 'Warehouse at dawn', segments: 2, backend: 'ollama', model: 'qwen3:8b', ms: 0 });
+    assert.equal(env.state().ai.testing, false);
+
+    storage.replies.detect = { ok: false, code: 'no-permission', error: 'x' };
+    await env.app.dispatch('detectAi', {});
+    assert.deepEqual(storage.llmCalls.at(-1), { op: 'detect', refresh: true });
+    assert.equal(env.state().ai.permission, false);
+    assert.match(env.state().ai.error, /Allow local AI/);
+
+    await env.app.dispatch('openAiSetup', {});
+    assert.deepEqual(storage.llmCalls.at(-1), { op: 'open-setup' });
+    storage.replies['open-setup'] = { ok: false, code: 'no-background' };
+    assert.equal((await env.app.dispatch('openAiSetup', {})).ok, false);
+  });
+});

@@ -22,6 +22,8 @@ const REPLAY_AGE = 20;
 const STATE_INTERVAL_MS = 1000;
 const TYPICAL_TRACK_MIN = 4;
 const MIN_LEAD_S = 1; // a planned transition must start at least this far ahead of the playhead
+export const QUEUE_MAX = 50; // tracks waiting from enqueue() (e.g. picked by the Claude app over MCP)
+export const QUEUE_UNSUPPORTED = 'Queueing specific tracks isn\'t supported with this music source';
 
 /**
  * Error codes that say the *playback setup* is broken (capture extension missing/unpaired, deck tab closed, the
@@ -67,6 +69,7 @@ export class DJSession {
   #journeyOffsetMin = 0;
   #setupBlockedUntil = 0; // clock ms: a setup error (see SETUP_ERROR_CODES) holds new loads until then
   #setupError = null;
+  #queue = [];         // Tracks to play next, in order (enqueue); each leaves the queue when it starts playing
 
   constructor({ catalog, performer, planner = null, clock = { now: () => Date.now() }, storage = null, rng = Math.random, log = null, durationMin = 60 } = {}) {
     if (!catalog || !performer) throw new Error('DJSession needs a catalog and a performer');
@@ -148,7 +151,7 @@ export class DJSession {
     }
   }
 
-  async #boot(gen, { moodId, text, intensity, durationMin }) {
+  async #boot(gen, { moodId, text, intensity, durationMin, spec }) {
     this.#resetRuntime();
     this.running = true;
     this.#setMood(moodId, text);
@@ -164,7 +167,9 @@ export class DJSession {
       this.#log('warn', `Ignoring unusable saved session: ${errText(e)}`);
       restored = {};
     }
-    const journey = restored.journey || (await this.#planJourney());
+    // A journey handed in as a spec (e.g. designed in the Claude app) wins over a restored one.
+    if (spec) restored = { ...restored, journey: null, elapsedMin: 0 };
+    const journey = restored.journey || (await this.#planJourney(spec));
     if (gen !== this.#gen) return false;
     this.journey = journey;
     this.#journeyStartActive = 0;
@@ -202,6 +207,7 @@ export class DJSession {
     }
     this.#current = null;
     this.#next = null;
+    this.#queue = [];
     this.#setStatus('Stopped');
   }
 
@@ -241,8 +247,11 @@ export class DJSession {
     return true;
   }
 
-  /** Change the mood: replans the journey from now on; the current track keeps playing. */
-  async setMood({ moodId, text } = {}) {
+  /**
+   * Change the mood: replans the journey from now on; the current track keeps playing. With spec (a JourneySpec
+   * designed elsewhere, e.g. by the Claude app) that plan is used as is and the planner is not asked.
+   */
+  async setMood({ moodId, text, spec } = {}) {
     const req = ++this.#moodReq;
     this.#setMood(moodId, text);
     if (!this.running) return;
@@ -250,7 +259,7 @@ export class DJSession {
     // Only the latest mood request may apply its journey (an older, slower planner reply must not win).
     const stale = () => gen !== this.#gen || req !== this.#moodReq;
     this.#setStatus('Re-planning the journey');
-    const journey = await this.#planJourney();
+    const journey = await this.#planJourney(spec);
     if (stale()) return;
     this.journey = journey;
     this.#journeyStartActive = this.#activeMs();
@@ -268,6 +277,55 @@ export class DJSession {
     await this.#planNext(gen);
     if (stale()) return;
     this.#emit();
+  }
+
+  /**
+   * Play specific tracks next (after the current one), in order. `refs` are { id, title?, artist? } resolved by the
+   * catalog's optional lookup(refs). `replace` empties the queue first. → { queued, skipped: [{ id, reason }] }
+   */
+  async enqueue(refs, { replace = false } = {}) {
+    if (typeof this.catalog.lookup !== 'function') throw new Error(QUEUE_UNSUPPORTED);
+    if (!this.running) throw new Error('Nothing is playing: start a set first');
+    const list = Array.isArray(refs) ? refs.filter((r) => r && typeof r.id === 'string' && r.id) : [];
+    const gen = this.#gen;
+    const found = list.length ? await this.catalog.lookup(list) : [];
+    if (gen !== this.#gen || !this.running) throw new Error('The set stopped while the tracks were looked up');
+    const byId = new Map();
+    for (const t of Array.isArray(found) ? found : []) if (t && t.id != null) byId.set(String(t.id), t);
+
+    const before = this.#queue.length ? this.#queue[0].id : null;
+    if (replace) this.#queue = [];
+    const skipped = [];
+    let queued = 0;
+    for (const ref of list) {
+      const track = byId.get(ref.id);
+      let reason = null;
+      if (!track) reason = 'not found';
+      else if (this.#unplayable.has(track.id)) reason = 'could not be played earlier';
+      else if (this.#current?.track.id === track.id) reason = 'playing now';
+      else if (this.#queue.some((q) => q.id === track.id)) reason = 'already queued';
+      else if (this.#queue.length >= QUEUE_MAX) reason = 'queue full';
+      if (reason) { skipped.push({ id: ref.id, reason }); continue; }
+      this.#queue.push(track);
+      queued++;
+    }
+    const head = this.#queue.length ? this.#queue[0].id : null;
+    // The prepared next track is no longer what plays next: prepare the queue head instead (not mid-transition:
+    // the queue is picked up when the incoming track becomes current).
+    if (head !== before && this.#next && this.#next.track.id !== head && !this.#transitioning) {
+      this.#invalidateNext();
+      this.#guard(this.#planNext(this.#gen));
+    } else if (this.#next && !this.#transitioning && this.#queue.some((q) => q.id === this.#next.track.id)) {
+      this.#next.follow = this.#queuedFollow(this.#next.track.id);
+    }
+    if (queued) this.#log('info', `Queued ${queued} track${queued === 1 ? '' : 's'}`);
+    this.#emit();
+    return { queued, skipped };
+  }
+
+  /** Tracks waiting in the queue (play order). */
+  get queue() {
+    return this.#queue.slice();
   }
 
   setIntensity(v) {
@@ -347,6 +405,7 @@ export class DJSession {
         label: this.journey.label, durationMin: this.journey.durationMin, elapsedMin: this.#journeyElapsedMin(),
         targetEnergy: target.energy, segments: this.journey.segments,
       } : null,
+      queue: this.#queue.map((t) => ({ title: t.title, artist: t.artist })),
     };
   }
 
@@ -359,10 +418,11 @@ export class DJSession {
     this.moodId = getMood(moodId) ? moodId : t ? 'custom' : this.moodId || 'club';
   }
 
-  async #planJourney() {
+  async #planJourney(given = null) {
     // Capture the mood now: another setMood() may change it while the planner is thinking.
     const { moodId, text, durationMin } = { moodId: this.moodId, text: this.text, durationMin: this.durationMin };
     const opts = { moodId, text, durationMin };
+    if (given && Array.isArray(given.segments) && given.segments.length) return journeyFromSpec(given, opts);
     let spec = null;
     if (this.planner?.planJourney) {
       try {
@@ -511,6 +571,10 @@ export class DJSession {
    * plan (or null for a fresh start); `valid()` is checked after every await so stale work never touches a deck.
    */
   async #acquire(deck, { target, nextTarget, makePlan, valid }) {
+    if (this.#queue.length) {
+      const queued = await this.#acquireQueued(deck, { makePlan, valid });
+      if (queued || !valid()) return queued;
+    }
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const { list, exclude, history } = this.#candidates();
       const pick = pickNext(list, {
@@ -545,6 +609,53 @@ export class DJSession {
     }
     this.#log('warn', `No playable track after ${MAX_ATTEMPTS} attempts`);
     return null;
+  }
+
+  /**
+   * Prepare and load the queue head (enqueue). A track that fails is dropped from the queue and the next queued one is
+   * tried; null when the queue ran out (the caller then picks from the pool) or the work went stale.
+   */
+  async #acquireQueued(deck, { makePlan, valid }) {
+    while (this.#queue.length) {
+      const head = this.#queue[0];
+      if (this.#current?.track.id === head.id || this.#unplayable.has(head.id)) { this.#queue.shift(); continue; }
+      let track;
+      try {
+        track = { ...head, ...(await this.catalog.prepare(head)) };
+      } catch (e) {
+        if (!valid()) return null;
+        if (this.#notTheTrack(e)) return null;
+        this.#markUnplayable(head, e);
+        this.#dropQueued(head.id);
+        continue;
+      }
+      if (!valid()) return null;
+      this.#pool.set(track.id, track);
+      const plan = makePlan(track);
+      try {
+        await this.performer.load(deck, track, { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? 1 });
+      } catch (e) {
+        if (!valid()) return null;
+        if (this.#notTheTrack(e)) return null;
+        this.#markUnplayable(track, e);
+        this.#dropQueued(track.id);
+        continue;
+      }
+      if (!valid()) return null;
+      this.#setupError = null;
+      return { track, plan, follow: this.#queuedFollow(track.id) };
+    }
+    return null;
+  }
+
+  #dropQueued(id) {
+    this.#queue = this.#queue.filter((t) => t.id !== id);
+  }
+
+  /** The queued tracks after id (shown as upcoming after the prepared next track). */
+  #queuedFollow(id) {
+    const i = this.#queue.findIndex((t) => t.id === id);
+    return i >= 0 ? this.#queue.slice(i + 1, i + 3) : [];
   }
 
   // -------------------------------------------------------------------------------------------------------
@@ -590,6 +701,7 @@ export class DJSession {
     this.#current = { deck, track, startedAt: this.clock.now(), lastPos: 0, resumeTried: false, dropAfter: -Infinity };
     this.#next = null;
     this.#nextToken++;
+    if (this.#queue.length) this.#dropQueued(track.id);
     this.#history.push(track);
     if (this.#history.length > MEMORY_TRACKS) this.#history.splice(0, this.#history.length - MEMORY_TRACKS);
     this.#playedIds.add(track.id);
@@ -848,6 +960,7 @@ export class DJSession {
     this.#starting = null;
     this.#setupBlockedUntil = 0;
     this.#setupError = null;
+    this.#queue = [];
     this.#discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, hold: false };
     this.paused = false;
     this.#pausedTotal = 0;

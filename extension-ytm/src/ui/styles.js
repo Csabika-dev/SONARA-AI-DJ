@@ -131,6 +131,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: ${t.accent}; }
 .mood[aria-pressed="true"] { border-color: ${t.accentLight}; box-shadow: 0 0 0 1px ${t.accentLight}, ${t.glow}; }
 .custom { margin-top: 8px; }
 .custom[hidden] { display: none; }
+.ai .input { margin-bottom: 8px; }
+.ai .ai-free { font-size: 11px; color: ${t.accent2}; margin-bottom: 8px; }
+.ai-local { margin-top: 2px; font-size: 12px; }
+.ai-local[hidden], .ai-local [hidden] { display: none; }
+.ai-row { margin-top: 8px; }
+.ai-row .input { margin-bottom: 0; }
+.ai-local > .btn.primary { margin-top: 8px; width: 100%; }
 .now { display: flex; gap: 12px; align-items: center; }
 .art { width: 64px; height: 64px; border-radius: 10px; background: ${t.surface2}; object-fit: cover; flex: 0 0 64px; }
 .title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

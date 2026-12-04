@@ -20,6 +20,9 @@ const LIBRARY_POLL_MS = 60_000;
 const SOURCE_KEY = 'sonara.source';
 const SOURCES = ['local', 'youtube', 'youtube-capture'];
 const CAPTURE = 'youtube-capture';
+// Above the server's overall plan budget (server/ai.js PLAN_BUDGET_MS = 140 s: local model ≤ 120 s, then Claude only
+// in the time left). Giving up aborts the request, which cancels the server's work; the built-in planner takes over.
+const PLAN_TIMEOUT_MS = 150_000;
 
 // ---------------------------------------------------------------- small infrastructure
 
@@ -91,9 +94,15 @@ async function boot() {
 
   const engine = mods.createAudioEngine();
   const analyzer = mods.createAnalyzer({ api });
+  // AI calls can take a while (a local model may load from disk first): they get a longer, still bounded timeout.
+  // A timeout or any error returns null, and the session uses its built-in planner.
+  const postSlow = async (path, body, timeout) => {
+    const res = await api.raw(path, { method: 'POST', body: JSON.stringify(body), timeout, headers: { 'Content-Type': 'application/json' } });
+    return res.json();
+  };
   const planner = {
     async planJourney({ moodId, text }) {
-      try { return (await api.post('/api/plan', { moodId, text }))?.spec ?? null; } catch { return null; }
+      try { return (await postSlow('/api/plan', { moodId, text }, PLAN_TIMEOUT_MS))?.spec ?? null; } catch { return null; }
     },
   };
 
@@ -284,6 +293,9 @@ async function boot() {
       libraryProgress: () => library.progress(),
       output,
       setOutput: (deviceId) => controller.dispatch('setOutput', { deviceId }),
+      aiStatus: (refresh) => api.get(refresh ? '/api/ai?refresh=1' : '/api/ai'),
+      setAiSettings: (patch) => api.post('/api/ai/settings', patch),
+      testAi: (text) => postSlow('/api/ai/test', text ? { text } : {}, PLAN_TIMEOUT_MS),
     },
   });
 

@@ -361,6 +361,17 @@ kbd { font-family: var(--mono); font-size: .78rem; padding: .05rem .35rem; borde
 .settings::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(6px); }
 .settings[open] { animation: rise .3s var(--ease) both; }
 .settings-block { padding: 1rem 0; border-top: 1px solid var(--line); }
+/* AI planner (local model / Claude / built-in) */
+#ai-provider { margin: .2rem 0 .6rem; }
+.ai-active { color: var(--accent-light); }
+.ai-local { margin: .4rem 0 .8rem; padding: .75rem .9rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(139, 92, 246, .06); }
+.ai-local .inline-form { margin-top: .3rem; flex-wrap: wrap; align-items: center; }
+.ai-local .select-input { flex: 1 1 14rem; min-width: 0; }
+.ai-backend { margin: 0 0 .2rem; font-size: .88rem; }
+.ai-test:not(:empty) { margin-top: .5rem; color: var(--accent-light); }
+.ai-help p { margin: 0 0 .3rem; }
+.ai-help .steps { margin: 0; }
+.settings code { font-family: var(--mono); font-size: .85em; padding: .05rem .3rem; border-radius: 6px; background: rgba(139, 92, 246, .16); color: var(--accent-light); }
 .setting-value { margin: 0 0 .35rem; color: var(--text-dim); }
 .settings .hint { display: block; margin: 0 0 .2rem; }
 .steps { margin: 0 0 .8rem; padding-left: 1.2rem; color: var(--text-dim); }

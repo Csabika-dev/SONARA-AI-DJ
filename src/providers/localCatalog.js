@@ -107,6 +107,11 @@ export function createLocalCatalog({ api, analyzer, now = Date.now, rng = Math.r
     prepare,
     invalidate,
     library: async () => [...(await library()).values()],
+    /** Library tracks for specific ids (DJSession.enqueue); unknown ids are left out. */
+    async lookup(refs) {
+      const tracks = await library();
+      return (Array.isArray(refs) ? refs : []).map((r) => tracks.get(String(r?.id))).filter((t) => t && !t.unplayable);
+    },
   };
 }
 

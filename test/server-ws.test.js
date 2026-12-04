@@ -94,13 +94,15 @@ describe('WebSocket hub over a real server', () => {
 
     a.send({ type: 'command', id: 'id-a', cmd: 'setVolume', args: { value: 0.4 } });
     b.send({ type: 'command', id: 'id-b', cmd: 'pause' });
-    const cmdA = await host.next((m) => m.id === 'id-a');
-    const cmdB = await host.next((m) => m.id === 'id-b');
-    assert.deepEqual(cmdA, { type: 'command', id: 'id-a', cmd: 'setVolume', args: { value: 0.4 } });
-    assert.deepEqual(cmdB, { type: 'command', id: 'id-b', cmd: 'pause', args: {} });
+    // The host sees ids namespaced per connection ("<seq>:<id>"), so two clients may use the same id.
+    const cmdA = await host.next((m) => typeof m.id === 'string' && m.id.endsWith(':id-a'));
+    const cmdB = await host.next((m) => typeof m.id === 'string' && m.id.endsWith(':id-b'));
+    assert.deepEqual(cmdA, { type: 'command', id: cmdA.id, cmd: 'setVolume', args: { value: 0.4 } });
+    assert.deepEqual(cmdB, { type: 'command', id: cmdB.id, cmd: 'pause', args: {} });
+    assert.notEqual(cmdA.id.split(':')[0], cmdB.id.split(':')[0]);
 
-    host.send({ type: 'ack', id: 'id-b', ok: false, error: 'Nothing playing' });
-    host.send({ type: 'ack', id: 'id-a', ok: true });
+    host.send({ type: 'ack', id: cmdB.id, ok: false, error: 'Nothing playing' });
+    host.send({ type: 'ack', id: cmdA.id, ok: true });
     assert.deepEqual(await a.next(ofType('ack')), { type: 'ack', id: 'id-a', ok: true });
     assert.deepEqual(await b.next(ofType('ack')), { type: 'ack', id: 'id-b', ok: false, error: 'Nothing playing' });
     assert.equal(a.inbox.filter(ofType('ack')).length, 0);
@@ -119,7 +121,7 @@ describe('WebSocket hub over a real server', () => {
 
     // Host leaves: pending commands fail, remotes learn the host is gone.
     a.send({ type: 'command', id: 'pending-1', cmd: 'skip' });
-    await host.next((m) => m.id === 'pending-1');
+    await host.next((m) => typeof m.id === 'string' && m.id.endsWith(':pending-1'));
     host.ws.close();
     assert.deepEqual(await a.next(ofType('ack')), { type: 'ack', id: 'pending-1', ok: false, error: 'Host disconnected' });
     assert.deepEqual(await a.next(ofType('hostStatus')), { type: 'hostStatus', connected: false });
@@ -152,7 +154,7 @@ describe('WebSocket hub over a real server', () => {
     remote.send({ type: 'command', id: 'ok-1', cmd: '' });
     assert.deepEqual(await remote.next(ofType('ack')), { type: 'ack', id: 'ok-1', ok: false, error: 'Invalid command' });
     remote.send({ type: 'command', id: 'ok-2', cmd: 'resume' });
-    assert.equal((await host.next(ofType('command'))).id, 'ok-2');
+    assert.match((await host.next(ofType('command'))).id, /^[0-9a-z]+:ok-2$/);
     host.ws.close();
     remote.ws.close();
     await Promise.all([host.closed, remote.closed]);

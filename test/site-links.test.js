@@ -149,3 +149,25 @@ test('browser requirements match the README: Firefox runs the app, capture needs
     assert.match(html, /Firefox/, `${page} mentions Firefox support`);
   }
 });
+
+test('the guide documents free AI: local models and the Claude app over MCP, with placeholder paths only', () => {
+  const docs = PAGES['site/docs/index.html'];
+  for (const s of ['ollama pull qwen3:8b', 'LM Studio', '11434', '1234', 'claude_desktop_config.json',
+    '%APPDATA%\\Claude\\claude_desktop_config.json', '~/Library/Application Support/Claude/claude_desktop_config.json',
+    '"mcpServers"', 'C:\\\\path\\\\to\\\\Sonara\\\\server\\\\mcp.js', 'SONARA_URL',
+    'claude mcp add sonara --scope user -e SONARA_URL=http://127.0.0.1:4870 -- node /path/to/Sonara/server/mcp.js',
+    'npx @modelcontextprotocol/inspector node server/mcp.js', 'plan_journey', 'Forget paired phones']) {
+    assert.ok(docs.includes(s), `AI section mentions ${s}`);
+  }
+  // The JSON snippet is valid JSON once the HTML is stripped.
+  const snippet = /<pre><code>(\{\s*"mcpServers"[\s\S]*?)<\/code><\/pre>/.exec(docs)?.[1];
+  assert.ok(snippet, 'Claude Desktop config snippet present');
+  const config = JSON.parse(snippet);
+  assert.deepEqual(config.mcpServers.sonara.args, ['C:\\path\\to\\Sonara\\server\\mcp.js']);
+  for (const [page, html] of Object.entries(PAGES)) {
+    assert.doesNotMatch(html, /C:\\+Users\\+|\/Users\/[a-z]|\/home\/[a-z]/i, `${page}: no personal paths`);
+  }
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.scripts.mcp, 'node server/mcp.js');
+  assert.ok(pkg.dependencies['@modelcontextprotocol/sdk']);
+});

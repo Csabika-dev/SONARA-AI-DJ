@@ -25,6 +25,7 @@ for (const flavor of ['chrome', 'firefox']) {
     installBackground(api);
     assert.equal(api.action.onClicked.listeners.length, 1);
     assert.equal(api.runtime.onInstalled.listeners.length, 1);
+    assert.equal(api.runtime.onMessage.listeners.length, 1, 'local AI requests (sonara-llm) from the bridge');
   });
 
   test(`${flavor}: toolbar click on a YouTube Music tab toggles the panel`, async () => {

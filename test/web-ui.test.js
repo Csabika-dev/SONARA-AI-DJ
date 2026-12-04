@@ -11,6 +11,9 @@ import {
 import { sampleJourney, makeScale, energyAt, drawJourney, journeyClockOffset, playedOnJourney } from '../web/ui/journeyCurve.js';
 import { moodAfterVibeInput } from '../web/ui/startView.js';
 import { artworkSrc, setArtworkResolver } from '../web/ui/artwork.js';
+import {
+  PROVIDER_OPTIONS, aiSummary, backendLine, claudeSentence, modelOptions, modelValue, parseModelValue, providerLabel, testSentence,
+} from '../web/ui/settingsPanel.js';
 
 describe('journey clock', () => {
   test('the offset may be negative after a mid-set mood change', () => {
@@ -45,6 +48,63 @@ describe('artwork src', () => {
       assert.equal(artworkSrc('https://i.ytimg.com/x.jpg'), 'https://i.ytimg.com/x.jpg');
       assert.equal(artworkSrc(null), null);
     } finally { setArtworkResolver(null); }
+  });
+});
+
+describe('settings: AI planner helpers', () => {
+  const local = {
+    ollama: { running: true, url: 'http://127.0.0.1:11434', models: [{ id: 'qwen3:8b', label: 'qwen3:8b (8.2B)' }, { id: 'llama3.2', label: 'llama3.2' }] },
+    lmstudio: { running: false, url: 'http://127.0.0.1:1234', models: [], error: 'not running' },
+    selected: { backend: 'ollama', model: 'qwen3:8b' },
+  };
+
+  test('provider choices match the server enum, in the documented order', () => {
+    assert.deepEqual(PROVIDER_OPTIONS.map(([v]) => v), ['auto', 'local', 'claude', 'builtin']);
+    assert.equal(providerLabel('local'), 'Local AI (free, on this PC)');
+    assert.equal(providerLabel('nope'), 'Auto (recommended)');
+  });
+
+  test('backend status lines are plain language', () => {
+    assert.equal(backendLine('Ollama', local.ollama), 'Ollama: running, 2 models');
+    assert.equal(backendLine('Ollama', { running: true, models: [{ id: 'a' }] }), 'Ollama: running, 1 model');
+    assert.match(backendLine('Ollama', { running: true, models: [] }), /no model is downloaded/);
+    assert.equal(backendLine('LM Studio', local.lmstudio), 'LM Studio: not running');
+    assert.match(backendLine('Ollama', { running: false, error: 'forbidden (403)' }), /403/);
+    assert.match(backendLine('Ollama', { running: false, error: 'timed out' }), /timed out/);
+  });
+
+  test('model select values round-trip to a settings patch', () => {
+    const options = modelOptions(local, { backend: 'auto', model: null });
+    assert.deepEqual(options.map((o) => o.value), ['auto', 'ollama|qwen3:8b', 'ollama|llama3.2']);
+    assert.equal(options[1].label, 'qwen3:8b (8.2B) \u00b7 Ollama');
+    assert.equal(modelValue({ backend: 'auto', model: null }, local), 'auto');
+    assert.equal(modelValue({ backend: 'auto', model: 'llama3.2' }, local), 'ollama|llama3.2');
+    assert.equal(modelValue({ backend: 'lmstudio', model: 'mistral' }, local), 'lmstudio|mistral');
+    const missing = modelOptions(local, { backend: 'lmstudio', model: 'mistral' });
+    assert.equal(missing.at(-1).value, 'lmstudio|mistral');
+    assert.match(missing.at(-1).label, /not found/);
+    const withEmbed = modelOptions({ ...local, ollama: { ...local.ollama, models: [{ id: 'nomic-embed-text:latest' }, ...local.ollama.models] } }, {});
+    assert.ok(!withEmbed.some((o) => o.value.includes('embed')), 'embedding models are not offered');
+    assert.deepEqual(parseModelValue('auto'), { local: { backend: 'auto', model: null } });
+    assert.deepEqual(parseModelValue('ollama|hf.co/org/model:Q4|x'), { local: { backend: 'ollama', model: 'hf.co/org/model:Q4|x' } });
+  });
+
+  test('summary and test sentences', () => {
+    assert.equal(aiSummary({ provider: 'auto', active: 'local', local }), 'Now planning described vibes with Ollama (qwen3:8b), free on this computer.');
+    assert.equal(aiSummary({ provider: 'local', active: 'local', local }), 'Now planning with Ollama (qwen3:8b), free on this computer.');
+    assert.match(aiSummary({ provider: 'local', active: 'local', local: { selected: { backend: 'ollama', model: 'gpt-oss:120b-cloud' } } }), /sent to ollama\.com/);
+    assert.match(aiSummary({ provider: 'auto', active: 'claude', local: { selected: null } }), /Claude/);
+    assert.match(aiSummary({ provider: 'auto', active: 'builtin', local: { selected: null } }), /built-in/);
+    assert.match(aiSummary({ provider: 'builtin', active: 'builtin', local: { selected: null } }), /no AI/);
+    assert.match(claudeSentence(true, null), /connected/);
+    const optional = claudeSentence(false, { provider: 'auto', active: 'local' });
+    assert.match(optional, /optional/);
+    assert.doesNotMatch(optional, /uses its built-in mood parser instead/);
+    assert.match(claudeSentence(false, { provider: 'auto', active: 'builtin' }), /built-in mood parser/);
+    assert.equal(testSentence({ ok: true, provider: 'local', model: 'qwen3:8b', ms: 8400, spec: { label: 'Sunset' } }),
+      'Planned \u201cSunset\u201d in 8.4 s with qwen3:8b.');
+    assert.match(testSentence({ ok: true, provider: 'claude', ms: 12000, spec: { label: 'X' } }), /with Claude\.$/);
+    assert.equal(testSentence({ ok: false, provider: 'local', ms: 0, spec: null, error: 'No local AI model is running' }), 'Test failed: No local AI model is running');
   });
 });
 

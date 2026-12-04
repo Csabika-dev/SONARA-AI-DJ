@@ -354,7 +354,20 @@ test('real extension-ytm sources build for Chrome and Firefox (once every builde
       const code = readFileSync(join(out, target, e.out), 'utf8');
       assert.deepEqual(scanBundle(code), [], `${target}/${e.out}`);
       assert.doesNotThrow(() => new vm.Script(code, { filename: e.out }));
+      // src/ai is zod-free (zod's `new Function` probe would fail the scan): no bundle may pull zod or the SDK in.
+      assert.doesNotMatch(code, /ZodError|\$ZodType|zod\/v4|@anthropic-ai/, `${target}/${e.out} must not bundle zod or the SDK`);
     }
+    // Local AI is bundled where it runs: client in the background (fetch to 127.0.0.1), planner in the MAIN world.
+    const read = (f) => readFileSync(join(out, target, f), 'utf8');
+    const bg = read('background.js');
+    assert.match(bg, /sonara-llm/);
+    assert.match(bg, /\/api\/chat/);
+    assert.match(bg, /\/v1\/chat\/completions/);
+    assert.match(bg, /journey_spec/);
+    assert.match(read('content/ytm-bridge.js'), /sonara-llm/);
+    assert.match(read('content/ytm-main.js'), /llm-request/);
+    assert.doesNotMatch(read('content/ytm-main.js'), /\/api\/chat/, 'the MAIN world never fetches the local model itself');
+    assert.match(read('pages/welcome.js'), /127\.0\.0\.1/);
   }
   const report = webExtLint(join(out, 'firefox'));
   if (report) assert.equal((report.errors || []).length, 0, JSON.stringify(report.errors, null, 2));

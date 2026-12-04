@@ -149,3 +149,30 @@ describe('ytm settings: persistence', () => {
     assert.equal(s.mood, 'edm');
   });
 });
+
+describe('ytm settings: AI planner (local AI)', () => {
+  test('defaults: auto provider, automatic backend and model; version stays 1', async () => {
+    const { defaultAi, clampAi, AI_PROVIDERS, AI_BACKENDS } = await import('../extension-ytm/src/app/settings.js');
+    assert.deepEqual(defaultSettings().ai, { provider: 'auto', backend: 'auto', model: null });
+    assert.deepEqual(defaultAi(), defaultSettings().ai);
+    assert.equal(defaultSettings().v, 1);
+    assert.deepEqual(AI_PROVIDERS, ['auto', 'local', 'builtin']);
+    assert.deepEqual(AI_BACKENDS, ['auto', 'ollama', 'lmstudio']);
+    assert.deepEqual(clampAi({ provider: 'local', backend: 'lmstudio', model: '  mistral-7b-instruct ' }), { provider: 'local', backend: 'lmstudio', model: 'mistral-7b-instruct' });
+    assert.deepEqual(clampAi({ provider: 'claude', backend: 'openai', model: 'x'.repeat(201) }), defaultAi());
+    assert.deepEqual(clampAi({ model: 42 }), defaultAi());
+    assert.deepEqual(clampAi(null), defaultAi());
+    assert.equal(clampAi({ model: '\u0000' }).model, null);
+  });
+
+  test('clampSettings keeps a valid ai block, repairs garbage, and old saved settings get the default', () => {
+    assert.deepEqual(clampSettings({ ai: { provider: 'builtin', backend: 'ollama', model: 'qwen3:8b' } }).ai, { provider: 'builtin', backend: 'ollama', model: 'qwen3:8b' });
+    assert.deepEqual(clampSettings({ ai: 'nope' }).ai, { provider: 'auto', backend: 'auto', model: null });
+    const storage = new MapStorage();
+    storage.set(SETTINGS_KEY, JSON.stringify({ v: 1, mood: 'techno' })); // saved before local AI existed
+    assert.deepEqual(loadSettings(storage).ai, { provider: 'auto', backend: 'auto', model: null });
+    const saved = saveSettings(storage, { ...defaultSettings(), ai: { provider: 'local', backend: 'auto', model: null } });
+    assert.equal(JSON.parse(storage.get(SETTINGS_KEY)).ai.provider, 'local');
+    assert.equal(saved.ai.provider, 'local');
+  });
+});

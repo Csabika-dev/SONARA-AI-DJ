@@ -146,7 +146,7 @@
           <article class="card">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17c3 0 4-8 7-8s3 6 6 6 3-9 5-9"/><circle cx="3" cy="17" r="1"/><circle cx="21" cy="6" r="1"/></svg>
             <h3>Mood journeys</h3>
-            <p>Each mood is a planned arc of energy, tempo and genre over the session. Describe a vibe in your own words and <strong>Claude</strong> turns it into a journey. Without a Claude key, a built-in keyword parser does the job instead.</p>
+            <p>Each mood is a planned arc of energy, tempo and genre over the session. Describe a vibe in your own words in SONARA and a <strong>free local model</strong> on your computer (Ollama or LM Studio) or a Claude API key turns it into a journey; without either, a built-in keyword parser does the job. Or ask <strong>Claude</strong> in Claude Desktop or Claude Code (no API key) to design the set: it hands the plan to SONARA over MCP and starts it.</p>
           </article>
 
           <article class="card">
@@ -486,13 +486,13 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
             <details>
               <summary>Does it need the internet?</summary>
               <div class="answer">
-                <p>Not for your own music. The server, the analysis and the mixing all run on your computer, and the phone talks to it over your local Wi-Fi. You need internet for YouTube Music (both modes) and for Claude's mood planning. Without Claude, SONARA uses its built-in mood parser.</p>
+                <p>Not for your own music. The server, the analysis and the mixing all run on your computer, and the phone talks to it over your local Wi-Fi. You need internet for YouTube Music (both modes) and for Claude's mood planning. Local AI (Ollama or LM Studio) plans offline, and without any AI SONARA uses its built-in mood parser.</p>
               </div>
             </details>
             <details>
               <summary>What data leaves my computer?</summary>
               <div class="answer">
-                <p>Everything runs locally: your music, its analysis, your settings and the phone pairing stay on your machine. If you set a Claude API key, the only thing sent to Claude is the mood you picked and the text you typed to describe it. YouTube modes send search queries to YouTube, and YouTube Music plays as it normally would. There's no account, no analytics and no tracking, on the app or this website.</p>
+                <p>Everything runs locally: your music, its analysis, your settings and the phone pairing stay on your machine. Local AI runs on your computer, so nothing leaves it. If you set a Claude API key, the only thing sent to Claude is the mood you picked and the text you typed to describe it; if you connect the Claude app, Claude sees what it asks SONARA for (what's playing, track titles, the journey), never your files. YouTube modes send search queries to YouTube, and YouTube Music plays as it normally would. There's no account, no analytics and no tracking, on the app or this website.</p>
               </div>
             </details>
             <details>

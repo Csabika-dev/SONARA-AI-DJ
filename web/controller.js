@@ -2,6 +2,8 @@
 // validated and applied to the DJ session and the audio engine, and where DJState is assembled and broadcast.
 // Pure JavaScript with every dependency injected, so it runs (and is tested) in Node without a DOM.
 
+import { matchesSpecShape, normalizeSpec } from '../src/ai/journeySpec.js';
+
 export const MOOD_IDS = Object.freeze([
   'club', 'techno', 'hard-techno', 'house', 'deep-house', 'progressive-house', 'edm', 'rnb', 'hiphop',
   'chill', 'late-night', 'summer', 'melancholic', 'high-energy', 'focus', 'custom',
@@ -14,6 +16,8 @@ export const COMMANDS = Object.freeze([
   'setGraphic', 'setParametric', 'deleteProfile',
   // Desktop output device (CONTRACTS §6; phones may send it too, it routes this computer's audio).
   'setOutput',
+  // A whole journey plan designed elsewhere (the Claude app over MCP) and specific tracks to play next (FREE-AI §3.3).
+  'setJourney', 'queueTracks',
 ]);
 
 export const STORAGE_KEYS = Object.freeze({ sound: 'sonara.sound', profiles: 'sonara.profiles', prefs: 'sonara.prefs' });
@@ -27,9 +31,18 @@ const DEFAULT_HEARTBEAT_MS = 1000; // broadcast at least this often while a sess
 // start/setMood can take a minute (journey planning, discovery, first-track analysis or capture). Phones give up on
 // an ack after 5 s, so these commands are acked as accepted after this long and finish in the background.
 const DEFAULT_ACK_WITHIN_MS = 2500;
+// AudioContext.resume() without a user gesture stays pending until the first click: wait at most this long.
+const RESUME_WAIT_MS = 1000;
+export const AUDIO_LOCKED_MESSAGE = 'Click once in the SONARA page to enable audio (the browser blocks sound until you do).';
 const METER_FLOOR_DB = -96;
 const MAX_PROFILE_NAME = 40;
 const MAX_MOOD_TEXT = 500;
+export const MAX_QUEUE_BATCH = 20;
+const MAX_TRACK_ID = 128;
+const MAX_TRACK_TEXT = 200;
+export const JOURNEY_UNUSABLE_MESSAGE = 'That journey plan has no usable segment (each needs genres and a BPM range)';
+export const JOURNEY_SHAPE_MESSAGE = 'A journey plan needs label, segments [{ share, genres, energyStart, energyEnd, bpmMin, bpmMax }], familiarity and searchQueries';
+export const QUEUE_UNSUPPORTED_MESSAGE = 'Queueing specific tracks isn\'t supported with this music source';
 
 /** Thrown for bad arguments or a command that can't run right now; becomes ack { ok: false, error }. */
 export class CommandError extends Error {}
@@ -135,6 +148,28 @@ function normMood(m) {
   const mood = { id: typeof m.id === 'string' ? m.id : null, label: str(m.label) };
   if (typeof m.text === 'string' && m.text) mood.text = m.text;
   return mood;
+}
+
+const pairOf = (v) => (Array.isArray(v) && v.length >= 2 ? [num(v[0]), num(v[1])] : [0, 0]);
+const round2 = (v) => Math.round(v * 100) / 100;
+
+/** The session's journey (DJState.journey): what the set is shaped like and where it is now. */
+function normJourney(j) {
+  if (!isObj(j) || !Array.isArray(j.segments)) return null;
+  return {
+    label: str(j.label), durationMin: num(j.durationMin), elapsedMin: round2(num(j.elapsedMin)), targetEnergy: round2(num(j.targetEnergy)),
+    segments: j.segments.filter(isObj).slice(0, 8).map((s) => ({
+      from: num(s.from), to: num(s.to),
+      genres: Array.isArray(s.genres) ? s.genres.filter((g) => typeof g === 'string').slice(0, 6) : [],
+      energy: pairOf(s.energy), bpm: pairOf(s.bpm),
+    })),
+  };
+}
+
+/** Tracks waiting from queueTracks, in play order (titles only: no ids, no artwork). */
+function normQueue(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(isObj).slice(0, 50).map((t) => ({ title: str(t.title, 'Unknown title'), artist: str(t.artist, 'Unknown artist') }));
 }
 
 function normCapabilities(c) {
@@ -371,7 +406,9 @@ export function createController({
       fx: normFx(sound.fx),
       meters: readMeters(),
       output: readOutput(),
-      status: !running && hostStatus ? hostStatus : status,
+      status: running && audioLocked() ? AUDIO_LOCKED_MESSAGE : (!running && hostStatus ? hostStatus : status),
+      journey: running ? normJourney(s.journey) : null,
+      queue: running ? normQueue(s.queue) : [],
     };
   }
 
@@ -455,6 +492,66 @@ export function createController({
 
   // ---- command handlers (each validates args, then applies)
 
+  /** A set can't start while the start guard names a reason (e.g. capture decks not connected). */
+  function checkStartGuard() {
+    if (sessionState().running || typeof startGuard !== 'function') return;
+    let reason = null;
+    try { reason = startGuard(); } catch (err) { reason = err?.message || String(err); }
+    if (reason) fail(reason);
+  }
+
+  /** The browser still blocks audio (no user gesture on the page yet). */
+  function audioLocked() {
+    try { return engine?.context?.state === 'suspended'; } catch { return false; }
+  }
+
+  /**
+   * Asks the engine to unlock audio, waiting at most RESUME_WAIT_MS: without a user gesture the browser keeps
+   * resume() pending until the first click, and a remote command (phone, Claude app) must not wait for that.
+   */
+  function resumeAudio() {
+    let p;
+    try { p = engine?.resume?.(); } catch { return Promise.resolve(); }
+    if (!p || typeof p.then !== 'function') return Promise.resolve();
+    return new Promise((resolve) => {
+      const id = timers.setTimeout(resolve, RESUME_WAIT_MS);
+      p.then(() => { timers.clearTimeout(id); resolve(); }, () => { timers.clearTimeout(id); resolve(); });
+    });
+  }
+
+  /** { notice } when the set runs but the browser still blocks audio; null otherwise. */
+  const audioNotice = () => (audioLocked() ? { notice: AUDIO_LOCKED_MESSAGE } : null);
+
+  /** Starts a fresh set (start, or setJourney while stopped); acked within ackWithinMs. */
+  function beginSet(cmd, s, options) {
+    playedLog = [];
+    lastTrackKey = null;
+    const intensity = prefs.intensity;
+    return acceptWithin(cmd, (async () => {
+      await resumeAudio(); // audio unlock is retried on the next user gesture
+      try { await output?.restore?.(); } catch { /* keeps the current output; the manager reports its own notice */ }
+      await s.start({ ...options, intensity });
+    })());
+  }
+
+  /** Validates queueTracks' tracks into [{ id, title?, artist? }]. */
+  function parseTrackRefs(list, replace) {
+    if (!Array.isArray(list)) fail('tracks must be a list of { id, title?, artist? }');
+    if (list.length > MAX_QUEUE_BATCH) fail(`Queue at most ${MAX_QUEUE_BATCH} tracks at a time`);
+    if (!list.length && !replace) fail(`tracks needs 1 to ${MAX_QUEUE_BATCH} entries`);
+    return list.map((t, i) => {
+      if (!isObj(t) || typeof t.id !== 'string' || !t.id.trim() || t.id.length > MAX_TRACK_ID) {
+        fail(`tracks[${i}].id must be a track id (at most ${MAX_TRACK_ID} characters)`);
+      }
+      const ref = { id: t.id.trim() };
+      const title = optionalText(t.title, `tracks[${i}].title`, MAX_TRACK_TEXT);
+      const artist = optionalText(t.artist, `tracks[${i}].artist`, MAX_TRACK_TEXT);
+      if (title) ref.title = title;
+      if (artist) ref.artist = artist;
+      return ref;
+    });
+  }
+
   const handlers = {
     async start(args) {
       const s = requireSession();
@@ -462,21 +559,41 @@ export function createController({
       const chosen = moodId ?? prefs.moodId;
       const chosenText = moodId ? text : (chosen === 'custom' ? prefs.text : undefined);
       if (chosen === 'custom' && !chosenText) fail('A custom mood needs a description in text');
-      if (!sessionState().running && typeof startGuard === 'function') {
-        let reason = null;
-        try { reason = startGuard(); } catch (err) { reason = err?.message || String(err); }
-        if (reason) fail(reason);
-      }
+      checkStartGuard();
       prefs = { ...prefs, moodId: chosen, text: chosenText ?? prefs.text };
       savePrefs();
-      playedLog = [];
-      lastTrackKey = null;
-      const intensity = prefs.intensity;
-      await acceptWithin('start', (async () => {
-        try { await engine?.resume?.(); } catch { /* audio unlock is retried on the next user gesture */ }
-        try { await output?.restore?.(); } catch { /* keeps the current output; the manager reports its own notice */ }
-        await s.start({ moodId: chosen, text: chosenText, intensity });
-      })());
+      await beginSet('start', s, { moodId: chosen, text: chosenText });
+      return audioNotice();
+    },
+    /** A complete journey plan (JourneySpec) designed elsewhere; SONARA executes it without asking its planner. */
+    async setJourney(args) {
+      const s = requireSession();
+      if (!isObj(args.spec) || !matchesSpecShape(args.spec)) fail(JOURNEY_SHAPE_MESSAGE);
+      const spec = normalizeSpec(args.spec) || fail(JOURNEY_UNUSABLE_MESSAGE);
+      const text = optionalText(args.text, 'text') || spec.label;
+      const running = sessionState().running === true;
+      if (!running) checkStartGuard();
+      prefs = { ...prefs, moodId: 'custom', text };
+      savePrefs();
+      if (running) await acceptWithin('setJourney', s.setMood({ moodId: 'custom', text, spec }));
+      else await beginSet('setJourney', s, { moodId: 'custom', text, spec });
+      return { label: spec.label, segments: spec.segments.length, started: !running, ...audioNotice() };
+    },
+    /** Plays specific tracks (library ids or YouTube video ids) next, in order. */
+    async queueTracks(args) {
+      const replace = args.replace === undefined ? false : requireBool(args.replace, 'replace');
+      const refs = parseTrackRefs(args.tracks, replace);
+      const s = requireRunning();
+      if (typeof s.enqueue !== 'function') fail(QUEUE_UNSUPPORTED_MESSAGE);
+      let out;
+      try {
+        out = await s.enqueue(refs, { replace });
+      } catch (err) {
+        fail(err?.message || String(err));
+      }
+      const skipped = Array.isArray(out?.skipped) ? out.skipped.slice(0, MAX_QUEUE_BATCH) : [];
+      const queue = sessionState().queue;
+      return { queued: num(out?.queued), skipped, queueLength: Array.isArray(queue) ? queue.length : 0 };
     },
     async stop() { await requireSession().stop(); },
     async pause() {
@@ -485,8 +602,9 @@ export function createController({
     },
     async resume() {
       const s = requireRunning();
-      try { await engine?.resume?.(); } catch { /* see start */ }
+      await resumeAudio();
       if (sessionState().paused) await s.resume();
+      return audioNotice();
     },
     async skip() { await requireRunning().skip(); },
     async setMood(args) {
@@ -582,15 +700,15 @@ export function createController({
     },
   };
 
-  /** Runs one command. Never throws: resolves { ok: true } or { ok: false, error }. */
+  /** Runs one command. Never throws: resolves { ok: true, result? } or { ok: false, error }. */
   async function dispatch(cmd, args = {}) {
     if (typeof cmd !== 'string' || !Object.hasOwn(handlers, cmd)) return { ok: false, error: `Unknown command "${cmd}"` };
     if (args === undefined || args === null) args = {};
     if (!isObj(args)) return { ok: false, error: 'args must be an object' };
     if (SOUND_COMMANDS.has(cmd) && !soundAllowed()) return { ok: false, error: YOUTUBE_SOUND_MESSAGE };
     try {
-      await handlers[cmd](args);
-      return { ok: true };
+      const result = await handlers[cmd](args);
+      return isObj(result) ? { ok: true, result } : { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof CommandError ? err.message : `Couldn't ${cmd}: ${err?.message || err}` };
     } finally {
@@ -605,6 +723,7 @@ export function createController({
       const result = await dispatch(msg.cmd, msg.args);
       const ack = { type: 'ack', id: msg.id, ok: result.ok };
       if (!result.ok) ack.error = result.error;
+      else if (result.result) ack.result = result.result;
       try { socket?.send(ack); } catch { /* the remote retries or times out */ }
     } else if (msg.type === 'hello') {
       flush(); // (re)connected: give the hub a fresh cached state right away

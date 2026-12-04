@@ -114,6 +114,39 @@ The folder paths stay the same every time, so after you export again:
 
 While SONARA plays, the normal YouTube Music player is paused. Press **Stop** in SONARA to use it again.
 
+## Free local AI (optional)
+
+"Describe a vibe" can be planned by an AI model that runs on your own computer. It is free (no API key, no account),
+private (nothing leaves your PC) and optional: without it, SONARA uses its built-in planner, exactly as before.
+
+1. Install a local model server:
+   - **Ollama** ([ollama.com](https://ollama.com)), then in a terminal: `ollama pull qwen3:8b` (any 7-14B instruct
+     model works, e.g. `llama3.1:8b`, `gemma3:12b`, `mistral`). Ollama serves on port 11434 by itself.
+   - or **LM Studio**: download a model, then *Developer* → *Start server* (port 1234).
+2. **Let Ollama accept the extension.** Ollama only answers browser extensions that are listed in `OLLAMA_ORIGINS`
+   (its built-in list has no `chrome-extension://` or `moz-extension://` entry, so without this you get "blocked the
+   extension (403)"). Set the environment variable once, then quit and restart Ollama:
+   - Windows: *Settings → System → About → Advanced system settings → Environment Variables → New* (user variable)
+     `OLLAMA_ORIGINS` = `chrome-extension://*,moz-extension://*`, then quit Ollama from the tray and start it again.
+   - macOS: `launchctl setenv OLLAMA_ORIGINS "chrome-extension://*,moz-extension://*"`, then restart Ollama.
+   - Linux (systemd): `sudo systemctl edit ollama`, add `Environment="OLLAMA_ORIGINS=chrome-extension://*,moz-extension://*"`
+     under `[Service]`, then `sudo systemctl restart ollama`.
+
+   LM Studio needs nothing extra.
+3. In the SONARA panel (**Mix** tab, *AI planner*) press **Allow local AI**. The welcome page opens at *Free local AI*;
+   press **Allow local AI** there and accept. This grants the optional permission for `http://127.0.0.1` and
+   `http://localhost` only (Chrome and Firefox both ask at that moment, never at install).
+4. Back in the panel, press **Detect**: you should see e.g. "Ollama: running, qwen3:8b (8.2B)". Pick a model (or leave
+   *Automatic*) and press **Test**: "Planned "…" in 8.4 s with qwen3:8b (Ollama)".
+
+**AI planner** choices: *Auto* (default) uses local AI when you describe a vibe in words and keeps the mood presets
+instant; *Local AI* also plans the presets with the model; *Built-in* never asks a model. If the model is not running,
+times out or answers something that isn't a valid plan, SONARA silently uses the built-in planner; **Test** shows why.
+The first request after starting a model can take 10-60 s while it loads.
+
+There is no Claude API key path in the extension. To let Claude (Desktop or Code) drive the SONARA desktop app with
+your normal subscription, see the main README, "Control SONARA from Claude".
+
 ## Troubleshooting
 
 | What you see | What to do |
@@ -125,12 +158,16 @@ While SONARA plays, the normal YouTube Music player is paused. Press **Stop** in
 | Clicking the toolbar icon reloads the YouTube Music tab | Happens once after installing or reloading the extension, so the page gets the SONARA scripts. |
 | Firefox: nothing happens on music.youtube.com, or "Deck A did not start" | SONARA is missing site access. Click the SONARA toolbar icon to open the welcome page and press **Grant access** (it asks for music.youtube.com, www.youtube.com and www.youtube-nocookie.com), or allow all three in `about:addons` → SONARA → **Permissions**. *Always allow on music.youtube.com* alone is not enough. |
 | Effects and EQ are disabled with a note | The browser didn't let SONARA process the deck audio ("no-FX mode"). Mixing still works with crossfades. Reload the page to try again. |
+| AI planner: "Ollama blocked the extension (403)" | Set `OLLAMA_ORIGINS` to `chrome-extension://*,moz-extension://*` and restart Ollama (see *Free local AI*). |
+| AI planner: "No local AI found" | Start Ollama (or LM Studio's server), make sure a model is downloaded (`ollama list`), press **Detect**. |
+| AI planner: "took too long" | The first request loads the model from disk. Press **Test** again; a smaller model (7-8B) is faster. |
 | Mixes sometimes start a bar late in a background tab | Browsers slow down background tabs. SONARA keeps time from the audio itself, and if a transition starts late it moves to the next bar line. Keeping the tab visible gives the tightest mixes. |
 
 ## Privacy
 
 SONARA talks only to YouTube Music and YouTube (using your existing sign-in). Your taste profile, settings and track
-analyses stay in the extension's local storage on your computer. Nothing is sent anywhere else.
+analyses stay in the extension's local storage on your computer. Nothing is sent anywhere else. If you turn on local
+AI, your vibe description goes to Ollama or LM Studio on `127.0.0.1` (this computer) and nowhere else.
 
 ## Layout
 

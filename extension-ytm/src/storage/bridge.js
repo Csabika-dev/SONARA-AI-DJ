@@ -3,6 +3,7 @@
 // the toolbar's `toggle-panel` message to the MAIN world.
 
 import { MSG, STORAGE_PREFIX, isStorageKey } from './client.js';
+import { LLM_MESSAGE_TYPE, cleanLlmRequest } from '../ai/messages.js';
 
 const MAX_VALUE_CHARS = 2_000_000;
 
@@ -113,6 +114,24 @@ export function createBridge({ win = globalThis.window, ext = globalThis.browser
     return {};
   }
 
+  /**
+   * Local AI: forward a validated request to the background (which alone may fetch 127.0.0.1) and return its reply.
+   * Never throws: problems become { ok: false, code, error }.
+   */
+  async function relayLlm(payload) {
+    const req = cleanLlmRequest(payload);
+    if (!req) return { ok: false, code: 'bad-request', error: 'Refused local AI request' };
+    const runtime = ext?.runtime;
+    if (!runtime?.sendMessage) return { ok: false, code: 'no-background', error: 'Extension messaging is not available' };
+    try {
+      const reply = await callApi(runtime.sendMessage, runtime, { type: LLM_MESSAGE_TYPE, ...req });
+      if (!reply || typeof reply !== 'object') return { ok: false, code: 'no-background', error: 'The extension background did not answer' };
+      return reply;
+    } catch (e) {
+      return { ok: false, code: 'no-background', error: e?.message || String(e) };
+    }
+  }
+
   /** Handle one message's data; resolves to the response envelope (or null when the message is not for us). */
   async function handle(d) {
     if (!d || typeof d !== 'object' || d.sonara !== 1 || d.kind !== 'cmd' || typeof d.type !== 'string') return null;
@@ -124,6 +143,7 @@ export function createBridge({ win = globalThis.window, ext = globalThis.browser
     if (d.secret !== sec) return null;
     handshaken = true;
     const res = { sonara: 1, secret: sec, kind: 'res', id: d.id, type: d.type };
+    if (d.type === MSG.LLM) return { ...res, ok: true, payload: await relayLlm(d.payload) };
     try {
       if (!area) throw Object.assign(new Error('Extension storage is not available'), { code: 'NO_STORAGE' });
       let payload;

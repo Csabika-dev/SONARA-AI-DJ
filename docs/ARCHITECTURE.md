@@ -1,4 +1,4 @@
-﻿# SONARA — Architecture
+# SONARA — Architecture
 
 > One button. One mood. An entire DJ performance.
 
@@ -33,8 +33,13 @@
                 ├── /api/library, /api/track/:id (range streaming), /api/artwork/:id           │
                 ├── /api/analysis/:id  (analysis cache, computed in the browser by src/analysis)│
                 ├── /api/yt/search     (discovery for YouTube mode)                            │
-                └── /api/plan          (Claude: natural-language mood → journey; with a fallback)│
+                ├── /api/plan          (local AI or Claude: vibe → journey, with a fallback)   │
+                └── /api/ai            (planner settings and status, host only)                │
             └──────────────────────────────────────────────────────────────────────────────┘
+
+ Claude Desktop / Claude Code ──stdio──► server/mcp.js ──WS role=agent──► server ──► host controller
+ (the person's own Claude plan,          (MCP tools: status, moods, search, start/stop, vibe,
+  no API key)                             plan_journey, queue_tracks, intensity, volume, sound)
 ```
 
 Separation required by the brief:
@@ -48,7 +53,7 @@ Separation required by the brief:
 
 | Decision | Made by | Why |
 |---|---|---|
-| Interpret "start melodic, build into techno" | Claude (`server/ai.js`), with a deterministic keyword parser as the fallback (`engine/journey.js`) | Natural language understanding is what an LLM is good at. Runs once per session (and when the mood changes). |
+| Interpret "start melodic, build into techno" | A local model (Ollama / LM Studio, `src/ai/localLlm.js`) or Claude (`server/ai.js`), chosen in Settings; a deterministic keyword parser is the fallback (`engine/journey.js`). Or the Claude app designs the whole journey itself and hands it over over MCP (`plan_journey` → `setJourney`) | Natural language understanding is what an LLM is good at. Runs once per session (and when the mood changes). See `docs/FREE-AI.md`. |
 | Which track next | `engine/selector.js` — weighted scoring + 2-step look-ahead | Must be fast, explainable and testable. |
 | How to transition | `engine/transitions.js` — rules on BPM, key, energy, structure | Time-sensitive and deterministic. |
 | BPM, key, structure | `src/analysis` — onset autocorrelation, chroma + key profiles, energy envelopes | Signal processing, not an LLM job. |
@@ -86,6 +91,14 @@ random 32-byte token, then opens `ws://<host>:<port>/ws?role=remote&token=<token
 `data/tokens.json` and can be revoked with "Forget paired phones". For access outside the home network, use a VPN such
 as Tailscale; the server is not meant to be exposed to the internet.
 
+**Agents** (FREE-AI §3): a program on this computer, in practice the MCP server for the Claude app (`server/mcp.js`),
+fetches the host token from `/api/host-token` and opens `ws://127.0.0.1:<port>/ws?role=agent&token=<host token>`. The
+server refuses `role=agent` from other machines (403) and without the host token (401). An agent speaks the remote
+protocol below (same commands, acks and state), but is kept apart from phones: at most 4 agents, not counted as
+remotes, and "Forget paired phones" does not close them. The MCP server closes its socket after 3 idle minutes and
+reconnects on the next tool call. Command ids are only unique per connection: the hub forwards them to the host as
+`<connection seq>:<id>` and routes the `ack` back with the client's own id.
+
 Messages are JSON.
 
 Remote → host: `{ "type": "command", "id": "<uuid>", "cmd": "<name>", "args": {...} }`
@@ -103,11 +116,14 @@ Remote → host: `{ "type": "command", "id": "<uuid>", "cmd": "<name>", "args": 
 | `setFx` | `{ name: 'reverb'|'delay'|'width'|'compressor'|'loudness'|'filter', enabled: bool, amount: 0..1 }` |
 | `saveProfile` | `{ name: string }` (saves current sound settings as a custom profile) |
 | `setOutput` | `{ deviceId: string }` (`''` = system default; ≤ 256 chars). Works in every mode; unknown device / unsupported browser → `ack { ok: false, error }` |
+| `setJourney` | `{ spec: JourneySpec, text?: string ≤ 500 }`: a complete journey plan designed elsewhere (the Claude app). Validated with `matchesSpecShape` + `normalizeSpec`; while playing it replaces the journey (the current track keeps playing), while stopped it starts a set (start guard applies). No planner call. `result: { label, segments, started }` |
+| `queueTracks` | `{ tracks: [{ id, title?, artist? }] (1..20; ids ≤ 128, texts ≤ 200), replace?: bool }`: play these tracks next, in order (library ids, or YouTube video ids with title/artist). `replace` clears the queue first; `[]` + `replace` just clears it. Needs a running set. `result: { queued, skipped: [{ id, reason }], queueLength }` |
 
 `start` is refused with a plain-language `error` while the selected source can't play yet (capture mode: extension
 missing, decks not open or not connected), the same reason the desktop Start view shows.
 
-Host → remote replies `{ "type": "ack", "id", "ok": bool, "error"? }` and broadcasts
+Host → remote replies `{ "type": "ack", "id", "ok": bool, "error"?, "result"? }` (`result`: an optional plain object,
+forwarded by the hub when its JSON is ≤ 4 KB; phones ignore it) and broadcasts
 `{ "type": "state", "state": DJState }` on every change (and at least once per second while playing):
 
 ```js
@@ -124,11 +140,18 @@ DJState = {
   fx: { reverb: {enabled, amount}, delay: {...}, width: {...}, compressor: {...}, loudness: {...}, filter: {...} },
   meters: { peakDb, clipping: bool, limiterReductionDb },
   output: { deviceId, label },              // '' = system default; phones may ignore it
-  status: string
+  status: string,
+  // Additive (FREE-AI §3.3; phones ignore them), null / [] while stopped:
+  journey: { label, durationMin, elapsedMin, targetEnergy,
+             segments: [{ from, to, genres, energy: [start, end], bpm: [lo, hi] }] } | null,
+  queue: [{ title, artist }]                 // tracks waiting from queueTracks, in play order
 }
 ```
 
-Server → client: `{ "type": "hello", "role" }`, `{ "type": "hostStatus", "connected": bool }`.
+Server → client: `{ "type": "hello", "role" }` (`role`: `host`, `remote` or `agent`), `{ "type": "hostStatus", "connected": bool }`.
+
+Server → host only: `{ "type": "agentStatus", "count": n }` whenever the number of connected agents changes (and on
+connect when it is not 0). Hosts that don't know the message ignore it.
 
 Server → host only: `{ "type": "pairingCode", "pairingCode", "reason": "regenerated"|"too-many-failures" }` whenever the
 pairing code is replaced (after 20 wrong codes within 15 minutes, or on regenerate), so the Settings view can show the
@@ -141,7 +164,7 @@ Close codes sent by the server:
 | `4000` | Host replaced by a newer host connection | stop (another tab took over) |
 | `4001` | Pairing revoked ("Forget paired phones") | ask the user to pair again |
 | `4401` | Missing, unknown or revoked remote token (sent right after the handshake) | ask the user to pair again |
-| `1013` | Server at capacity (more than 16 remotes) | back off and retry; the token is still valid |
+| `1013` | Server at capacity (more than 16 remotes, or more than 4 agents) | back off and retry; the token is still valid |
 | `1001` | Server shutting down | retry later |
 
 Only `4001` and `4401` (plus `1008`, `4003`, `4403`, reserved for auth) mean "pair again"; any other code means "reconnect later".

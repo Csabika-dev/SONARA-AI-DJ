@@ -13,7 +13,11 @@ export const MSG = {
   SET: 'storage-set',
   REMOVE: 'storage-remove',
   TOGGLE_PANEL: 'toggle-panel',
+  LLM: 'llm-request', // local AI planner: relayed by the bridge to the background (src/ai/llmService.js)
 };
+
+/** How long the MAIN world waits for a local-AI reply (the first request may load a model from disk). */
+export const LLM_TIMEOUT_MS = 130_000;
 
 export function isStorageKey(key) {
   return typeof key === 'string' && key.startsWith(STORAGE_PREFIX) && key.length > STORAGE_PREFIX.length && key.length <= 200;
@@ -105,7 +109,7 @@ export function createStorageClient({ win = globalThis.window, timeoutMs = 5000,
   }
   win.addEventListener('message', onMessage);
 
-  function request(type, payload) {
+  function request(type, payload, waitMs = timeoutMs) {
     if (disposed) return Promise.reject(codeError('DISPOSED', 'Storage client disposed'));
     if (!secret) return Promise.reject(codeError('NO_BRIDGE', 'Storage bridge not connected'));
     if (tampered) return Promise.reject(codeError('TAMPERED', 'Storage bridge conflict'));
@@ -114,7 +118,7 @@ export function createStorageClient({ win = globalThis.window, timeoutMs = 5000,
       const timer = timers.setTimeout(() => {
         pending.delete(id);
         reject(codeError('TIMEOUT', `Storage ${type} timed out`));
-      }, timeoutMs);
+      }, waitMs);
       pending.set(id, { resolve, reject, timer });
       post({ sonara: 1, secret, kind: 'cmd', id, type, payload });
     });
@@ -215,6 +219,20 @@ export function createStorageClient({ win = globalThis.window, timeoutMs = 5000,
       list.forEach(checkKey);
       for (const k of list) mirror.delete(k);
       if (list.length) await request(MSG.REMOVE, { keys: list });
+    },
+    /**
+     * Local AI request through the bridge and the background ({ op: 'detect' | 'plan' | 'open-setup', ... }).
+     * Resolves to the background's reply ({ ok, ... }); never rejects (bridge problems become { ok: false, code }).
+     */
+    async llm(payload, { timeoutMs: waitMs = LLM_TIMEOUT_MS } = {}) {
+      try {
+        if (!secret) await ready();
+        const res = await request(MSG.LLM, payload, waitMs);
+        return res && typeof res === 'object' ? res : { ok: false, code: 'no-reply', error: 'No reply from the extension' };
+      } catch (e) {
+        const code = e?.code === 'TIMEOUT' ? 'timeout' : 'no-bridge';
+        return { ok: false, code, error: e?.message || String(e) };
+      }
     },
     on(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());

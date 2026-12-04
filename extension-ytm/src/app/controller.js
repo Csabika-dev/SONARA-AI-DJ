@@ -12,7 +12,8 @@ import { mergeAnalysis } from '../../../src/providers/common.js';
 import { withGrid } from '../catalog/pool.js';
 import { isExtensionBase } from '../storage/client.js';
 import { clampSettings as clampSound, FX_NAMES } from '../../../src/audio/profiles.js';
-import { loadSettings, saveSettings, clampSource, sourceFromLink, TABS } from './settings.js';
+import { loadSettings, saveSettings, clampSource, clampAi, sourceFromLink, TABS } from './settings.js';
+import { createLocalPlanner } from '../ai/planner.js';
 import { tempoPct, pctText } from '../ui/format.js';
 
 export const TASTE_KEY = 'sonara.ytm.taste';
@@ -22,6 +23,7 @@ export const EMIT_MIN_MS = 100;       // state is re-broadcast at most 10×/s
 export const SAVE_DEBOUNCE_MS = 400;
 export const NOTICE_MS = 8000;
 export const COMPLETE_FRACTION = 0.8;
+export const AI_DETECT_STALE_MS = 30_000;
 
 const REQUIRED = [
   'createStorageClient', 'makeSecret', 'mountUi', 'createInnertube', 'createYtmApi', 'createTasteStore',
@@ -91,6 +93,9 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   let hostGuard = null;
   let inited = false;
   let offToggle = null;
+  let aiPlanner = null;
+  // Local AI view state (settings.ai holds the choices; this holds what was detected and tested).
+  let ai = { detecting: false, detectedAt: 0, permission: null, status: null, selected: null, error: null, testing: false, test: null, planning: null };
   let disposed = false;
 
   // ---- engine (built on the first panel open or Start)
@@ -422,7 +427,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       canPrelisten: () => getIdleDeck() !== null,
     });
     const catalog = wrapCatalog(catalogRaw);
-    const session = new d.DJSession({ catalog, performer, planner: null, storage, clock: { now: () => d.now() }, log: (e) => log(e) });
+    const session = new d.DJSession({ catalog, performer, planner: aiPlanner, storage, clock: { now: () => d.now() }, log: (e) => log(e) });
     session.on('state', () => emitSoon());
 
     const offs = [];
@@ -557,8 +562,36 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       if (analysing.phase === 'analysing') return { status: `Working out the beat and key of ${name}`, statusLevel: 'info' };
       return { status: `Analysing ${name} (${pctText(analysing.fraction)})`, statusLevel: 'info' };
     }
+    if (ai.planning) return { status: ai.planning, statusLevel: 'info' };
     if (!base.running && library.error && tab === 'music') return { status: library.error, statusLevel: 'info' };
     return { status: base.status || 'Ready', statusLevel: 'info' };
+  }
+
+  function aiView() {
+    const s = settings.ai;
+    return {
+      provider: s.provider, backend: s.backend, model: s.model,
+      detecting: ai.detecting, permission: ai.permission, status: ai.status, selected: ai.selected, error: ai.error,
+      testing: ai.testing, test: ai.test, planning: Boolean(ai.planning), last: aiPlanner?.lastPlan ?? null,
+    };
+  }
+
+  async function detectAi({ refresh = false } = {}) {
+    if (!aiPlanner || ai.detecting) return { ok: false, error: 'Already checking' };
+    ai = { ...ai, detecting: true, error: null };
+    emitSoon();
+    const r = await aiPlanner.detect({ refresh });
+    ai = {
+      ...ai,
+      detecting: false,
+      detectedAt: d.now(),
+      permission: r.ok ? true : r.code === 'no-permission' ? false : ai.permission,
+      status: r.ok ? r.status : r.code === 'no-permission' ? null : ai.status,
+      selected: r.ok ? r.selected : null,
+      error: r.ok ? null : r.error,
+    };
+    emitSoon();
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
   }
 
   function getState() {
@@ -578,6 +611,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       engine: engineStatus,
       starting,
       library: { ...library },
+      ai: aiView(),
       liked: Boolean(liveTrack && likedIds.has(liveTrack.id)),
       log: logs.slice(-20),
     };
@@ -591,6 +625,10 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     ui?.setOpen?.(panelOpen);
     if (panelOpen && !engine) {
       try { ensureEngine(); } catch (e) { engineStatus = 'error'; setNotice(`Couldn't set up the decks: ${errText(e)}`, 'error'); }
+    }
+    // Show what local AI is available (cheap: two 1.5 s loopback probes in the background, none without permission).
+    if (panelOpen && settings.ai.provider !== 'builtin' && !ai.detecting && d.now() - ai.detectedAt > AI_DETECT_STALE_MS) {
+      detectAi({}).catch(() => {});
     }
   }
 
@@ -796,6 +834,45 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       return { ok: true };
     },
 
+    /** AI planner choices: { provider?, backend?, model? } (model null = automatic pick). */
+    async setAi(patch = {}) {
+      const next = clampAi({ ...settings.ai, ...patch });
+      for (const k of ['provider', 'backend']) {
+        if (patch[k] !== undefined && next[k] !== patch[k]) throw new Error(`Unknown AI ${k} "${patch[k]}"`);
+      }
+      settings = { ...settings, ai: next };
+      saveNow();
+      if (next.provider !== 'builtin' && !ai.detectedAt) detectAi({}).catch(() => {});
+      return { ok: true };
+    },
+
+    async detectAi() { return detectAi({ refresh: true }); },
+
+    async testAi({ text } = {}) {
+      if (ai.testing) return { ok: false, error: 'A test is already running' };
+      ai = { ...ai, testing: true, test: null };
+      emitSoon();
+      try {
+        const r = await aiPlanner.test(typeof text === 'string' ? text : '');
+        ai = { ...ai, test: r.ok
+          ? { ok: true, label: r.spec.label, segments: r.spec.segments.length, backend: r.backend, model: r.model, ms: r.ms }
+          : { ok: false, code: r.code, error: r.error, backend: r.backend, model: r.model, ms: r.ms } };
+        if (r.code === 'no-permission') ai = { ...ai, permission: false };
+        else if (r.ok) ai = { ...ai, permission: true };
+        return { ok: true, test: ai.test };
+      } finally {
+        ai = { ...ai, testing: false };
+        emitSoon();
+      }
+    },
+
+    /** Opens the extension page where the user allows SONARA to reach 127.0.0.1 / localhost. */
+    async openAiSetup() {
+      const r = await aiPlanner.openSetup();
+      if (!r?.ok) throw new Error('Could not open the SONARA setup page. Open it from the browser\'s extension menu.');
+      return { ok: true };
+    },
+
     async togglePanel() { setPanel(!panelOpen); return { ok: true }; },
     async openPanel() { setPanel(true); return { ok: true }; },
     async closePanel() { setPanel(false); return { ok: true }; },
@@ -875,6 +952,16 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     }
     settings = loadSettings(storage);
     tab = settings.ui.tab;
+    const llmRequest = (msg, opts) => (typeof storage.llm === 'function'
+      ? storage.llm(msg, opts)
+      : Promise.resolve({ ok: false, code: 'no-bridge', error: 'The extension bridge is not connected' }));
+    aiPlanner = (d.createLocalPlanner || createLocalPlanner)({
+      request: llmRequest,
+      getSettings: () => settings.ai,
+      log,
+      now: d.now,
+      onStatus: (text) => { ai = { ...ai, planning: text || null }; emitSoon(); },
+    });
     secret = d.makeSecret();
 
     const innertube = d.createInnertube({ win });

@@ -16,7 +16,7 @@
 // stays loaded on the deck, so the performer's `load` only has to cue it. The analysis runs in
 // web/analysis-worker.js when the page can start workers (the live deck keeps playing meanwhile).
 
-import { createYouTubeCatalog } from './youtubeCatalog.js';
+import { createYouTubeCatalog, lookupYouTube } from './youtubeCatalog.js';
 import { unplayable, mergeAnalysis } from './common.js';
 import { createWorkerRunner } from './analyzerClient.js';
 import { describeCaptureError, setupError } from './capturePerformer.js';
@@ -440,6 +440,8 @@ export function createCaptureCatalog({
     capabilities: { tempo: true, eq: true, fx: true },
     discover,
     prepare,
+    /** Tracks for specific video ids (DJSession.enqueue), with discovery's genre estimates. */
+    lookup: (refs) => (typeof search.lookup === 'function' ? search.lookup(refs) : lookupYouTube(refs)),
     /** What the pre-listen is doing right now (for the setup/live view), or null. */
     progress: () => (progress ? { ...progress } : null),
     /** Analysis measured this session (or loaded from the cache) for a video id. */
