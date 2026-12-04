@@ -16,7 +16,7 @@ const CONFIG = {
   // passed and its release lists sonara-remote.apk, set it to REPO_URL + '/releases/latest' (direct file:
   // REPO_URL + '/releases/latest/download/sonara-remote.apk') and give the static data-link="apk" anchors
   // in site/index.html and site/docs/index.html that href again (test/site-links.test.js checks both).
-  APK_URL: '',
+  APK_URL: 'https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest',
   EXTENSION_URL: '', // TODO: Chrome Web Store listing; default: the extension/ folder in the repo
   ROADMAP_URL: '', // TODO: public roadmap / project board
   CONTRIBUTING_URL: '', // default: REPO_URL + '/blob/<branch>/CONTRIBUTING.md' — only once that file exists
