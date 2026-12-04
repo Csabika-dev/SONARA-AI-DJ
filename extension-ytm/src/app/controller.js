@@ -15,6 +15,7 @@ import { clampSettings as clampSound, FX_NAMES } from '../../../src/audio/profil
 import { loadSettings, saveSettings, clampSource, clampAi, sourceFromLink, TABS } from './settings.js';
 import { createLocalPlanner } from '../ai/planner.js';
 import { tempoPct, pctText } from '../ui/format.js';
+import { normalizeSetlist, toText, setTitle, youtubeVideoIds, ytmDescription, YTM_TITLE_MAX } from '../../../src/export/setlist.js';
 
 export const TASTE_KEY = 'sonara.ytm.taste';
 export const TICK_MS = 250;
@@ -110,6 +111,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   let starting = false;
   let notice = null; // { text, level, until }
   let library = { items: [], loading: false, error: null, loaded: false };
+  let savingSet = false; // a "Save set to YouTube Music" request is in flight (no double playlists)
   const listeners = new Set();
   const logs = [];
   let emitTimer = null;
@@ -613,8 +615,45 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       library: { ...library },
       ai: aiView(),
       liked: Boolean(liveTrack && likedIds.has(liveTrack.id)),
+      setlist: { count: setlistCount(), saving: savingSet },
       log: logs.slice(-20),
     };
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // Save this set
+
+  function rawSetlist() {
+    try { return engine?.session?.getSetlist?.() ?? null; } catch { return null; }
+  }
+
+  function setlistCount() {
+    const s = rawSetlist();
+    return Array.isArray(s?.tracks) ? s.tracks.length : 0;
+  }
+
+  /**
+   * What the confirmation shows: { title, count, youtube (distinct videos that go in the playlist), repeats (tracks
+   * that played again: one playlist entry), missing (tracks without a video id), text, running }.
+   */
+  function setlistInfo() {
+    const set = normalizeSetlist(rawSetlist());
+    const youtube = youtubeVideoIds(set).length;
+    const missing = set.tracks.filter((t) => !t.videoId).length;
+    return {
+      title: setTitle(set), count: set.tracks.length, youtube, repeats: set.tracks.length - missing - youtube, missing,
+      text: toText(set), running: Boolean(engine?.session?.running),
+    };
+  }
+
+  /** The setlist cut to its first `upTo` tracks (what the user confirmed while the set kept playing). */
+  function confirmedSetlist(upTo) {
+    const raw = rawSetlist();
+    if (!Number.isInteger(upTo) || upTo < 0 || !Array.isArray(raw?.tracks) || upTo >= raw.tracks.length) return normalizeSetlist(raw);
+    const last = raw.tracks[upTo - 1];
+    const next = raw.tracks[upTo];
+    // elapsed ends where the next (unconfirmed) track began, so the last confirmed track's length stays right.
+    return normalizeSetlist({ ...raw, tracks: raw.tracks.slice(0, upTo), elapsed: last && Number.isFinite(next?.at) ? next.at : raw.elapsed });
   }
 
   // ------------------------------------------------------------------------------------------------------
@@ -873,6 +912,38 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       return { ok: true };
     },
 
+    /** The played tracklist (text + what a saved playlist would hold), for Copy and the save confirmation. */
+    async setlistInfo() {
+      return { ok: true, ...setlistInfo() };
+    },
+
+    /**
+     * "Save set to YouTube Music": creates a PRIVATE playlist in the signed-in user's library. Only on an explicit,
+     * confirmed click: the panel shows the name and track count first and passes confirmed: true. `upTo` = the
+     * track count the user saw (setlistInfo().count): tracks that started playing after that are not added.
+     */
+    async saveSetToYtm({ title, confirmed, upTo } = {}) {
+      if (confirmed !== true) throw new Error('Confirm the playlist name and track count first');
+      if (savingSet) return { ok: false, error: 'Already saving the set' };
+      if (!signedIn()) throw new Error('Sign in to YouTube Music to save the set as a playlist');
+      const set = confirmedSetlist(upTo);
+      const videoIds = youtubeVideoIds(set);
+      if (!videoIds.length) throw new Error('Nothing to save yet: play a few tracks first');
+      const name = (typeof title === 'string' && title.trim() ? title.trim() : setTitle(set)).slice(0, YTM_TITLE_MAX);
+      savingSet = true;
+      emitSoon();
+      try {
+        const r = await api.createPlaylist({ title: name, description: ytmDescription(set), videoIds });
+        setNotice(r.failed
+          ? `Saved "${name}" to your library with ${r.added} of ${videoIds.length} tracks`
+          : `Saved "${name}" to your library (${r.added} tracks, private)`, r.failed ? 'error' : 'info', 8000);
+        return { ok: true, playlistId: r.playlistId, url: r.url, added: r.added, failed: r.failed, title: name };
+      } finally {
+        savingSet = false;
+        emitSoon();
+      }
+    },
+
     async togglePanel() { setPanel(!panelOpen); return { ok: true }; },
     async openPanel() { setPanel(true); return { ok: true }; },
     async closePanel() { setPanel(false); return { ok: true }; },
@@ -970,7 +1041,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     cache = d.createAnalysisCache({ storage });
     hostGuard = d.createHostGuard({ doc, onStatus: (m) => setNotice(m, 'info') });
 
-    ui = d.mountUi({ doc, win, dispatch, parseSourceUrl: d.parseSourceUrl });
+    ui = d.mountUi({ doc, win, dispatch, parseSourceUrl: d.parseSourceUrl, clipboard: win?.navigator?.clipboard ?? null });
     if (typeof storage.on === 'function') {
       // The storage client validates the bridge secret on every forwarded event.
       offToggle = storage.on('toggle-panel', () => dispatch('togglePanel', {}));

@@ -21,7 +21,7 @@ export function dockMode({ panelOpen = false, running = false, starting = false,
   return running || starting ? 'floating' : 'hidden';
 }
 
-export function mountUi({ doc = globalThis.document, win = globalThis.window, dispatch, parseSourceUrl } = {}) {
+export function mountUi({ doc = globalThis.document, win = globalThis.window, dispatch, parseSourceUrl, clipboard = win?.navigator?.clipboard ?? null } = {}) {
   if (typeof dispatch !== 'function') throw new Error('mountUi needs dispatch');
   const old = doc.getElementById?.(ROOT_ID);
   if (old) old.remove?.();
@@ -44,7 +44,15 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
 
   const launcher = createLauncher(b, { onClick: () => safeDispatch('togglePanel', {}) });
 
-  const mix = createMixTab(b, { dispatch: safeDispatch, isFocused });
+  // Commands whose answer the UI needs (Save set): resolves the result, never rejects.
+  const request = async (cmd, args) => {
+    try {
+      return (await dispatch(cmd, args)) || { ok: false, error: 'No answer' };
+    } catch (e) {
+      return { ok: false, error: String(e?.message || e) };
+    }
+  };
+  const mix = createMixTab(b, { dispatch: safeDispatch, isFocused, request, clipboard });
   const music = createMusicTab(b, { dispatch: safeDispatch, parseSourceUrl, isFocused });
   const sound = createSoundTab(b, { dispatch: safeDispatch, isFocused });
   const views = { mix: mix.el, music: music.el, sound: sound.el };

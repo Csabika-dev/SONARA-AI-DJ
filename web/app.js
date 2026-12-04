@@ -6,12 +6,14 @@ import { h, toast } from './ui/dom.js';
 import { analysisStatus, hexToRgbTriplet } from './ui/format.js';
 import { createStartView } from './ui/startView.js';
 import { createLiveView } from './ui/liveView.js';
+import { mountLastSetOnStart } from './ui/saveSetDialog.js'; // save-set hook
 import { createSoundDrawer } from './ui/soundDrawer.js';
 import { createSettingsPanel } from './ui/settingsPanel.js';
 import { createCaptureSetupPanel } from './ui/captureSetupPanel.js';
 import { createOutputManager } from './output.js';
 import { createCaptureSetup } from './captureSetup.js';
 import { createHostSocket } from './hostSocket.js';
+import { createAnalysisTracker } from './analysisTracker.js';
 import { setArtworkResolver } from './ui/artwork.js';
 import { journeyClockOffset } from './ui/journeyCurve.js';
 
@@ -181,11 +183,13 @@ async function boot() {
   };
   const createSession = (id) => {
     const { catalog, performer } = ensureSource(id);
-    const session = new mods.DJSession({ catalog, performer, planner, storage, rng: Math.random, log });
+    // The session's prepare() calls are observed for the Up-next "listening ahead" indicator (DJState.next).
+    const session = new mods.DJSession({ catalog: analysisTracker.wrapCatalog(catalog), performer, planner, storage, rng: Math.random, log });
     session.on('log', (e) => { if (e?.level === 'error') errorToast(e.message); }); // console logging via `log`
     return session;
   };
 
+  const analysisTracker = createAnalysisTracker();
   const saved = storage.get(SOURCE_KEY);
   let source = SOURCES.includes(saved) ? saved : 'local';
   let firstSession;
@@ -206,7 +210,7 @@ async function boot() {
     onStatus: (s) => setLinkStatus(s),
   });
   const controller = createController({
-    session: firstSession, engine, storage, socket, profiles: mods.profiles, output,
+    session: firstSession, engine, storage, socket, profiles: mods.profiles, output, analysis: analysisTracker,
     // start/setMood are acked before a slow boot finishes: a later failure is shown here.
     onError: (message) => errorToast(message),
     // Phones can press START too: refuse with the same plain reason the Start view shows.
@@ -301,6 +305,7 @@ async function boot() {
 
   const views = document.getElementById('views');
   views.append(start.el, live.el);
+  const lastSet = mountLastSetOnStart(start.el, { controller }); // save-set hook: Save set stays reachable after Stop
   document.getElementById('overlays').append(sound.el, settings.el);
 
   const tabStart = document.getElementById('tab-start');
@@ -360,6 +365,7 @@ async function boot() {
     document.body.classList.toggle('is-running', state.running);
     document.documentElement.style.setProperty('--mood-rgb', hexToRgbTriplet(moodColor(state.mood.id))); // ambient glow
     start.update(state);
+    lastSet.update(state); // save-set hook
     live.update(state); // also when hidden: Space/pause reads its state; the curve skips drawing while hidden
     sound.update(state);
     syncYouTubeVolume(state);

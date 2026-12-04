@@ -11,7 +11,12 @@ const CONFIG = {
   REPO_URL: 'https://github.com/Csabika-dev/SONARA-AI-DJ', // the public repository (no trailing slash)
   BRANCH: 'main', // the repository's default branch
   RELEASES_URL: '', // default: REPO_URL + '/releases'
-  APK_URL: '', // TODO: direct link to a published APK (e.g. a GitHub release asset)
+  // The Android APK. .github/workflows/android.yml attaches "sonara-remote.apk" (+ .sha256) to the GitHub
+  // Release of every v* tag. No release exists yet, so this stays '' ("Coming soon"). Once the v0.1.0 run has
+  // passed and its release lists sonara-remote.apk, set it to REPO_URL + '/releases/latest' (direct file:
+  // REPO_URL + '/releases/latest/download/sonara-remote.apk') and give the static data-link="apk" anchors
+  // in site/index.html and site/docs/index.html that href again (test/site-links.test.js checks both).
+  APK_URL: '',
   EXTENSION_URL: '', // TODO: Chrome Web Store listing; default: the extension/ folder in the repo
   ROADMAP_URL: '', // TODO: public roadmap / project board
   CONTRIBUTING_URL: '', // default: REPO_URL + '/blob/<branch>/CONTRIBUTING.md' — only once that file exists

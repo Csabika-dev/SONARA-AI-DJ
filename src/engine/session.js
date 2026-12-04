@@ -23,6 +23,7 @@ const STATE_INTERVAL_MS = 1000;
 const TYPICAL_TRACK_MIN = 4;
 const MIN_LEAD_S = 1; // a planned transition must start at least this far ahead of the playhead
 export const QUEUE_MAX = 50; // tracks waiting from enqueue() (e.g. picked by the Claude app over MCP)
+export const SETLOG_MAX = 1000; // tracks kept for getSetlist() ("Save this set")
 export const QUEUE_UNSUPPORTED = 'Queueing specific tracks isn\'t supported with this music source';
 
 /**
@@ -70,6 +71,9 @@ export class DJSession {
   #setupBlockedUntil = 0; // clock ms: a setup error (see SETUP_ERROR_CODES) holds new loads until then
   #setupError = null;
   #queue = [];         // Tracks to play next, in order (enqueue); each leaves the queue when it starts playing
+  #setLog = [];        // Every track this set played, for "Save this set" (getSetlist); kept after stop()
+  #endedActiveMs = null; // active session ms when the set stopped (getSetlist's elapsed after a stop)
+  #setLogBaseMs = null;  // active session ms when the first track started: getSetlist's times count from it (00:00)
 
   constructor({ catalog, performer, planner = null, clock = { now: () => Date.now() }, storage = null, rng = Math.random, log = null, durationMin = 60 } = {}) {
     if (!catalog || !performer) throw new Error('DJSession needs a catalog and a performer');
@@ -197,7 +201,10 @@ export class DJSession {
     this.#gen++;
     this.#nextToken++;
     this.#booting = false;
-    if (this.running) this.#saveMemory();
+    if (this.running) {
+      this.#saveMemory();
+      this.#endedActiveMs = this.#activeMs();
+    }
     this.running = false;
     this.paused = false;
     this.#transitioning = false;
@@ -407,6 +414,52 @@ export class DJSession {
       } : null,
       queue: this.#queue.map((t) => ({ title: t.title, artist: t.artist })),
     };
+  }
+
+  /**
+   * The tracklist of the current (or last stopped) set, for "Save this set" (src/export/setlist.js):
+   * { startedAt (epoch ms) | null, running, provider, mood: { id, label, text? }, journey: label | null,
+   *   elapsed (active s), tracks: [{ id, provider, videoId?, title, artist, album, bpm, key, energy, estimated,
+   *   duration, at (active s from when the first track started: the first is 0), transition (style that brought it in; null for the first) }] }
+   * A new start() clears it; stop() keeps it.
+   */
+  getSetlist() {
+    const mood = getMood(this.moodId);
+    const activeMs = this.running || this.#endedActiveMs === null ? this.#activeMs() : this.#endedActiveMs;
+    const elapsedMs = Math.max(0, activeMs - (this.#setLogBaseMs ?? 0)); // from the first track, like the `at` times
+    return {
+      startedAt: this.sessionStartedAt,
+      running: this.running,
+      provider: this.catalog.id ?? null,
+      mood: {
+        id: this.moodId,
+        label: this.moodId === 'custom' || !mood ? this.journey?.label || 'Custom' : mood.label,
+        ...(this.text ? { text: this.text } : {}),
+      },
+      journey: this.journey?.label ?? null,
+      elapsed: this.sessionStartedAt ? Math.round(elapsedMs / 1000) : 0,
+      tracks: this.#setLog.map((e) => ({ ...e })),
+    };
+  }
+
+  #logPlayed(track, { style = null, atMs } = {}) {
+    const activeAt = Number.isFinite(atMs) ? atMs : this.#activeMs();
+    // Times count from the first track (00:00), not from start(): planning and loading the first track take time.
+    if (this.#setLogBaseMs === null) this.#setLogBaseMs = activeAt;
+    const at = Math.max(0, activeAt - this.#setLogBaseMs);
+    const pick = (x) => (Number.isFinite(x) ? x : null);
+    const entry = {
+      id: track.id === undefined || track.id === null ? null : String(track.id),
+      provider: track.provider ?? this.catalog.id ?? null,
+      title: track.title ?? '', artist: track.artist ?? '', album: track.album ?? '',
+      bpm: pick(track.bpm), key: track.key ?? null, energy: pick(track.energy), estimated: track.estimated === true,
+      duration: track.duration > 0 ? track.duration : null,
+      at: Math.round(at / 100) / 10,
+      transition: this.#setLog.length ? style : null,
+    };
+    if (typeof track.videoId === 'string') entry.videoId = track.videoId;
+    this.#setLog.push(entry);
+    if (this.#setLog.length > SETLOG_MAX) this.#setLog.splice(0, this.#setLog.length - SETLOG_MAX);
   }
 
   // -------------------------------------------------------------------------------------------------------
@@ -693,11 +746,13 @@ export class DJSession {
     if (failed) {
       try { this.performer.stop(failed.deck); } catch { /* already broken */ }
     }
-    this.#setCurrent(deck, got.track, gen);
+    this.#setCurrent(deck, got.track, gen, { style: this.#setLog.length ? 'restart' : null });
     return true;
   }
 
-  #setCurrent(deck, track, gen) {
+  /** `how`: { style, atMs } of the transition that brought the track in (for the set log). */
+  #setCurrent(deck, track, gen, how = {}) {
+    this.#logPlayed(track, how);
     this.#current = { deck, track, startedAt: this.clock.now(), lastPos: 0, resumeTried: false, dropAfter: -Infinity };
     this.#next = null;
     this.#nextToken++;
@@ -771,6 +826,7 @@ export class DJSession {
     const next = this.#next;
     const cur = this.#current;
     if (!next || !cur || this.#transitioning) return;
+    const how = { style: next.plan?.style ?? null, atMs: this.#activeMs() }; // the incoming track starts now
     this.#transitioning = true;
     this.#setStatus(describeTransition(next.plan, next.track));
     try {
@@ -816,7 +872,7 @@ export class DJSession {
     }
     if (gen !== this.#gen) return;
     this.#transitioning = false;
-    this.#setCurrent(next.deck, next.track, gen);
+    this.#setCurrent(next.deck, next.track, gen, how);
   }
 
   /** Schedule a drop build for the next drop of the current track, when the track and intensity call for it. */
@@ -961,6 +1017,9 @@ export class DJSession {
     this.#setupBlockedUntil = 0;
     this.#setupError = null;
     this.#queue = [];
+    this.#setLog = [];
+    this.#endedActiveMs = null;
+    this.#setLogBaseMs = null;
     this.#discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, hold: false };
     this.paused = false;
     this.#pausedTotal = 0;

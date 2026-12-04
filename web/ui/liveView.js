@@ -2,8 +2,9 @@
 
 import { h, run, setFlag, setSlider, setText, trackDragging, frameThrottle, cssVar } from './dom.js';
 import { createArtwork } from './artwork.js';
-import { formatTime, sessionSeconds, trackMeta, transitionSentence, hexToRgbTriplet } from './format.js';
+import { formatTime, sessionSeconds, trackMeta, transitionSentence, hexToRgbTriplet, analysisLabel } from './format.js';
 import { sampleJourney, drawJourney, playedOnJourney } from './journeyCurve.js';
+import { createSaveSetButton } from './saveSetDialog.js'; // save-set hook
 
 const STYLE_NAMES = {
   blend: 'Blend', bassSwap: 'Bass swap', filter: 'Filter sweep', echoOut: 'Echo out', cut: 'Cut', crossfade: 'Crossfade',
@@ -34,7 +35,14 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
 
   const nextStyle = h('span.chip.style-chip');
   const nextLine = h('p.next-line');
-  const nextCard = h('div.card.next-card', { 'aria-live': 'polite' }, h('span.eyebrow', {}, 'Up next'), nextLine, nextStyle);
+  // "Listening ahead": how far the analysis of the next track is (DJState.next.analysis). The visible text carries
+  // the percentage; screen readers get the status only (a percentage every second would flood the live region).
+  const analysisFill = h('div.analysis-fill');
+  const analysisBar = h('div.analysis-bar', { role: 'progressbar', 'aria-label': 'Next track analysis', 'aria-valuemin': 0, 'aria-valuemax': 100 }, analysisFill);
+  const analysisText = h('span.analysis-text', { 'aria-hidden': 'true' });
+  const analysisSr = h('span.visually-hidden');
+  const analysisRow = h('div.next-analysis', { hidden: true }, analysisBar, analysisText, analysisSr);
+  const nextCard = h('div.card.next-card', { 'aria-live': 'polite' }, h('span.eyebrow', {}, 'Up next'), nextLine, analysisRow, nextStyle);
   const upcomingList = h('ol.upcoming');
 
   const pauseBtn = h('button.btn-round.btn-pause', { type: 'button', 'aria-keyshortcuts': 'Space', onclick: togglePause });
@@ -65,6 +73,8 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
           h('div.stat', {}, h('span.stat-label', {}, 'Tracks'), tracksPlayed),
           h('div.stat.stat-energy', {}, h('span.stat-label', {}, 'Energy'), energyMeter, energyValue))),
       h('div.live-side', {}, nextCard, h('div.card.upcoming-card', {}, h('span.eyebrow', {}, 'Coming up'), upcomingList))));
+
+  el.querySelector('.live-tags')?.append(createSaveSetButton({ controller }).el); // save-set hook
 
   let lastState = null;
   let upcomingKey = '';
@@ -100,9 +110,13 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     energyMeter.setAttribute('aria-valuenow', String(energyPct));
     setText(energyValue, `${energyPct}%`);
 
-    setText(nextLine, transitionSentence(state.transition) || (state.upcoming[0] ? `Next: ${state.upcoming[0].title}` : 'Choosing what comes next…'));
+    // DJState.next without an upcoming track is only a prepare in flight; a finished one names a dropped track.
+    const inFlight = state.next && (state.next.analysis?.status === 'pending' || state.next.analysis?.status === 'running');
+    const upNext = state.upcoming[0] || (inFlight ? state.next : null);
+    setText(nextLine, transitionSentence(state.transition) || (upNext ? `Next: ${upNext.title}` : 'Choosing what comes next…'));
     setText(nextStyle, state.transition ? STYLE_NAMES[state.transition.style] || state.transition.style : '');
     setFlag(nextStyle, 'hidden', !state.transition);
+    renderAnalysis(state.next?.analysis);
     renderUpcoming(state.upcoming);
 
     if (pauseBtn.dataset.paused !== String(state.paused)) {
@@ -115,6 +129,24 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     setSlider(volume, state.volume);
     setFlag(el, '.is-paused', state.paused);
     queueDraw();
+  }
+
+  function renderAnalysis(analysis) {
+    const label = analysisLabel(analysis);
+    setFlag(analysisRow, 'hidden', !label);
+    if (!label) return;
+    const status = analysis.status;
+    analysisRow.dataset.status = status;
+    setText(analysisText, label);
+    // Status changes only (no percentage), so the polite live region speaks once per step.
+    setText(analysisSr, status === 'running' ? 'Analysing the next track' : label);
+    const known = Number.isFinite(analysis.progress);
+    const pct = status === 'ready' || status === 'estimated' ? 100 : known ? Math.round(analysis.progress * 100) : 0;
+    setFlag(analysisBar, '.indeterminate', (status === 'running' || status === 'pending') && !known);
+    analysisFill.style.transform = `scaleX(${pct / 100})`;
+    if (known || status === 'ready' || status === 'estimated') analysisBar.setAttribute('aria-valuenow', String(pct));
+    else analysisBar.removeAttribute('aria-valuenow');
+    analysisBar.setAttribute('aria-valuetext', label);
   }
 
   function renderUpcoming(list) {

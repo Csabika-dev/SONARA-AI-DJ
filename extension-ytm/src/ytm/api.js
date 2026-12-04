@@ -1,5 +1,5 @@
 // YouTube Music API client over InnerTube: songs search, playlists (with continuations), Liked songs,
-// library playlists, radio and per-artist songs.
+// library playlists, radio and per-artist songs; createPlaylist for "Save set to YouTube Music".
 
 import {
   parseSearchPage,
@@ -10,6 +10,7 @@ import {
   parseNextContinuation,
   parseLibraryPlaylists,
 } from './parsers.js';
+import { isVideoId, ytmCreatePlaylistBody, ytmAddVideosBody, YTM_CREATE_MAX } from '../../../src/export/setlist.js';
 
 /** `params` for the "Songs" filter of music search. */
 export const SONGS_PARAMS = 'EgWKAQIIAWoMEA4QChADEAQQCRAF';
@@ -167,5 +168,44 @@ export function createYtmApi({ innertube, log = () => {} }) {
     return exact.slice(0, limit);
   }
 
-  return { search, playlist, liked, libraryPlaylists, radio, artistSongs, signedIn };
+  /**
+   * Creates a PRIVATE playlist in the signed-in user's library ("Save set to YouTube Music"), with the videos in
+   * order: up to YTM_CREATE_MAX with playlist/create, the rest through browse/edit_playlist in batches. Never
+   * retried automatically (a retry after a lost answer would make a second playlist).
+   * → { playlistId, url, added, failed }
+   */
+  async function createPlaylist({ title, description = '', videoIds = [] } = {}) {
+    if (!signedIn()) throw authError('Sign in to YouTube Music to save the set as a playlist');
+    const ids = [...new Set((Array.isArray(videoIds) ? videoIds : []).filter(isVideoId))];
+    if (!ids.length) throw new Error('This set has no YouTube Music tracks to save');
+    const body = ytmCreatePlaylistBody({ title, description, videoIds: ids });
+    let res;
+    try {
+      res = await innertube.call('playlist/create', body, { retry: false });
+    } catch (e) {
+      if (e?.code === 'AUTH') throw authError('YouTube Music refused: sign in again and retry');
+      throw e;
+    }
+    const playlistId = typeof res?.playlistId === 'string' && /^[\w-]+$/.test(res.playlistId) ? res.playlistId : null;
+    if (!playlistId) {
+      const err = new Error('YouTube Music did not create the playlist');
+      err.code = 'BAD_RESPONSE';
+      throw err;
+    }
+    let added = Math.min(ids.length, YTM_CREATE_MAX);
+    let failed = 0;
+    for (let i = YTM_CREATE_MAX; i < ids.length; i += YTM_CREATE_MAX) {
+      const batch = ids.slice(i, i + YTM_CREATE_MAX);
+      try {
+        await innertube.call('browse/edit_playlist', ytmAddVideosBody(playlistId, batch), { retry: false });
+        added += batch.length;
+      } catch (e) {
+        failed += batch.length;
+        log('warn', `Could not add ${batch.length} tracks to the saved set: ${e?.message || e}`);
+      }
+    }
+    return { playlistId, url: `https://music.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`, added, failed };
+  }
+
+  return { search, playlist, liked, libraryPlaylists, radio, artistSongs, signedIn, createPlaylist };
 }

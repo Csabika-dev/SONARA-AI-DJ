@@ -145,7 +145,7 @@ test('synthetic tree: manifests are merged per browser with files that exist', (
   assert.equal(chrome.browser_specific_settings, undefined);
   assert.deepEqual(firefox.background, { scripts: ['background.js'] });
   assert.equal(firefox.minimum_chrome_version, undefined);
-  assert.equal(firefox.browser_specific_settings.gecko.id, 'sonara-ytm@sonara.local');
+  assert.equal(firefox.browser_specific_settings.gecko.id, 'sonara-ytm@sonara-ai-dj');
   for (const [t, m] of [['chrome', chrome], ['firefox', firefox]]) {
     for (const f of manifestFiles(m)) assert.ok(existsSync(join(synthetic.outDir, t, f)), `${t}: ${f}`);
   }

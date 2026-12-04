@@ -125,7 +125,7 @@ function httpError(status, message) {
 }
 
 /**
- * @returns {{ call(endpoint: 'search'|'browse'|'next', body: object) => Promise<object>, config() => object }}
+ * @returns {{ call(endpoint: 'search'|'browse'|'next'|'playlist/create'|'browse/edit_playlist', body: object, opts?: { retry?: boolean }) => Promise<object>, config() => object }}
  */
 export function createInnertube({
   win = globalThis.window,
@@ -174,12 +174,13 @@ export function createInnertube({
     }
   }
 
-  async function call(endpoint, body = {}) {
+  /** `retry: false` for calls that change something (playlist/create): a retry after a timeout could do it twice. */
+  async function call(endpoint, body = {}, { retry = true } = {}) {
     if (!/^[a-z_/]+$/i.test(endpoint)) throw new Error(`Unknown endpoint ${endpoint}`);
     try {
       return await once(endpoint, body);
     } catch (e) {
-      if (!e.retryable) throw e;
+      if (!e.retryable || !retry) throw e;
       await new Promise((r) => timers.setTimeout(r, retryDelayMs));
       return once(endpoint, body);
     }

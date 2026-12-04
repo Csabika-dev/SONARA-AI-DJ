@@ -11,6 +11,7 @@ import {
 } from './http-util.js';
 
 const MAX_QUERY_LENGTH = 200;
+const MAX_SETLIST_IDS = 1000;
 
 /**
  * Parses a single-range "bytes=" header against a file size.
@@ -204,6 +205,26 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, { musicDir: library.musicDir, tracks: library.size });
   }
 
+  /**
+   * "Save this set" (.m3u8): absolute file paths of library tracks, by id. Host only: paths usually contain the OS
+   * account name, so only this computer's SONARA page gets them. Body { ids: [trackId] (≤ 1000) } →
+   * { paths: { id: absolutePath } } (unknown ids are left out).
+   */
+  async function setlistPaths(req, res, url) {
+    requireHost(req, url);
+    const body = await readJson(req, 64 * 1024);
+    if (!Array.isArray(body.ids) || body.ids.length > MAX_SETLIST_IDS) {
+      throw new HttpError(400, `ids must be a list of at most ${MAX_SETLIST_IDS} track ids`);
+    }
+    const paths = {};
+    for (const id of body.ids) {
+      if (typeof id !== 'string' || !TRACK_ID_RE.test(id) || Object.hasOwn(paths, id)) continue;
+      const entry = library.getFile(id);
+      if (entry) paths[id] = entry.file;
+    }
+    sendJson(res, 200, { paths });
+  }
+
   async function streamTrack(req, res, url, id) {
     requireToken(req, url, { allowQuery: true });
     const entry = library.getFile(requireTrackId(id));
@@ -317,6 +338,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['POST', /^\/api\/tokens\/revoke-all$/, revokeAll],
     ['GET', /^\/api\/library$/, listLibrary],
     ['POST', /^\/api\/library\/path$/, setLibraryPath],
+    ['POST', /^\/api\/setlist\/paths$/, setlistPaths],
     ['GET', /^\/api\/track\/([^/]+)$/, streamTrack],
     ['GET', /^\/api\/artwork\/([^/]+)$/, artwork],
     ['GET', /^\/api\/analysis\/([^/]+)$/, getAnalysis],

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SONARA for YouTube Music",
   "short_name": "SONARA",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An autonomous DJ for YouTube Music: beatmatched, tempo-matched, phrase-aligned mixes.",
   "icons": {
     "16": "icons/icon-16.png",

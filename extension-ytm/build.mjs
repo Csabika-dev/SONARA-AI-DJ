@@ -3,6 +3,9 @@
 //   node extension-ytm/build.mjs                 dev build (sourcemaps, not minified), both browsers
 //   node extension-ytm/build.mjs --prod --zip    minified, no sourcemaps, plus dist/sonara-ytm-{chrome,firefox}.zip
 //   node extension-ytm/build.mjs --target=firefox --out=some/dir
+//   node extension-ytm/build.mjs --prod --zip --version=0.2.0   stamp a release version (default: manifest/base.json)
+//
+// Signed Firefox builds (permanent install): node extension-ytm/scripts/sign-firefox.mjs (docs/FIREFOX-SIGNING.md).
 //
 // Every entry is bundled by esbuild as a self-contained IIFE (no import/export left, classic-script safe for content
 // scripts, the Firefox event page and the classic analyzer worker). After bundling, each output is scanned for
@@ -68,14 +71,32 @@ export function deepMerge(base, over) {
   return out;
 }
 
-/** Merged manifest for a target ('chrome' | 'firefox'). The version always comes from base.json. */
-export function buildManifest(target, { manifestDir = MANIFEST_DIR } = {}) {
+/**
+ * Problem with an extension version string, or null when it is valid in BOTH browsers: 1-4 dot-separated integers,
+ * no leading zeros (Firefox/AMO), each at most 65535 (Chrome). Pure.
+ */
+export function versionProblem(version) {
+  if (typeof version !== 'string' || !/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){0,3}$/.test(version)) {
+    return `"${version}" is not a valid extension version (1-4 dot-separated numbers without leading zeros, e.g. 0.2.0)`;
+  }
+  if (version.split('.').some((n) => Number(n) > 65535)) return `"${version}": each number must be at most 65535`;
+  if (/^0(\.0)*$/.test(version)) return `"${version}": version must not be all zeros`;
+  return null;
+}
+
+/**
+ * Merged manifest for a target ('chrome' | 'firefox'). The version comes from base.json unless `version` overrides it
+ * (release builds stamp the git tag's version this way, without editing base.json).
+ */
+export function buildManifest(target, { manifestDir = MANIFEST_DIR, version } = {}) {
   const spec = TARGETS[target];
   if (!spec) throw new BuildError(`Unknown target "${target}" (use chrome or firefox)`, 'BAD_TARGET');
   const read = (f) => JSON.parse(readFileSync(join(manifestDir, f), 'utf8'));
   const base = read('base.json');
   const merged = deepMerge(base, read(spec.manifest));
-  merged.version = base.version;
+  merged.version = version ?? base.version;
+  const problem = versionProblem(merged.version);
+  if (problem) throw new BuildError(`Bad version: ${problem}`, 'BAD_VERSION');
   return merged;
 }
 
@@ -249,9 +270,14 @@ export async function build({
   srcDir = SRC_DIR,
   manifestDir = MANIFEST_DIR,
   iconsDir = ICONS_DIR,
+  version,
   log = () => {},
 } = {}) {
   for (const t of targets) if (!TARGETS[t]) throw new BuildError(`Unknown target "${t}" (use chrome or firefox)`, 'BAD_TARGET');
+  if (version !== undefined) {
+    const problem = versionProblem(version);
+    if (problem) throw new BuildError(`Bad version: ${problem}`, 'BAD_VERSION');
+  }
   const missing = missingSources(srcDir);
   if (missing.length) {
     throw new BuildError(
@@ -316,7 +342,7 @@ export async function build({
       if (/\.(png|svg)$/.test(f)) copyFileSync(join(iconsDir, f), join(dir, 'icons', f));
     }
 
-    const manifest = buildManifest(target, { manifestDir });
+    const manifest = buildManifest(target, { manifestDir, version });
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     const absent = manifestFiles(manifest).filter((f) => !existsSync(join(dir, ...f.split('/'))));
     for (const war of manifest.web_accessible_resources || []) {
@@ -350,7 +376,11 @@ export function parseArgs(argv) {
     else if (a === '--zip') opts.zip = true;
     else if (a.startsWith('--target=')) opts.targets = a.slice(9).split(',').filter(Boolean);
     else if (a.startsWith('--out=')) opts.outDir = resolve(a.slice(6));
-    else throw new BuildError(`Unknown option ${a}. Options: --prod --zip --target=chrome,firefox --out=<dir>`, 'BAD_ARGS');
+    else if (a.startsWith('--version=')) {
+      opts.version = a.slice(10).replace(/^v/, '');
+      const problem = versionProblem(opts.version);
+      if (problem) throw new BuildError(`Bad --version: ${problem}`, 'BAD_VERSION');
+    } else throw new BuildError(`Unknown option ${a}. Options: --prod --zip --target=chrome,firefox --out=<dir> --version=<x.y.z>`, 'BAD_ARGS');
   }
   return opts;
 }
@@ -362,7 +392,10 @@ if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(proce
     const res = await build({ ...opts, log: (m) => console.log(m) });
     console.log(`SONARA for YouTube Music built in ${Date.now() - t0} ms (${opts.prod ? 'production' : 'development'}).`);
     if (res.targets.chrome) console.log(`  Chrome:  Load unpacked → ${res.targets.chrome.dir}`);
-    if (res.targets.firefox) console.log(`  Firefox: about:debugging → Load Temporary Add-on → ${join(res.targets.firefox.dir, 'manifest.json')}`);
+    if (res.targets.firefox) {
+      console.log(`  Firefox: about:debugging → Load Temporary Add-on → ${join(res.targets.firefox.dir, 'manifest.json')}`);
+      console.log('           permanent install: node extension-ytm/scripts/sign-firefox.mjs (docs/FIREFOX-SIGNING.md)');
+    }
   } catch (err) {
     console.error(err instanceof BuildError ? err.message : err);
     process.exitCode = 1;

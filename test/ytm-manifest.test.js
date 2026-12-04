@@ -94,7 +94,7 @@ test('firefox: event-page background, gecko id, min 140 desktop, data collection
   assert.equal(firefox.background.service_worker, undefined, 'Firefox MV3 has no background service workers');
   assert.equal(firefox.minimum_chrome_version, undefined);
   const gecko = firefox.browser_specific_settings.gecko;
-  assert.equal(gecko.id, 'sonara-ytm@sonara.local');
+  assert.equal(gecko.id, 'sonara-ytm@sonara-ai-dj');
   assert.match(gecko.id, /^[a-z0-9._-]+@[a-z0-9._-]+$/i, 'email-style add-on id');
   assert.ok(Number.parseFloat(gecko.strict_min_version) >= 128, 'MAIN-world content scripts need Firefox 128+');
   assert.equal(gecko.strict_min_version, '140.0');

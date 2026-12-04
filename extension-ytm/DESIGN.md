@@ -161,7 +161,8 @@ Bundle entry points (`build.mjs`, esbuild, `format: 'iife'`, `target: ['chrome12
 | `src/pages/welcome.js` | `pages/welcome.js` | extension page |
 
 Copied as-is: `analyzer/analyzer.html`, `pages/welcome.html`, `icons/*`. The manifest is `base.json` deep-merged with
-`chrome.json` or `firefox.json`, with `version` from `base.json`.
+`chrome.json` or `firefox.json`, with `version` from `base.json` (release builds override it with `--version=`,
+see docs/FIREFOX-SIGNING.md).
 
 Imports from the main project (read-only; esbuild follows relative paths such as `../../../src/engine/session.js`):
 - `src/engine/session.js` (`DJSession`), `moods.js` (`MOODS`, `getMood`, `estimateFromGenres`), `tempo.js`
@@ -177,7 +178,7 @@ Nothing under `src/`, `web/`, `server/`, `extension/` or `site/` is modified.
 
 ```jsonc
 // base.json
-{ "manifest_version": 3, "name": "SONARA for YouTube Music", "version": "0.1.0",
+{ "manifest_version": 3, "name": "SONARA for YouTube Music", "version": "0.2.0",
   "description": "An autonomous DJ for YouTube Music: beatmatched, tempo-matched, phrase-aligned mixes.",
   "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
   "permissions": ["storage", "unlimitedStorage"],
@@ -193,12 +194,13 @@ Nothing under `src/`, `web/`, `server/`, `extension/` or `site/` is modified.
 { "minimum_chrome_version": "121", "background": { "service_worker": "background.js" } }
 // firefox.json
 { "background": { "scripts": ["background.js"] },
-  "browser_specific_settings": { "gecko": { "id": "sonara-ytm@sonara.local", "strict_min_version": "140.0",
+  "browser_specific_settings": { "gecko": { "id": "sonara-ytm@sonara-ai-dj", "strict_min_version": "140.0",
     "data_collection_permissions": { "required": ["none"] } } } }
 ```
 
 `strict_min_version` 140 (current ESR) covers MAIN-world scripts (128+) and silences the `data_collection_permissions`
-lint warnings. The deck agent only acts when the frame's `location.hash` carries `sonara=` **and** `window.top !== window`;
+lint warnings. The gecko id is stable so every AMO-signed (unlisted) version updates the same add-on and keeps its
+storage; `data_collection_permissions` is required by AMO for new add-ons. The deck agent only acts when the frame's `location.hash` carries `sonara=` **and** `window.top !== window`;
 in every other embed (on other sites) it does nothing.
 
 ---

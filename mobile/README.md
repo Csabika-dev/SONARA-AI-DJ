@@ -21,6 +21,103 @@ Built with Expo (SDK 58) and React Native. Android package: `com.sonara.remote`.
    protection → Allow an app through firewall → Node.js JavaScript Runtime → tick "Private"*. Also make sure your
    Wi-Fi is set to a *Private* network profile.
 
+## Install the APK (recommended)
+
+Every SONARA release on GitHub comes with a ready-to-install `sonara-remote.apk`. You don't need Expo Go, an Expo
+account or any developer tools.
+
+> **The first release is coming soon.** Until a release with `sonara-remote.apk` appears on the Releases page,
+> build the APK yourself (see [How the APK is built](#how-the-apk-is-built-github-actions) or
+> [Build the APK on your computer](#build-the-apk-on-your-computer)) and install it with steps 2 and 3 below.
+
+1. On your phone, open the latest release:
+   https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest and tap **sonara-remote.apk** under *Assets*.
+   (Direct link: https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest/download/sonara-remote.apk)
+2. Open the downloaded file. Android asks whether your browser may **install unknown apps**: tap *Settings*, turn
+   on *Allow from this source*, go back and tap *Install*. On older Android versions the switch is called
+   *Unknown sources* (*Settings → Security*).
+3. If Play Protect warns about an unknown developer, tap *More details → Install anyway*. The app isn't in the
+   Play Store, so Google hasn't scanned it. Afterwards you can turn "install unknown apps" off again for your browser.
+
+**Updating:** install the newer `sonara-remote.apk` over the old one; the pairing is kept. Android only accepts an
+update signed with the same key as the installed app. If it refuses ("App not installed" / "package conflicts"),
+uninstall SONARA Remote first and pair again.
+
+**Checking the download:** each release also has `sonara-remote.apk.sha256`. Compare it with
+`sha256sum sonara-remote.apk` (Linux/macOS: `shasum -a 256`, Windows: `certutil -hashfile sonara-remote.apk SHA256`).
+
+The APK contains code for 64-bit and 32-bit ARM phones (`arm64-v8a`, `armeabi-v7a`), which covers practically every
+Android phone. Cleartext (non-HTTPS) traffic is enabled for the app via `expo-build-properties`
+(`android.usesCleartextTraffic: true` in `app.json`), because the server on your computer speaks plain
+`http://` / `ws://` on the local network.
+
+## How the APK is built (GitHub Actions)
+
+`.github/workflows/android.yml` builds the APK on GitHub's servers, without Expo's cloud.
+
+**In a fork, enable workflows first:** GitHub turns off Actions in new forks, so open your fork's *Actions* tab and
+click the button to enable workflows before you push a tag. A tag pushed before that runs nothing and creates no
+release.
+
+- **Push a tag** `vMAJOR.MINOR.PATCH` (for example `git tag v0.2.0 && git push origin v0.2.0`): the workflow
+  stamps the version from the tag into `app.json` (`scripts/android-version.mjs`: `v0.2.0` → version `0.2.0`,
+  versionCode `2000`; `MAJOR*1000000 + MINOR*1000 + PATCH`, so later tags always install over earlier ones), runs
+  `npx expo prebuild --platform android --no-install`, then `./gradlew assembleRelease`, and uploads
+  `sonara-remote.apk` plus its `.sha256` to the GitHub Release for that tag (creating the release if needed). A tag
+  with a suffix such as `v0.3.0-beta.1` becomes a pre-release (not shown as "latest").
+- **Run it by hand** (*Actions → Android APK → Run workflow*): the APK is attached to the workflow run as the
+  `sonara-remote-apk` artifact. If you pick a tag under *Use workflow from*, it is also uploaded to that release.
+
+### Signing
+
+Without any setup, the APK is signed with the public React Native **debug** keystore. It installs fine, but anyone
+can sign an app with that key, so for real releases add your own key as **repository secrets**
+(*Settings → Secrets and variables → Actions*):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | the keystore file, base64-encoded |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `ANDROID_KEY_ALIAS` | the key alias, for example `sonara` |
+| `ANDROID_KEY_PASSWORD` | the key password (often the same as the keystore password) |
+
+Create a keystore once with the JDK's `keytool` and keep it (and the passwords) somewhere safe: if it's lost, users
+have to uninstall and reinstall to get updates.
+
+```bash
+keytool -genkeypair -v -storetype PKCS12 -keystore sonara-release.jks -alias sonara \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w 0 sonara-release.jks > sonara-release.jks.b64      # macOS: base64 -i sonara-release.jks
+# Windows PowerShell: [Convert]::ToBase64String([IO.File]::ReadAllBytes("sonara-release.jks")) > sonara-release.jks.b64
+```
+
+Paste the contents of `sonara-release.jks.b64` into `ANDROID_KEYSTORE_BASE64`, then delete the `.b64` file. Never
+commit the keystore (`*.jks` and `*.keystore` are in `.gitignore`). The workflow checks the signature with
+`apksigner` and fails if the secrets are set but the APK still carries the debug key. Switching from the debug key
+to your own key once means users must uninstall the old app once.
+
+## Build the APK on your computer
+
+Needs Node 22+, **JDK 17** and the **Android SDK** (Android Studio installs it; set `ANDROID_HOME`).
+
+```bash
+cd mobile
+npm install
+npx expo prebuild --platform android --no-install
+cd android
+./gradlew assembleRelease          # Windows: gradlew.bat assembleRelease
+```
+
+The APK is `android/app/build/outputs/apk/release/app-release.apk`, signed with the debug key. To sign with your
+own keystore add
+`-Pandroid.injected.signing.store.file=/path/to/sonara-release.jks -Pandroid.injected.signing.store.password=…
+-Pandroid.injected.signing.key.alias=sonara -Pandroid.injected.signing.key.password=…`.
+`android/` is generated (and git-ignored); `npx expo prebuild` recreates it from `app.json`. Prebuild also rewrites
+the `android`/`ios` scripts in `package.json` to `expo run:*`; don't commit that change.
+
+Alternatively, `eas.json` keeps a `preview` profile for Expo's cloud build service
+(`npx eas-cli@latest build -p android --profile preview`), which needs a free Expo account.
+
 ## Run on your phone with Expo Go (development)
 
 ```bash
@@ -34,25 +131,6 @@ app, try `npx expo start --tunnel`.
 
 Note: the version of Expo Go on your phone must support the project's Expo SDK (58). Plain `ws://` and `http://`
 to your computer work in Expo Go.
-
-## Build an installable APK
-
-You need a free Expo account (https://expo.dev/signup). The build runs in Expo's cloud; nothing to install locally
-besides Node.
-
-```bash
-cd mobile
-npx eas-cli@latest login
-npx eas-cli@latest build -p android --profile preview
-```
-
-The `preview` profile in `eas.json` produces an `.apk` (not an app bundle). When the build finishes, open the link
-it prints on your phone, download the APK and install it (Android asks you to allow installing from your browser).
-The first build asks to create a signing key — accept the default.
-
-Cleartext (non-HTTPS) traffic is enabled for the app via `expo-build-properties`
-(`android.usesCleartextTraffic: true` in `app.json`), because the server on your computer speaks plain
-`http://` / `ws://` on the local network.
 
 ## Using the app
 
@@ -93,5 +171,7 @@ cd mobile && npx expo export --platform android
 | `src/components/*` | UI building blocks, header, toast, controls bound to DJ state. |
 | `test/client.test.js` | `node:test` tests with a fake WebSocket, fake fetch and fake clock. |
 | `scripts/generate-icons.mjs` | Draws the black-and-purple app icons into `assets/` (no dependencies): `node mobile/scripts/generate-icons.mjs`. `test/icons.test.js` checks them. |
+| `scripts/android-version.mjs` | Stamps `version` and `android.versionCode` in `app.json` from a release tag (used by the Android workflow). |
+| `test/android-build.test.js` | Checks `.github/workflows/android.yml` (parsed with the dependency-free `test/yaml-lite.mjs`), the APK-related `app.json` settings and the version stamping. |
 
 The protocol is documented in `../docs/ARCHITECTURE.md`, section 4.

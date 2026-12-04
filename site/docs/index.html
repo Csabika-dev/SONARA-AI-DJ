@@ -248,23 +248,35 @@ export ANTHROPIC_API_KEY="your-key"</code></pre>
 
       <section aria-labelledby="phone">
         <h2 id="phone"><span class="num">5</span>Pair the phone</h2>
-        <p>The Android remote lives in the <code>mobile/</code> folder. It isn't in the Play Store yet.</p>
+        <p>The Android remote lives in the <code>mobile/</code> folder. It isn't in the Play Store yet. Every GitHub release will come with a ready-to-install APK, but the first release is still coming soon: until it is published, build the APK yourself (5.b). You don't need Expo Go or any account.</p>
 
         <h3><span class="num">5.1</span>Get the app on your phone</h3>
-        <details class="os-branch" open>
-          <summary>5.a Installable APK (recommended)</summary>
+        <details class="os-branch">
+          <summary>5.a Download the APK (once released)</summary>
           <div class="body">
-            <p>Needs a free Expo account. The build runs in Expo's cloud.</p>
+            <p>The first APK release is coming soon. Until it is published, use 5.b; then install the APK you built with steps 2 and 3 below.</p>
+            <ol>
+              <li>On your phone, open <a data-link="apk" class="is-soon" role="link" aria-disabled="true" title="Coming soon">the latest release <span class="soon-tag">Coming soon</span></a> and tap <code>sonara-remote.apk</code> under <em>Assets</em>.</li>
+              <li>When the download finishes, open it. Android asks whether your browser may <strong>install unknown apps</strong>: tap <em>Settings</em>, turn on <em>Allow from this source</em>, go back and tap <em>Install</em>. (Older Android versions call this “Unknown sources” in <em>Settings → Security</em>.)</li>
+              <li>If Play Protect warns about an unknown developer, choose <em>More details → Install anyway</em>. The app isn't in the Play Store, so Google hasn't scanned it.</li>
+            </ol>
+            <p>To update, install the newer <code>sonara-remote.apk</code> over the old one; your pairing is kept. Each release also lists a <code>sonara-remote.apk.sha256</code> checksum.</p>
+          </div>
+        </details>
+        <details class="os-branch" open>
+          <summary>5.b Build the APK yourself</summary>
+          <div class="body">
+            <p>Fork the repository, open your fork's <em>Actions</em> tab and enable workflows first (GitHub turns them off in new forks, so a tag pushed before that runs nothing), then push a tag such as <code>v0.1.0</code>: the <em>Android APK</em> workflow in GitHub Actions builds the APK and attaches it to that release. Or build it on your computer with JDK 17 and the Android SDK installed (for example through Android Studio):</p>
 <pre><code>cd mobile
 npm install
-npx eas-cli@latest login
-npx eas-cli@latest build -p android --profile preview</code></pre>
-            <p>Or install the CLI once with <code>npm i -g eas-cli</code> and run <code>eas build -p android --profile preview</code>.</p>
-            <p>Open the link it prints on your phone, download the APK and install it. Android asks you to allow installs from your browser.</p>
+npx expo prebuild --platform android --no-install
+cd android
+./gradlew assembleRelease</code></pre>
+            <p>The APK is in <code>android/app/build/outputs/apk/release/</code>. See <code>mobile/README.md</code> for signing with your own key.</p>
           </div>
         </details>
         <details class="os-branch">
-          <summary>5.b Expo Go (development)</summary>
+          <summary>5.c Expo Go (development)</summary>
           <div class="body">
 <pre><code>cd mobile
 npm install

@@ -34,6 +34,11 @@ const DEFAULTS = Object.freeze({
 });
 
 const SILENCE_PEAK = 1e-4;
+// Progress shares of a pre-listen (onProgress): loading the video, listening at 2×, then the analysis.
+const LOADING_FRACTION = 0.02;
+const LISTEN_FROM = 0.05;
+const ANALYSING_FRACTION = 0.9;
+const listeningFraction = (heard, total) => LISTEN_FROM + (ANALYSING_FRACTION - LISTEN_FROM) * Math.min(1, Math.max(0, heard / (total || 1)));
 const PRELISTEN_RATE = 2;
 const TRACK_LOAD_ERRORS = new Set(['UNAVAILABLE', 'LOAD_TIMEOUT', 'PLAYBACK_ERROR', 'UNEXPECTED_VIDEO', 'BAD_REQUEST']);
 const TRACK_EVENTS = new Set(['unavailable', 'playback_error', 'load_timeout', 'unexpected_video']);
@@ -80,6 +85,31 @@ export function createCaptureCatalog({
   const analyses = new Map(); // videoId → { analysis, partial }
   let queue = Promise.resolve(); // one pre-listen at a time (there is one idle deck)
   let progress = null;
+  const progressListeners = new Set();
+  let lastEmitted = '';
+
+  /**
+   * Progress events for the "listening ahead" indicator (web live view, DJState.next.analysis):
+   * { videoId, phase: 'queued'|'loading'|'recording'|'analysing'|'done', fraction: 0..1 }. Only emitted when the
+   * phase or the whole percent changes. Listener errors are swallowed: progress must never break a pre-listen.
+   */
+  function emitProgress(event) {
+    const key = `${event.videoId}|${event.phase}|${Math.floor(event.fraction * 100)}`;
+    if (key === lastEmitted) return;
+    lastEmitted = key;
+    for (const fn of [...progressListeners]) {
+      try {
+        fn({ ...event });
+      } catch {
+        /* a broken view must not stop the pre-listen */
+      }
+    }
+  }
+
+  function setProgress(patch) {
+    progress = { ...progress, ...patch };
+    emitProgress({ videoId: progress.videoId, phase: progress.phase, fraction: progress.fraction ?? 0 });
+  }
 
   function discover(target, opts) {
     return search.discover(target, opts);
@@ -95,6 +125,7 @@ export function createCaptureCatalog({
       analyses.set(videoId, { analysis: cached, partial: false });
       return finish(base, cached, false);
     }
+    emitProgress({ videoId, phase: 'queued', fraction: 0 });
     const run = queue.then(() => prelisten(base));
     queue = run.catch(() => {});
     return run;
@@ -134,7 +165,8 @@ export function createCaptureCatalog({
     const { deck, signal } = claim;
     const guard = createGuard(deck, signal);
     let muted = false;
-    progress = { videoId, deck, phase: 'loading', done: 0 };
+    progress = { videoId, deck, phase: 'loading', done: 0, fraction: 0 };
+    setProgress({ fraction: LOADING_FRACTION });
     try {
       await guard.race(performer.ensureStream(deck));
       muteDeck(deck, true);
@@ -157,15 +189,21 @@ export function createCaptureCatalog({
 
       await guard.race(bridge.setRate(deck, PRELISTEN_RATE, { preservesPitch: false }));
       const parts = [];
-      for (const w of windows) {
-        progress = { ...progress, phase: 'recording', window: w };
+      const spans = windows.map((w) => Math.max(0, Math.min(w.end, duration - O.endGuardSeconds) - w.start));
+      const total = spans.reduce((s, v) => s + v, 0) || 1;
+      let heard = 0; // track seconds recorded in finished windows
+      for (const [i, w] of windows.entries()) {
+        progress = { ...progress, phase: 'recording', window: w, heard, total };
+        setProgress({ fraction: listeningFraction(heard, total) });
         parts.push(await recordWindow(deck, w, duration, guard));
+        heard += spans[i];
       }
-      progress = { ...progress, phase: 'analysing' };
+      setProgress({ phase: 'analysing', fraction: ANALYSING_FRACTION });
       await settleDeck(deck, guard);
 
       const measured = [];
-      for (const p of parts) {
+      for (const [i, p] of parts.entries()) {
+        if (i > 0) setProgress({ fraction: ANALYSING_FRACTION + ((1 - ANALYSING_FRACTION) * i) / parts.length });
         // Recorded at 2× speed, so sample n holds the track at time 2n / recordRate: the samples are the track
         // sampled at recordRate / 2 (NOT 2 × recordRate, which would make BPM 4× too high and durations 4× short).
         const rate = p.sampleRate / 2;
@@ -205,8 +243,18 @@ export function createCaptureCatalog({
         if (muted) muteDeck(deck, false);
       }
       claim.release();
+      emitProgress({ videoId, phase: 'done', fraction: 1 });
       progress = null;
     }
+  }
+
+  /** While a window records: progress follows the deck's track position (2× speed, so it moves twice as fast). */
+  function trackListening(deck, start, span) {
+    return bridge.on('deckState', (s) => {
+      if (s?.deck !== deck || !progress || progress.phase !== 'recording' || !Number.isFinite(s.position)) return;
+      const inWindow = Math.min(span, Math.max(0, s.position - start));
+      setProgress({ fraction: listeningFraction(progress.heard + inWindow, progress.total) });
+    });
   }
 
   /** Pause the deck and give it back its normal tempo (pitch preserved). Errors are ignored. */
@@ -272,7 +320,13 @@ export function createCaptureCatalog({
     const start = bridge.position(deck);
     const span = end - start;
     if (span < O.minWindowSeconds) throw codeError('TOO_SHORT', `only ${span.toFixed(1)} s left to record`);
-    const outcome = await recordUntilInterrupted(deck, span / 2, guard, gate);
+    const offListening = trackListening(deck, start, span);
+    let outcome;
+    try {
+      outcome = await recordUntilInterrupted(deck, span / 2, guard, gate);
+    } finally {
+      offListening?.();
+    }
     if (outcome.interrupted) return outcome;
     const { samples, sampleRate } = outcome;
     if (!samples || !samples.length || peakOf(samples) < SILENCE_PEAK) {
@@ -444,6 +498,15 @@ export function createCaptureCatalog({
     lookup: (refs) => (typeof search.lookup === 'function' ? search.lookup(refs) : lookupYouTube(refs)),
     /** What the pre-listen is doing right now (for the setup/live view), or null. */
     progress: () => (progress ? { ...progress } : null),
+    /**
+     * Subscribe to pre-listen progress ({ videoId, phase, fraction }, see emitProgress); returns an unsubscribe
+     * function. Optional extra: the Catalog interface (CONTRACTS §1) is unchanged.
+     */
+    onProgress(fn) {
+      if (typeof fn !== 'function') return () => {};
+      progressListeners.add(fn);
+      return () => progressListeners.delete(fn);
+    },
     /** Analysis measured this session (or loaded from the cache) for a video id. */
     analysisFor: (videoId) => analyses.get(videoId)?.analysis ?? null,
   };

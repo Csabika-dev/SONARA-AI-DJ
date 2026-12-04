@@ -1,0 +1,148 @@
+# Builds the Firefox add-on (SONARA for YouTube Music) and attaches it to the GitHub Release of the tag.
+#
+# With the repository secrets AMO_JWT_ISSUER and AMO_JWT_SECRET (addons.mozilla.org API key, see
+# docs/FIREFOX-SIGNING.md) the add-on is signed by Mozilla as an UNLISTED add-on and the release gets
+# sonara-ytm-firefox-<version>.xpi, which installs permanently in any Firefox 140+. Without the secrets the release
+# gets the unsigned zip instead, with a note on how to sign it. Re-running by hand with the same tag after adding the
+# secrets signs that tag's source, swaps the unsigned zip for the .xpi and rewrites the Firefox note in the release.
+#
+# The add-on version comes from the tag (v0.3.1 -> 0.3.1); a pre-release tag (v1.0.0-beta.1) or a manual run without
+# a tag uses "version" from extension-ytm/manifest/base.json. AMO accepts each version only once.
+name: Firefox add-on
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach the add-on to (e.g. v0.2.0). The source of this tag is built, whatever branch "Use workflow from" shows. Empty: build the selected branch, keep the file as a workflow artifact only.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firefox-addon-${{ github.event_name == 'push' && github.ref_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HAS_AMO: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    steps:
+      # A manual run with a tag builds that tag's source, never the branch picked in "Use workflow from": the add-on is
+      # stamped, signed (once, permanently) and attached under the tag's version, so it must match the tagged code.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: Check the checked-out source is the tag
+        if: env.TAG != ''
+        run: |
+          WANT=$(git rev-parse "refs/tags/$TAG^{commit}")
+          HAVE=$(git rev-parse HEAD)
+          if [ "$WANT" != "$HAVE" ]; then
+            echo "::error::Checked out $HAVE, but tag $TAG is $WANT. Refusing to sign a build that does not match the tag."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Pick the add-on version
+        id: ver
+        run: |
+          BASE=$(node -p "require('./extension-ytm/manifest/base.json').version")
+          VERSION=$(node --input-type=module -e "import { versionFromTag } from './extension-ytm/scripts/sign-firefox.mjs'; console.log(versionFromTag(process.argv[1], process.argv[2]))" "$TAG" "$BASE")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Add-on version: $VERSION (tag: ${TAG:-none}, base.json: $BASE)"
+
+      - name: Build (production) and zip
+        run: node extension-ytm/build.mjs --prod --zip --target=firefox --version=${{ steps.ver.outputs.version }}
+
+      - name: web-ext lint
+        run: npx web-ext lint -s extension-ytm/dist/firefox --warnings-as-errors
+
+      - name: Sign on addons.mozilla.org (unlisted)
+        id: sign
+        if: env.HAS_AMO == 'true'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: node extension-ytm/scripts/sign-firefox.mjs --skip-build --version=${{ steps.ver.outputs.version }}
+
+      - name: Collect release files
+        id: files
+        run: |
+          V='${{ steps.ver.outputs.version }}'
+          mkdir -p release
+          if [ "$HAS_AMO" = "true" ]; then
+            cp "extension-ytm/dist/signed/sonara-ytm-firefox-$V.xpi" release/
+            cp "extension-ytm/dist/signed/sonara-ytm-source-$V.zip" release/
+            NOTE="**Firefox:** download \`sonara-ytm-firefox-$V.xpi\` and drag it into a Firefox window (Firefox 140+). It is signed by Mozilla and stays installed."
+          else
+            cp extension-ytm/dist/sonara-ytm-firefox.zip "release/sonara-ytm-firefox-$V-unsigned.zip"
+            NOTE="**Firefox (unsigned):** \`sonara-ytm-firefox-$V-unsigned.zip\` is not signed by Mozilla, so release Firefox only loads it as a temporary add-on (about:debugging). To get a permanently installable .xpi, add the AMO_JWT_ISSUER and AMO_JWT_SECRET secrets and run the Firefox add-on workflow again by hand with this tag, or sign it yourself: see docs/FIREFOX-SIGNING.md."
+          fi
+          echo "$NOTE" > release/FIREFOX-NOTE.md
+          ls -l release
+          { echo "### Firefox add-on $V"; echo; echo "$NOTE"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sonara-ytm-firefox-${{ steps.ver.outputs.version }}
+          path: release/
+          if-no-files-found: error
+
+      - name: Attach to the GitHub Release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          # Other workflows (android.yml) attach their files to the same release: create it only if it is missing, with
+          # the same flags as they use (generated notes; a tag with '-' such as v1.0.0-beta.1 is a pre-release, so it
+          # never becomes "latest"). If another workflow creates it at the same moment, wait and use theirs.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            flags=(--verify-tag --title "SONARA $TAG" --generate-notes)
+            case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+            gh release create "$TAG" "${flags[@]}" || { sleep 10; gh release view "$TAG" >/dev/null; }
+          fi
+
+          # The Firefox note lives between markers and is rewritten on every run, so a signed re-run replaces the
+          # "unsigned" note (older notes without markers are one line starting with **Firefox and are replaced too).
+          cat > "$RUNNER_TEMP/firefox-note.mjs" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const [bodyFile, noteFile] = process.argv.slice(2);
+          const BEGIN = '<!-- sonara-firefox -->';
+          const END = '<!-- /sonara-firefox -->';
+          let body = readFileSync(bodyFile, 'utf8').replace(/\r\n/g, '\n');
+          const block = `${BEGIN}\n${readFileSync(noteFile, 'utf8').trim()}\n${END}`;
+          const i = body.indexOf(BEGIN);
+          const j = i >= 0 ? body.indexOf(END, i) : -1;
+          if (i >= 0 && j > i) {
+            body = body.slice(0, i) + block + body.slice(j + END.length);
+          } else {
+            body = body.split('\n').filter((l) => !l.startsWith('**Firefox')).join('\n').trimEnd();
+            body = body ? `${body}\n\n${block}` : block;
+          }
+          writeFileSync(bodyFile, body.endsWith('\n') ? body : `${body}\n`);
+          JS
+          gh release view "$TAG" --json body -q .body > "$RUNNER_TEMP/release-body.md"
+          node "$RUNNER_TEMP/firefox-note.mjs" "$RUNNER_TEMP/release-body.md" release/FIREFOX-NOTE.md
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-body.md"
+
+          find release -type f ! -name FIREFOX-NOTE.md -print0 | xargs -0 gh release upload "$TAG" --clobber
+          # A signed run replaces an unsigned build from an earlier run that had no AMO keys.
+          if [ "$HAS_AMO" = "true" ]; then
+            gh release delete-asset "$TAG" "sonara-ytm-firefox-$V-unsigned.zip" -y || true
+          fi

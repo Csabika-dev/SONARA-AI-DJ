@@ -101,6 +101,30 @@ export function analysisStatus(done, total) {
   return `Analysing your library… ${done} of ${total}`;
 }
 
+/**
+ * "Listening ahead" line for the Up-next card from DJState.next.analysis:
+ * "Analysing next track… 45%", "Estimated from genre", "Ready: 126 BPM · 8A". '' when there is nothing to say.
+ */
+export function analysisLabel(analysis) {
+  if (!analysis || typeof analysis !== 'object') return '';
+  const pct = Number.isFinite(analysis.progress) ? Math.round(Math.min(1, Math.max(0, analysis.progress)) * 100) : null;
+  switch (analysis.status) {
+    case 'pending': return 'Waiting to analyse next track…';
+    case 'running': {
+      const what = analysis.phase === 'listening' ? 'Listening ahead at 2×…' : 'Analysing next track…';
+      return pct === null ? what : `${what} ${pct}%`;
+    }
+    case 'ready': {
+      const meta = trackMeta(analysis);
+      const line = meta ? `Ready: ${meta}` : 'Ready';
+      return analysis.partial ? `${line} (partial listen)` : line;
+    }
+    case 'estimated': return 'Estimated from genre';
+    case 'failed': return 'Couldn’t analyse the next track';
+    default: return '';
+  }
+}
+
 /** Hex "#8b5cf6" -> "139 92 246" (for rgb(var / alpha) CSS); falls back to the accent. */
 export function hexToRgbTriplet(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? ''));

@@ -19,7 +19,9 @@ const callsNamed = (session, name) => session.calls.filter((c) => c[0] === name)
 const DJSTATE_KEYS = ['running', 'paused', 'provider', 'capabilities', 'mood', 'intensity', 'energy', 'track', 'upcoming',
   'transition', 'session', 'volume', 'eq', 'bassBoost', 'profile', 'profiles', 'fx', 'meters', 'output', 'status',
   // FREE-AI §3.3 additions (phones ignore them).
-  'journey', 'queue'];
+  'journey', 'queue',
+  // Listening ahead (ARCHITECTURE §4 DJState.next; phones may ignore it).
+  'next'];
 const sorted = (o) => Object.keys(o).sort();
 
 describe('DJState assembly', () => {

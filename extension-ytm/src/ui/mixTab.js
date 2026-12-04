@@ -5,8 +5,10 @@ import { MOODS } from '../../../src/engine/moods.js';
 import { setText, setAttr, setClass, setProp } from './h.js';
 import { clock, bpmText, keyText, tempoPct, transitionLine, intensityLabel, moodTint, pctText } from './format.js';
 import { createAiSection } from './aiSection.js';
+import { createSaveSetSection } from './saveSet.js';
 
-export function createMixTab(b, { dispatch, isFocused = () => false }) {
+/** `request(cmd, args)` resolves the command's result (Save set needs it); `dispatch` fires and forgets. */
+export function createMixTab(b, { dispatch, isFocused = () => false, request = null, clipboard = null }) {
   const { h } = b;
   const tiles = new Map();
 
@@ -78,6 +80,10 @@ export function createMixTab(b, { dispatch, isFocused = () => false }) {
   const intensityVal = h('span', { class: 'muted' }, 'As planned');
 
   const aiSection = createAiSection(b, { dispatch });
+  const ask = request || (async (cmd, args) => {
+    try { return (await dispatch(cmd, args)) || { ok: false, error: 'No answer' }; } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+  });
+  const saveSet = createSaveSetSection(b, { request: ask, clipboard });
 
   const el = h('div', { class: 'view', dataset: { view: 'mix' } },
     h('div', { class: 'section' }, h('div', { class: 'label' }, 'Mood'), grid, customBox),
@@ -95,6 +101,7 @@ export function createMixTab(b, { dispatch, isFocused = () => false }) {
       h('div', { class: 'row' }, h('div', { class: 'label grow' }, 'Intensity'), intensityVal),
       intensity,
       h('div', { class: 'ends' }, h('span', null, 'Chill'), h('span', null, 'Peak'))),
+    saveSet.el,
   );
 
   let lastRunning = false;
@@ -159,6 +166,7 @@ export function createMixTab(b, { dispatch, isFocused = () => false }) {
     }
 
     aiSection.update(s);
+    saveSet.update(s);
 
     const iv = Number.isFinite(s.intensity) ? s.intensity : s.settings?.intensity ?? 0.5;
     if (!isFocused(intensity)) {
@@ -168,5 +176,5 @@ export function createMixTab(b, { dispatch, isFocused = () => false }) {
     }
   }
 
-  return { el, update, tiles, startBtn, pauseBtn, skipBtn, likeBtn, dislikeBtn, intensity, customInput, ai: aiSection };
+  return { el, update, tiles, startBtn, pauseBtn, skipBtn, likeBtn, dislikeBtn, intensity, customInput, ai: aiSection, saveSet };
 }

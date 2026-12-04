@@ -3,6 +3,7 @@
 // Pure JavaScript with every dependency injected, so it runs (and is tested) in Node without a DOM.
 
 import { matchesSpecShape, normalizeSpec } from '../src/ai/journeySpec.js';
+import { nextAnalysisState } from './analysisTracker.js';
 
 export const MOOD_IDS = Object.freeze([
   'club', 'techno', 'hard-techno', 'house', 'deep-house', 'progressive-house', 'edm', 'rnb', 'hiphop',
@@ -227,9 +228,11 @@ function normMeters(m) {
  *  - startGuard: () => string|null — a reason why a set can't start yet (e.g. YouTube capture decks not connected)
  *  - ackWithinMs: start/setMood resolve (ok) after at most this long even if the session is still booting
  *  - onError: (message) => void — failures of start/setMood that happen after they were already acked
+ *  - analysis: "listening ahead" tracker (web/analysisTracker.js): { current(), subscribe?(fn), reset?() } or null;
+ *              feeds DJState.next
  */
 export function createController({
-  session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null,
+  session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null, analysis = null,
   // Wrapped so browsers don't throw "Illegal invocation" (window timers must not be called with another `this`).
   clock = { now: () => Date.now() }, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
   throttleMs = DEFAULT_THROTTLE_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS,
@@ -326,6 +329,7 @@ export function createController({
 
   function attachSession(next) {
     if (sessionUnsub) sessionUnsub();
+    resetAnalysis();
     currentSession = next;
     sessionUnsub = null;
     // Carry the listener's intensity over (before subscribing: the single markDirty below covers it).
@@ -380,12 +384,26 @@ export function createController({
     playedLog.push({ title: t.title, artist: t.artist, energy: t.energy, elapsed });
   }
 
+  // ---- "listening ahead" (DJState.next)
+
+  function resetAnalysis() {
+    try { analysis?.reset?.(); } catch { /* the tracker is optional */ }
+  }
+
+  /** A finished entry is shown only while it is still the session's next track (upcoming[0]); see nextAnalysisState. */
+  function readNext(running, track, upcoming) {
+    if (!running || !analysis) return null;
+    try { return nextAnalysisState(analysis.current(), { track, upcoming }); } catch { return null; }
+  }
+
   // ---- DJState
 
   function getState() {
     const s = sessionState();
     const running = s.running === true;
     const status = str(s.status);
+    const track = normTrack(s.track);
+    const upcoming = normUpcoming(s.upcoming);
     return {
       running,
       paused: s.paused === true,
@@ -394,8 +412,9 @@ export function createController({
       mood: normMood(s.mood),
       intensity: num(s.intensity, prefs.intensity),
       energy: num(s.energy),
-      track: normTrack(s.track),
-      upcoming: normUpcoming(s.upcoming),
+      track,
+      upcoming,
+      next: readNext(running, track, upcoming),
       transition: normTransition(s.transition),
       session: normSession(s.session),
       volume: sound.volume,
@@ -526,6 +545,7 @@ export function createController({
   function beginSet(cmd, s, options) {
     playedLog = [];
     lastTrackKey = null;
+    resetAnalysis(); // the previous set's "next" track is not this set's
     const intensity = prefs.intensity;
     return acceptWithin(cmd, (async () => {
       await resumeAudio(); // audio unlock is retried on the next user gesture
@@ -595,7 +615,10 @@ export function createController({
       const queue = sessionState().queue;
       return { queued: num(out?.queued), skipped, queueLength: Array.isArray(queue) ? queue.length : 0 };
     },
-    async stop() { await requireSession().stop(); },
+    async stop() {
+      await requireSession().stop();
+      resetAnalysis();
+    },
     async pause() {
       const s = requireRunning();
       if (!sessionState().paused) await s.pause();
@@ -744,6 +767,8 @@ export function createController({
 
   // The output can also change without a command (device unplugged → fallback): broadcast it.
   const outputUnsub = typeof output?.subscribe === 'function' ? output.subscribe(() => markDirty()) : null;
+  // Listening-ahead progress moves between session state changes: broadcast it (throttled like everything else).
+  const analysisUnsub = typeof analysis?.subscribe === 'function' ? analysis.subscribe(() => markDirty()) : null;
 
   function dispose() {
     if (pendingTimer !== null) timers.clearTimeout(pendingTimer);
@@ -752,6 +777,7 @@ export function createController({
     ackTimers.clear();
     if (sessionUnsub) sessionUnsub();
     if (typeof outputUnsub === 'function') outputUnsub();
+    if (typeof analysisUnsub === 'function') analysisUnsub();
     listeners.clear();
   }
 

@@ -299,6 +299,19 @@ kbd { font-family: var(--mono); font-size: .78rem; padding: .05rem .35rem; borde
 .next-card { background: linear-gradient(140deg, rgba(168, 85, 247, .16), rgba(109, 40, 217, .1)), var(--glass); }
 .next-line { font-size: 1.25rem; font-weight: 650; letter-spacing: -0.01em; margin: .45rem 0 .7rem; line-height: 1.25; }
 .style-chip { font-size: .72rem; }
+/* Listening ahead: compact purple progress of the next track's analysis (Up-next card). */
+.next-analysis { display: flex; align-items: center; gap: .6rem; margin: -.2rem 0 .75rem; font-size: .8rem; color: var(--accent-light); font-variant-numeric: tabular-nums; }
+.next-analysis[hidden] { display: none; }
+.analysis-bar { position: relative; flex: 0 0 4.5rem; height: 4px; border-radius: 999px; overflow: hidden; background: rgba(168, 85, 247, .18); }
+.analysis-fill { height: 100%; width: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform .4s linear; }
+.analysis-bar.indeterminate .analysis-fill { width: 40%; transform: none; animation: analysis-sweep 1.4s var(--ease, ease-in-out) infinite; }
+.analysis-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-analysis[data-status="ready"] .analysis-fill { box-shadow: 0 0 8px rgba(168, 85, 247, .6); }
+.next-analysis[data-status="estimated"], .next-analysis[data-status="pending"] { color: var(--text-dim); }
+.next-analysis[data-status="estimated"] .analysis-fill { background: rgba(196, 181, 253, .35); }
+.next-analysis[data-status="failed"] { color: var(--text-dim); }
+.next-analysis[data-status="failed"] .analysis-fill { background: rgba(255, 255, 255, .2); }
+@keyframes analysis-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .upcoming { list-style: none; margin: .7rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .55rem; }
 .upcoming-item { display: grid; grid-template-columns: auto 1fr auto; gap: .8rem; align-items: center; }
 .upcoming-text { display: flex; flex-direction: column; min-width: 0; }

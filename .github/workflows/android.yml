@@ -1,0 +1,161 @@
+# Builds the SONARA Remote Android app (mobile/) into an installable APK, without Expo Go or an Expo account.
+#
+# - Push a tag like v0.2.0: the APK is built, attached to the workflow run and uploaded to the GitHub Release
+#   for that tag as "sonara-remote.apk" (the release is created if it doesn't exist yet). The website links to
+#   https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest, and the direct file is always
+#   https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest/download/sonara-remote.apk
+# - Run it by hand (Actions -> Android APK -> Run workflow): builds the APK as a workflow artifact only. Pick a
+#   tag in "Use workflow from" to (re)upload the APK to that tag's release.
+#
+# Signing: if the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and
+# ANDROID_KEY_PASSWORD are set, the APK is signed with that keystore. Otherwise it is signed with the public
+# React Native debug keystore (installable, but anyone could sign an "update" with the same key; and an APK
+# signed with one key can't be installed over one signed with the other). See mobile/README.md.
+name: Android APK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    name: Build sonara-remote.apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      APK_NAME: sonara-remote.apk
+      ABIS: arm64-v8a,armeabi-v7a
+      EXPO_NO_TELEMETRY: '1'
+      CI: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Test the app code
+        run: node --test "test/**/*.test.js"
+
+      - name: Stamp version from the tag
+        if: github.ref_type == 'tag'
+        run: node scripts/android-version.mjs "$GITHUB_REF_NAME"
+
+      - name: Generate the native Android project
+        run: |
+          node scripts/android-version.mjs --check
+          npx expo prebuild --platform android --no-install --clean
+
+      - name: Prepare signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            for name in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::error::ANDROID_KEYSTORE_BASE64 is set but the secret $name is missing."
+                exit 1
+              fi
+            done
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/sonara-release.jks"
+            echo "SIGNING=release" >> "$GITHUB_ENV"
+            echo "Signing with the release keystore from the repository secrets."
+          else
+            echo "SIGNING=debug" >> "$GITHUB_ENV"
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with the public debug keystore."
+          fi
+
+      - name: Build the release APK
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          args=(assembleRelease --no-daemon --stacktrace "-PreactNativeArchitectures=$ABIS")
+          if [ "$SIGNING" = "release" ]; then
+            args+=(
+              "-Pandroid.injected.signing.store.file=$RUNNER_TEMP/sonara-release.jks"
+              "-Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD"
+              "-Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS"
+              "-Pandroid.injected.signing.key.password=$ANDROID_KEY_PASSWORD"
+            )
+          fi
+          chmod +x gradlew
+          ./gradlew "${args[@]}"
+
+      - name: Collect and verify the APK
+        run: |
+          rm -f "$RUNNER_TEMP/sonara-release.jks"
+          apk=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          if [ -z "$apk" ]; then echo "::error::No APK was built."; exit 1; fi
+          mkdir -p dist
+          cp "$apk" "dist/$APK_NAME"
+          (cd dist && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
+          build_tools=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          certs=$("$ANDROID_HOME/build-tools/$build_tools/apksigner" verify --print-certs "dist/$APK_NAME")
+          echo "$certs"
+          if [ "$SIGNING" = "release" ] && grep -q "CN=Android Debug" <<< "$certs"; then
+            echo "::error::Expected the release keystore, but the APK is signed with the debug key."
+            exit 1
+          fi
+          {
+            echo "### sonara-remote.apk"
+            echo ""
+            echo "- Version: $(node -p "require('./app.json').expo.version") (versionCode $(node -p "require('./app.json').expo.android.versionCode"))"
+            echo "- Signed with: $SIGNING keystore"
+            echo "- ABIs: $ABIS"
+            echo "- SHA-256: \`$(cut -d ' ' -f 1 "dist/$APK_NAME.sha256")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sonara-remote-apk
+          path: |
+            mobile/dist/sonara-remote.apk
+            mobile/dist/sonara-remote.apk.sha256
+          if-no-files-found: error
+
+      - name: Upload to the GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            flags=(--verify-tag --title "SONARA $TAG" --generate-notes)
+            case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+            # Another workflow may create the same release at the same time; the upload below works either way.
+            gh release create "$TAG" "${flags[@]}" || { sleep 10; gh release view "$TAG" > /dev/null; }
+          fi
+          gh release upload "$TAG" "dist/$APK_NAME" "dist/$APK_NAME.sha256" --clobber

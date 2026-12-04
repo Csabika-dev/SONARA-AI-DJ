@@ -59,10 +59,65 @@ test('site CONFIG does not claim links or a license that do not exist yet', () =
     assert.equal(resolveLinks(CONFIG).license, '');
   }
   if (!existsSync(join(root, 'CONTRIBUTING.md'))) assert.equal(CONFIG.CONTRIBUTING_URL, '');
-  assert.equal(CONFIG.APK_URL, '');
   assert.equal(CONFIG.ROADMAP_URL, '');
   const pkg = JSON.parse(read('package.json'));
   assert.equal(CONFIG.VERSION, pkg.version);
+});
+
+test('the APK link is "Coming soon" until a release exists, and then points at the latest release', () => {
+  const { CONFIG, resolveLinks } = loadConfig();
+  // No GitHub Release with sonara-remote.apk is published yet; the site must not send visitors to an empty
+  // Releases page. Once the v0.1.0 run has attached the APK, APK_URL may become `${REPO}/releases/latest`.
+  assert.ok(['', `${REPO}/releases/latest`].includes(CONFIG.APK_URL), `unexpected APK_URL ${CONFIG.APK_URL}`);
+  const live = CONFIG.APK_URL !== '';
+  assert.equal(resolveLinks(CONFIG).apk, CONFIG.APK_URL);
+  const workflow = read('.github/workflows/android.yml');
+  assert.match(workflow, /^\s+tags: \['v\*'\]$/m, 'the workflow publishes on v* tags');
+  assert.match(workflow, /APK_NAME: sonara-remote\.apk/, 'stable asset name');
+  assert.match(workflow, /gh release upload /);
+  assert.ok(read('site/main.js').includes(`'/releases/latest/download/sonara-remote.apk'`), 'main.js documents the direct file');
+  for (const [page, html] of Object.entries(PAGES)) {
+    const apk = dataLinks(html).filter((l) => l.key === 'apk');
+    assert.ok(apk.length > 0, `${page} has an APK link`);
+    for (const l of apk) {
+      if (live) assert.equal(l.href, `${REPO}/releases/latest`, `${page}: ${l.tag}`);
+      else assert.ok(l.href === null && l.soon, `${page}: APK link must ship as "Coming soon": ${l.tag}`);
+    }
+    assert.ok(html.includes('sonara-remote.apk'), `${page} names the APK file`);
+    if (!live) {
+      assert.match(html, /first[^<]*release is (still )?coming soon|ready-made[^<]*coming soon/i, `${page} says the first APK release is coming soon`);
+      assert.doesNotMatch(html, /every release on GitHub comes with/i, `${page} claims releases that do not exist`);
+    }
+  }
+});
+
+test('building the APK in a fork tells the user to enable Actions first', () => {
+  const docs = PAGES['site/docs/index.html'];
+  assert.match(docs, /enable workflows/i, 'docs 5.b: forks need workflows enabled');
+  assert.match(docs, /Actions<\/em> tab/);
+  const readme = read('mobile/README.md');
+  assert.match(readme, /enable workflows/i, 'mobile/README.md: forks need workflows enabled');
+  assert.match(readme, /first release is coming soon/i);
+});
+
+test('the phone instructions need no Expo account and explain installing unknown apps', () => {
+  const home = PAGES['site/index.html'];
+  const docs = PAGES['site/docs/index.html'];
+  for (const [page, html] of Object.entries(PAGES)) {
+    assert.doesNotMatch(html, /Expo account|eas-cli|eas build/i, `${page}: APK no longer needs Expo's cloud`);
+    assert.match(html, /unknown apps/i, `${page}: explains allowing installs from unknown sources`);
+  }
+  assert.match(home, /No Expo Go, no account/);
+  for (const s of ['Allow from this source', 'Unknown sources', 'Install anyway', 'sonara-remote.apk.sha256',
+    'npx expo prebuild --platform android --no-install', './gradlew assembleRelease', 'Android APK']) {
+    assert.ok(docs.includes(s), `phone guide mentions ${s}`);
+  }
+  const readme = read('mobile/README.md');
+  for (const s of [`${REPO}/releases/latest`, `${REPO}/releases/latest/download/sonara-remote.apk`, 'install unknown apps',
+    'ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']) {
+    assert.ok(readme.includes(s), `mobile/README.md mentions ${s}`);
+  }
+  assert.doesNotMatch(readme, /C:\\+Users\\+|\/Users\/[a-z]|\/home\/[a-z]/i, 'mobile/README.md: no personal paths');
 });
 
 test('static data-link hrefs match what main.js would apply, so links work without JS', () => {

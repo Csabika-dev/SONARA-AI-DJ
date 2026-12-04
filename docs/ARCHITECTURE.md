@@ -144,9 +144,22 @@ DJState = {
   // Additive (FREE-AI §3.3; phones ignore them), null / [] while stopped:
   journey: { label, durationMin, elapsedMin, targetEnergy,
              segments: [{ from, to, genres, energy: [start, end], bpm: [lo, hi] }] } | null,
-  queue: [{ title, artist }]                 // tracks waiting from queueTracks, in play order
+  queue: [{ title, artist }],                // tracks waiting from queueTracks, in play order
+  // Additive, optional (phones may ignore it): "listening ahead", the analysis of the track being prepared next.
+  // null while stopped, before the first prepare, and once that track is the one playing.
+  next: { title, artist,
+          analysis: { status: 'pending'|'running'|'ready'|'estimated'|'failed',
+                      progress: 0..1 | null,         // null = unknown (local worker analysis, estimates)
+                      phase: 'loading'|'listening'|'analysing' | null,   // capture pre-listen steps
+                      bpm: number | null, key: string | null,             // set when 'ready' ('estimated': genre guess)
+                      partial: bool } } | null       // true: capture partial pass (first + last 60 s)
 }
 ```
+
+`next.analysis.status`: `pending` = waiting (capture: for a free deck or after a setup problem the session retries),
+`running` = being measured (capture pre-listen at 2×, local-file analysis in the worker), `ready` = measured,
+`estimated` = genre estimates only (YouTube mode, or a pre-listen that could not measure), `failed` = the track could
+not be prepared (the DJ picks another). `progress` is reported in whole-percent steps; the broadcast stays throttled.
 
 Server → client: `{ "type": "hello", "role" }` (`role`: `host`, `remote` or `agent`), `{ "type": "hostStatus", "connected": bool }`.
 

@@ -388,14 +388,10 @@ npm install</code></pre></li>
             </div>
             <span class="recommend-note">Suggested for this device</span>
             <h3>Android remote</h3>
-            <p>Control the DJ from your phone over Wi-Fi. Not in the Play Store yet: build the APK yourself or try it in Expo Go.</p>
+            <p>Control the DJ from your phone over Wi-Fi. Not in the Play Store yet. The first ready-made APK release is coming soon; until then, build <code>sonara-remote.apk</code> yourself with the phone guide. No Expo Go, no account.</p>
             <ol>
-              <li>APK, in the <code>mobile/</code> folder:
-<pre class="cmd"><code>cd mobile
-npm install
-npx eas-cli@latest login
-npx eas-cli@latest build -p android --profile preview</code></pre></li>
-              <li>Or, in <code>mobile/</code>, run <code>npx expo start</code> and scan the code with Expo Go</li>
+              <li>Build the APK (or, once released, download <code>sonara-remote.apk</code> from GitHub Releases)</li>
+              <li>Allow your browser to install unknown apps when Android asks, then install</li>
               <li>Pair with the 6-digit code shown on your computer</li>
             </ol>
             <div class="actions">
@@ -513,7 +509,7 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
             </details>
             <details>
               <summary>Why do I have to build or load things myself?</summary>
-              <div class="answer"><p>SONARA isn't in the Play Store or the Chrome Web Store yet. Until it is, the setup guide shows how to build the APK and load the extension from the source folder. It takes a few minutes.</p></div>
+              <div class="answer"><p>SONARA isn't in the Play Store or the Chrome Web Store yet. Until it is, the setup guide shows how to build the Android APK (a ready-made one on GitHub Releases is coming soon), and it shows how to load the extension from the source folder. It takes a few minutes.</p></div>
             </details>
           </div>
         </div>
