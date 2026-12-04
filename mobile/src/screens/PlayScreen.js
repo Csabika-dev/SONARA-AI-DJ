@@ -9,6 +9,8 @@ import { BassBoostControls, EqControls, IntensityControl, VolumeControl } from '
 import { FeedbackButtons, ListeningAhead, PlannerTag } from '../components/LiveExtras';
 import { Card, GhostButton, SectionLabel } from '../components/ui';
 import { colors, glow, gradient, radius, space } from '../theme';
+import { useT } from '../i18n/react';
+import { hostText } from '../i18n/host';
 
 function Artwork({ uri, size }) {
   const [failedUri, setFailedUri] = useState(null);
@@ -32,29 +34,30 @@ function Artwork({ uri, size }) {
 }
 
 function BigPlayButton({ running, onPress }) {
+  const t = useT();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={running ? 'Stop the DJ' : 'Start the DJ'}
+      accessibilityLabel={running ? t('play.stopA11y') : t('play.startA11y')}
       style={({ pressed }) => [styles.bigWrap, { transform: [{ scale: pressed ? 0.97 : 1 }] }]}
     >
       {running ? (
         <View style={[styles.big, styles.bigStop]}>
-          <Text style={styles.bigText}>STOP</Text>
+          <Text style={styles.bigText}>{t('play.stop')}</Text>
         </View>
       ) : (
         <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.big, glow]}>
-          <Text style={styles.bigText}>START</Text>
+          <Text style={styles.bigText}>{t('play.start')}</Text>
         </LinearGradient>
       )}
     </Pressable>
   );
 }
 
-function Stat({ label, value }) {
+function Stat({ label, value, a11y }) {
   return (
-    <View style={styles.stat}>
+    <View style={styles.stat} accessible={!!a11y} accessibilityLabel={a11y}>
       <Text style={styles.statValue}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
     </View>
@@ -64,6 +67,7 @@ function Stat({ label, value }) {
 export function PlayScreen({ onPickMood }) {
   const { snapshot, pairing } = useRemote();
   const send = useCommand();
+  const t = useT();
   const s = snapshot.state;
   const host = pairing?.host;
   const token = pairing?.token;
@@ -71,7 +75,7 @@ export function PlayScreen({ onPickMood }) {
   if (!s) {
     return (
       <View style={styles.empty}>
-        <Text style={styles.emptyText}>Waiting for your computer…</Text>
+        <Text style={styles.emptyText}>{t('play.waiting')}</Text>
       </View>
     );
   }
@@ -93,9 +97,9 @@ export function PlayScreen({ onPickMood }) {
   return (
     <ScrollView contentContainerStyle={styles.wrap}>
       <View style={styles.head}>
-        <Text style={styles.headTitle}>{running ? 'Now playing' : 'Ready'}</Text>
+        <Text style={styles.headTitle}>{running ? t('play.nowPlaying') : t('play.ready')}</Text>
         {source ? (
-          <View style={styles.sourcePill} accessibilityLabel={`Music source: ${source}`}>
+          <View style={styles.sourcePill} accessibilityLabel={t('play.sourceA11y', { source })}>
             <View style={[styles.sourceDot, caps.eq || caps.fx ? styles.sourceDotFull : null]} />
             <Text style={styles.sourceText} numberOfLines={1}>
               {source}
@@ -107,9 +111,9 @@ export function PlayScreen({ onPickMood }) {
       {/* Now playing */}
       <Card>
         <Pressable onPress={onPickMood} accessibilityRole="button" style={styles.moodChip}>
-          <Text style={styles.moodChipLabel}>MOOD</Text>
-          <Text style={styles.moodChipText}>{mood || 'Pick a mood'}</Text>
-          <Text style={styles.moodChipChange}>Change</Text>
+          <Text style={styles.moodChipLabel}>{t('play.moodTag')}</Text>
+          <Text style={styles.moodChipText}>{mood || t('play.pickMood')}</Text>
+          <Text style={styles.moodChipChange}>{t('play.change')}</Text>
         </Pressable>
         {s.mood?.text ? <Text style={styles.moodText}>“{s.mood.text}”</Text> : null}
         <PlannerTag state={s} />
@@ -118,10 +122,10 @@ export function PlayScreen({ onPickMood }) {
           <Artwork uri={resolveArtwork(track?.artwork, host, token)} size={96} />
           <View style={styles.nowText}>
             <Text style={styles.title} numberOfLines={2}>
-              {track ? track.title || 'Unknown title' : running ? 'Getting ready…' : 'Not playing'}
+              {track ? track.title || t('play.unknownTitle') : running ? t('play.gettingReady') : t('play.notPlaying')}
             </Text>
             <Text style={styles.artist} numberOfLines={1}>
-              {track ? track.artist || '' : s.status || 'Press start and the DJ takes over.'}
+              {track ? track.artist || '' : hostText(s.status) || t('play.pressStart')}
             </Text>
           </View>
         </View>
@@ -145,7 +149,7 @@ export function PlayScreen({ onPickMood }) {
 
         {s.transition ? (
           <Text style={styles.transition}>
-            {s.transition.label || 'Next song'} in {formatTime(s.transition.inSeconds)}
+            {t('play.nextIn', { label: hostText(s.transition.label) || t('play.nextSong'), time: formatTime(s.transition.inSeconds) })}
           </Text>
         ) : null}
 
@@ -156,18 +160,22 @@ export function PlayScreen({ onPickMood }) {
       <BigPlayButton running={running} onPress={onBig} />
       <View style={styles.transport}>
         <GhostButton
-          title={s.paused ? 'Resume' : 'Pause'}
+          title={s.paused ? t('play.resume') : t('play.pause')}
           disabled={!running}
           onPress={() => send(s.paused ? 'resume' : 'pause')}
           style={{ flex: 1, marginRight: space(3) }}
         />
-        <GhostButton title="Skip" disabled={!running} onPress={() => send('skip')} style={{ flex: 1 }} />
+        <GhostButton title={t('play.skip')} disabled={!running} onPress={() => send('skip')} style={{ flex: 1 }} />
       </View>
 
       <View style={styles.stats}>
-        <Stat label="Playing for" value={formatTime(s.session?.elapsed)} />
-        <Stat label="Energy" value={energyPct} />
-        <Stat label="Songs" value={String(s.session?.tracksPlayed ?? 0)} />
+        <Stat label={t('play.playingFor')} value={formatTime(s.session?.elapsed)} />
+        <Stat label={t('play.energy')} value={energyPct} />
+        <Stat
+          label={t('play.songs')}
+          value={String(s.session?.tracksPlayed ?? 0)}
+          a11y={t('play.songsA11y', { count: s.session?.tracksPlayed ?? 0 })}
+        />
       </View>
 
       <Card>
@@ -176,34 +184,34 @@ export function PlayScreen({ onPickMood }) {
       </Card>
 
       <Card>
-        <SectionLabel>Bass</SectionLabel>
+        <SectionLabel>{t('play.bass')}</SectionLabel>
         <BassBoostControls state={s} />
       </Card>
 
       <Card>
-        <SectionLabel>Quick EQ</SectionLabel>
+        <SectionLabel>{t('play.quickEq')}</SectionLabel>
         <EqControls state={s} />
       </Card>
 
       <Card>
-        <SectionLabel>Coming up</SectionLabel>
+        <SectionLabel>{t('play.comingUp')}</SectionLabel>
         <ListeningAhead state={s} />
         {s.upcoming && s.upcoming.length ? (
-          s.upcoming.map((t, i) => (
-            <View key={`${i}-${t.title}`} style={styles.upRow}>
-              <Artwork uri={resolveArtwork(t.artwork, host, token)} size={44} />
+          s.upcoming.map((item, i) => (
+            <View key={`${i}-${item.title}`} style={styles.upRow}>
+              <Artwork uri={resolveArtwork(item.artwork, host, token)} size={44} />
               <View style={{ flex: 1, marginLeft: space(3) }}>
                 <Text style={styles.upTitle} numberOfLines={1}>
-                  {t.title || 'Unknown title'}
+                  {item.title || t('play.unknownTitle')}
                 </Text>
                 <Text style={styles.upArtist} numberOfLines={1}>
-                  {t.artist || ''}
+                  {item.artist || ''}
                 </Text>
               </View>
             </View>
           ))
         ) : (
-          <Text style={styles.upArtist}>{running ? 'The DJ is choosing…' : 'Songs appear here once the DJ starts.'}</Text>
+          <Text style={styles.upArtist}>{running ? t('play.choosing') : t('play.upcomingEmpty')}</Text>
         )}
       </Card>
     </ScrollView>

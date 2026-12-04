@@ -2,7 +2,7 @@
   "expo": {
     "name": "SONARA Remote",
     "slug": "sonara-remote",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.sonara.remote",
-      "versionCode": 3000,
+      "versionCode": 4000,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",

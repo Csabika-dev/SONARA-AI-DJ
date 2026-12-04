@@ -74,4 +74,7 @@ test('the panel links to the official download page and has the one-click button
   assert.equal(OLLAMA_DOWNLOAD_URL, 'https://ollama.com/download');
   const src = readFileSync(new URL('../web/ui/settingsPanel.js', import.meta.url), 'utf8');
   for (const s of ['Start Ollama', 'Download recommended model', 'Cancel download', "rel: 'noopener noreferrer'"]) assert.ok(src.includes(s), s);
+  // The labels themselves live in the English dictionary (web/i18n/en.js).
+  const en = readFileSync(new URL('../web/i18n/en.js', import.meta.url), 'utf8');
+  for (const s of ['Start Ollama', 'Download recommended model', 'Cancel download']) assert.ok(en.includes(`'${s}'`), s);
 });

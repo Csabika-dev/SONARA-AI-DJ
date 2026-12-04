@@ -2,12 +2,15 @@
 
 import { h, run, setFlag, setSlider, setText, trackDragging, frameThrottle } from './dom.js';
 import { hexToRgbTriplet } from './format.js';
+import { L, Lx, lm, moodDescription, moodName, t } from '../i18n/index.js';
 
 export const SOURCE_LABELS = Object.freeze({
   local: 'Your music',
   youtube: 'YouTube Music',
   'youtube-capture': 'YouTube Music (full mixing)',
 });
+/** Dictionary keys of the source names (SOURCE_LABELS keeps the English text for callers that need it). */
+export const SOURCE_LABEL_KEYS = Object.freeze({ local: 'source.local', youtube: 'source.youtube', 'youtube-capture': 'source.capture' });
 
 /**
  * The mood selected after the "Describe a vibe" text changes: any text means custom; clearing the text goes back to
@@ -35,28 +38,28 @@ export function createStartView({ controller, moods, getSource, setSource, captu
   let busy = false; // a start/setMood command is in flight
 
   const tiles = new Map();
-  const grid = h('div.mood-grid', { role: 'group', 'aria-label': 'Moods' });
+  const grid = h('div.mood-grid', { role: 'group', 'aria-label': L('start.moods') });
   for (const mood of moods.filter((m) => m.id !== 'custom')) {
     const tile = h('button.mood-tile', {
-      type: 'button', 'aria-pressed': 'false', title: mood.description || mood.label,
+      type: 'button', 'aria-pressed': 'false', title: Lx(() => moodDescription(mood) || moodName(mood)),
       style: { '--mood': mood.color || '#8b5cf6', '--mood-rgb': hexToRgbTriplet(mood.color) },
       onclick: () => { lastTileId = mood.id; select(mood.id); },
-    }, h('span.mood-name', {}, mood.label), h('span.mood-desc', {}, mood.description || ''));
+    }, h('span.mood-name', {}, Lx(() => moodName(mood))), h('span.mood-desc', {}, Lx(() => moodDescription(mood))));
     tiles.set(mood.id, tile);
     grid.append(tile);
   }
 
   const vibe = h('textarea.vibe-input', {
     id: 'vibe', rows: 2, maxlength: 500, spellcheck: true,
-    placeholder: 'Start melodic, build into peak-time techno, never lose momentum…',
+    placeholder: L('start.vibePlaceholder'),
     oninput: () => { text = vibe.value; select(moodAfterVibeInput({ text, selected, lastTileId })); },
   });
   vibe.value = text;
 
   const sourceButtons = Object.fromEntries(Object.entries(SOURCE_LABELS).map(([id, label]) => [id,
-    h('button.seg', { type: 'button', role: 'radio', onclick: () => changeSource(id) }, label)]));
+    h('button.seg', { type: 'button', role: 'radio', onclick: () => changeSource(id) }, SOURCE_LABEL_KEYS[id] ? L(SOURCE_LABEL_KEYS[id]) : label)]));
   const sourceHint = h('p.hint');
-  const sourceSwitch = h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': 'Music source' }, ...Object.values(sourceButtons));
+  const sourceSwitch = h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('start.source') }, ...Object.values(sourceButtons));
   const startBlock = h('p.hint.start-block', { role: 'status', hidden: true });
 
   const intensityValue = h('output.value', { for: 'intensity' });
@@ -66,26 +69,26 @@ export function createStartView({ controller, moods, getSource, setSource, captu
     oninput: () => { setText(intensityValue, intensityLabel(+intensity.value)); sendIntensity(+intensity.value); },
   }));
 
-  const startBtn = h('button.btn-start', { type: 'button', onclick: go }, 'START');
+  const startBtn = h('button.btn-start', { type: 'button', onclick: go }, t('start.go'));
 
   const el = h('section.view.view-start', { 'aria-labelledby': 'start-title' },
     h('header.start-head', {},
-      h('h1#start-title.display', {}, 'What’s the vibe tonight?'),
-      h('p.lede', {}, 'Pick a mood and SONARA plays a whole set: it chooses every track, shapes the energy and mixes like a DJ.')),
+      h('h1#start-title.display', {}, L('start.title')),
+      h('p.lede', {}, L('start.lede'))),
     grid,
     h('div.start-controls', {},
-      h('div.field.field-vibe', {}, h('label', { for: 'vibe' }, 'Or describe a vibe'), vibe),
-      h('div.field', {}, h('span.label', { id: 'source-label' }, 'Source'), sourceSwitch, sourceHint),
-      h('div.field', {}, h('label', { for: 'intensity' }, 'Intensity ', intensityValue), intensity),
+      h('div.field.field-vibe', {}, h('label', { for: 'vibe' }, L('start.vibeLabel')), vibe),
+      h('div.field', {}, h('span.label', { id: 'source-label' }, L('start.sourceLabel')), sourceSwitch, sourceHint),
+      h('div.field', {}, h('label', { for: 'intensity' }, L('start.intensity'), ' ', intensityValue), intensity),
       h('div.start-cell', {}, startBtn, startBlock)),
     capturePanel?.el);
 
   function intensityLabel(v) {
-    if (v < 0.2) return 'Gentle';
-    if (v < 0.4) return 'Relaxed';
-    if (v <= 0.6) return 'As planned';
-    if (v <= 0.8) return 'Driving';
-    return 'All out';
+    if (v < 0.2) return t('intensity.gentle');
+    if (v < 0.4) return t('intensity.relaxed');
+    if (v <= 0.6) return t('intensity.planned');
+    if (v <= 0.8) return t('intensity.driving');
+    return t('intensity.allOut');
   }
 
   function select(id) {
@@ -111,11 +114,11 @@ export function createStartView({ controller, moods, getSource, setSource, captu
 
   function renderStartLabel() {
     const running = Boolean(lastState?.running);
-    setText(startBtn, running ? 'Change mood' : 'START');
+    setText(startBtn, running ? t('start.changeMood') : t('start.go'));
     const block = running ? null : getStartBlock();
     if (!busy) startBtn.disabled = Boolean(block);
     startBlock.hidden = !block;
-    setText(startBlock, block || '');
+    setText(startBlock, lm(block || ''));
   }
 
   function renderSource(state) {
@@ -125,10 +128,10 @@ export function createStartView({ controller, moods, getSource, setSource, captu
       b.setAttribute('aria-checked', String(id === source));
       b.disabled = running;
     }
-    setText(sourceHint, running ? 'Stop the session to switch source.'
-      : source === 'youtube' ? 'Streams from YouTube Music: smooth volume crossfades only, no beatmatching or EQ.'
-        : source === 'youtube-capture' ? 'Mixes two YouTube Music tabs live: beatmatching, EQ and effects. Needs Chrome and the SONARA Capture extension.'
-          : 'Your own files: full mixing with beatmatching, EQ and effects.');
+    setText(sourceHint, running ? t('start.hint.running')
+      : source === 'youtube' ? t('start.hint.youtube')
+        : source === 'youtube-capture' ? t('start.hint.capture')
+          : t('start.hint.local'));
     if (capturePanel) {
       if (source === 'youtube-capture' && !running) capturePanel.show(); else capturePanel.hide();
     }

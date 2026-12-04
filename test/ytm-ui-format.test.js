@@ -62,7 +62,7 @@ describe('ytm format: sentences', () => {
 
   test('deckCaption roles and details', () => {
     const live = deckCaption({ title: 'Strobe', artist: 'deadmau5', bpm: 128, key: '8A', rate: 1.024, live: true });
-    assert.deepEqual(live, { role: 'LIVE', title: 'Strobe · deadmau5', detail: '128 BPM · 8A · +2.4 %' });
+    assert.deepEqual(live, { role: 'LIVE', kind: 'live', title: 'Strobe · deadmau5', detail: '128 BPM · 8A · +2.4 %' });
     const next = deckCaption({ title: 'Opus', bpm: 126, estimated: true, rate: 1, next: true });
     assert.equal(next.role, 'NEXT');
     assert.equal(next.detail, '~126 BPM · 0.0 %');

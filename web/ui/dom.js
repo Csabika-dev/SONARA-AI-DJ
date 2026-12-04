@@ -1,6 +1,12 @@
 // Tiny DOM helpers for the views. No framework: views build their DOM once and update text/attributes in place.
 
-/** h('button#go.btn.primary', { onclick, type: 'button' }, 'Start') -> element. */
+import { bindLabel, isLabel, lm, t } from '../i18n/index.js';
+
+/**
+ * h('button#go.btn.primary', { onclick, type: 'button' }, 'Start') -> element.
+ * Children and string props may be label markers (L(key) from web/i18n): they show the current language and
+ * follow every language change.
+ */
 export function h(tag, props = {}, ...children) {
   const [head, ...classes] = tag.split('.');
   const [name, id] = head.split('#');
@@ -9,6 +15,12 @@ export function h(tag, props = {}, ...children) {
   if (classes.length) el.className = classes.join(' ');
   for (const [k, v] of Object.entries(props || {})) {
     if (v === undefined || v === null || v === false) continue;
+    if (isLabel(v)) {
+      bindLabel(el, v, (node, text) => {
+        if (k in node && k !== 'for') { if (node[k] !== text) node[k] = text; } else node.setAttribute(k, text);
+      });
+      continue;
+    }
     if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
     else if (k === 'style' && typeof v === 'object') {
       for (const [prop, val] of Object.entries(v)) {
@@ -27,6 +39,12 @@ export function h(tag, props = {}, ...children) {
 function append(el, children) {
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;
+    if (isLabel(c)) {
+      const node = document.createTextNode('');
+      bindLabel(node, c, (n, text) => { if (n.textContent !== text) n.textContent = text; });
+      el.append(node);
+      continue;
+    }
     el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
 }
@@ -105,7 +123,8 @@ export function toastRegion(doc = document) {
 export function toast(message, { error = false, action = null } = {}) {
   const region = toastRegion(document);
   if (!region || !message) return;
-  const el = h(`div.toast${error ? '.error' : ''}`, { role: error ? 'alert' : 'status' }, message);
+  // Messages from the engine, providers or the server arrive in English: known ones are shown in the UI language.
+  const el = h(`div.toast${error ? '.error' : ''}`, { role: error ? 'alert' : 'status' }, lm(message));
   const leave = () => { el.classList.add('leaving'); setTimeout(() => el.remove(), 300); };
   // Optional action button (e.g. "Undo"): the toast stays longer and goes away once the action is used.
   if (action && typeof action.onClick === 'function') {
@@ -113,7 +132,7 @@ export function toast(message, { error = false, action = null } = {}) {
     el.append(h('button.toast-action', {
       type: 'button',
       onclick: () => { leave(); try { action.onClick(); } catch { /* the action reports its own errors */ } },
-    }, action.label || 'Undo'));
+    }, action.label || t('common.undo')));
   }
   region.append(el);
   setTimeout(leave, action ? 8000 : error ? 5000 : 2800);

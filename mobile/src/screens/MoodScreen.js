@@ -5,9 +5,11 @@ import { MOODS } from '../moods';
 import { useRemote } from '../remote';
 import { GradientButton } from '../components/ui';
 import { colors, gradient, radius, space, type } from '../theme';
+import { useT } from '../i18n/react';
 
 export function MoodScreen({ onDone }) {
   const { snapshot, command, notify } = useRemote();
+  const t = useT();
   const s = snapshot.state;
   const running = !!s?.running;
   const current = s?.mood?.id;
@@ -19,7 +21,7 @@ export function MoodScreen({ onDone }) {
     setBusy(mood);
     try {
       await command(running ? 'setMood' : 'start', args);
-      notify(running ? 'Mood changed. The DJ will move there smoothly.' : 'Starting…', 'ok');
+      notify(running ? t('mood.changed') : t('mood.starting'), 'ok');
       if (onDone) onDone();
     } catch (err) {
       // Toast already shown. A timeout here means the DJ is still planning/loading: show the Play tab,
@@ -34,9 +36,9 @@ export function MoodScreen({ onDone }) {
 
   return (
     <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
-      <Text style={type.hero}>{running ? 'Change the mood' : 'Pick a mood'}</Text>
+      <Text style={type.hero}>{running ? t('mood.changeTitle') : t('mood.pickTitle')}</Text>
       <Text style={styles.sub}>
-        {running ? 'The DJ blends into the new mood — no sudden stops.' : 'Tap one and the music starts.'}
+        {running ? t('mood.changeSub') : t('mood.pickSub')}
       </Text>
 
       <View style={styles.grid}>
@@ -68,20 +70,20 @@ export function MoodScreen({ onDone }) {
       </View>
 
       <View style={[styles.customBox, current === 'custom' && { borderColor: colors.primary }]}>
-        <Text style={styles.customTitle}>Describe a vibe</Text>
-        <Text style={styles.tileHint}>In your own words, e.g. “start chill and gradually get more intense”.</Text>
+        <Text style={styles.customTitle}>{t('mood.describeTitle')}</Text>
+        <Text style={styles.tileHint}>{t('mood.describeHint')}</Text>
         <TextInput
           value={custom}
           onChangeText={setCustom}
-          placeholder="What should tonight sound like?"
+          placeholder={t('mood.describePlaceholder')}
           placeholderTextColor={colors.faint}
           multiline
           style={styles.input}
           maxLength={300}
-          accessibilityLabel="Describe the mood"
+          accessibilityLabel={t('mood.describeA11y')}
         />
         <GradientButton
-          title={running ? 'Use this mood' : 'Start with this'}
+          title={running ? t('mood.useThis') : t('mood.startWith')}
           disabled={!custom.trim() || !!busy}
           busy={busy === 'custom'}
           onPress={() => choose('custom', custom.trim())}

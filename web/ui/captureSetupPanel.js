@@ -1,9 +1,12 @@
 // Setup panel for "YouTube Music (full mixing)": a live checklist driven by web/captureSetup.js.
 //   1. SONARA Capture extension detected   2. Decks open ("Open decks")   3. Each deck connected (one click on the
 //   SONARA icon per deck tab)   4. Ready. Errors (NOT_PAIRED, deck_lost, …) and ads are explained in plain words.
+// Text comes from web/i18n (cap.*). The site's setup guide quotes the English labels "Open decks", "Connect decks",
+// "SONARA icon", Alt+Shift+S and "Connect as SONARA deck": keep them in step when renaming (test/site-links.test.js).
 
 import { h, setText, setFlag } from './dom.js';
 import { CAPTURE_DECKS, setupStep, deckStatus } from '../captureSetup.js';
+import { L, lm, onLanguageChange, t } from '../i18n/index.js';
 
 const STEP_ORDER = ['extension', 'decks', 'connect', 'ready'];
 
@@ -11,57 +14,61 @@ const STEP_ORDER = ['extension', 'decks', 'connect', 'ready'];
 export function createCaptureSetupPanel({ setup }) {
   // ---- step 1: extension
   const extText = h('p.setup-text');
-  const extRetry = h('button.btn-ghost.small', { type: 'button', onclick: () => setup.detect() }, 'Check again');
+  const extRetry = h('button.btn-ghost.small', { type: 'button', onclick: () => setup.detect() }, L('cap.checkAgain'));
   const extHelp = h('ol.steps.setup-help', {},
-    h('li', {}, 'In Chrome, open chrome://extensions and turn on Developer mode.'),
-    h('li', {}, 'Click “Load unpacked” and choose the extension folder inside SONARA.'),
-    h('li', {}, 'Reload this page.'));
-  const stepExt = step(1, 'SONARA Capture extension', extText, extHelp, extRetry);
+    h('li', {}, L('cap.help1')),
+    h('li', {}, L('cap.help2')),
+    h('li', {}, L('cap.help3')));
+  const stepExt = step(1, L('cap.step.extension'), extText, extHelp, extRetry);
 
   // ---- step 2: decks
   const decksText = h('p.setup-text');
-  const openBtn = h('button.btn-secondary', { type: 'button', onclick: () => setup.openDecks() }, 'Open decks');
-  const stepDecks = step(2, 'Open the decks', decksText, h('div.button-row', {}, openBtn));
+  const openBtn = h('button.btn-secondary', { type: 'button', onclick: () => setup.openDecks() }, t('cap.openDecks'));
+  const stepDecks = step(2, L('cap.step.decks'), decksText, h('div.button-row', {}, openBtn));
 
   // ---- step 3: connect each deck
   const deckRows = {};
   for (const d of CAPTURE_DECKS) {
     const dot = h('span.deck-dot', { 'aria-hidden': 'true' });
     const status = h('span.deck-status');
-    const connectBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => setup.connect(d) }, 'Connect');
-    const focusBtn = h('button.btn-ghost.small', { type: 'button', onclick: () => setup.focusDeck(d), title: `Bring the tab “SONARA Deck ${d}” to the front` }, 'Show tab');
-    const row = h('li.deck-row', {}, dot, h('span.deck-name', {}, `Deck ${d}`), status, h('span.deck-actions', {}, focusBtn, connectBtn));
+    const connectBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => setup.connect(d) }, L('cap.connect'));
+    const focusBtn = h('button.btn-ghost.small', { type: 'button', onclick: () => setup.focusDeck(d), title: L('cap.showTabTitle', { deck: d }) }, L('cap.showTab'));
+    const row = h('li.deck-row', {}, dot, h('span.deck-name', {}, L('cap.deck', { deck: d })), status, h('span.deck-actions', {}, focusBtn, connectBtn));
     deckRows[d] = { row, status, connectBtn, focusBtn };
   }
-  const connectAllBtn = h('button.btn-secondary', { type: 'button', onclick: () => setup.connectAll() }, 'Connect decks');
+  const connectAllBtn = h('button.btn-secondary', { type: 'button', onclick: () => setup.connectAll() }, L('cap.connectDecks'));
   const connectHelp = h('p.setup-text', {},
-    'Chrome needs one click per deck: switch to the tab ', h('strong', {}, '“SONARA Deck A”'),
-    ' and click the ', h('strong', {}, 'SONARA icon'), ' in the toolbar, or press ', h('kbd', {}, 'Alt+Shift+S'),
-    ' (or right-click the page → “Connect as SONARA deck”). Then do the same in “SONARA Deck B”. Connect decks brings each tab forward for you.');
+    L('cap.connectHelp1'), h('strong', {}, '“SONARA Deck A”'),
+    L('cap.connectHelp2'), h('strong', {}, L('cap.sonaraIcon')), L('cap.connectHelp3'), h('kbd', {}, 'Alt+Shift+S'),
+    L('cap.connectHelp4'));
   const deckList = h('ul.deck-list', {}, ...CAPTURE_DECKS.map((d) => deckRows[d].row));
-  const stepConnect = step(3, 'Connect each deck', connectHelp, deckList, h('div.button-row', {}, connectAllBtn));
+  const stepConnect = step(3, L('cap.step.connect'), connectHelp, deckList, h('div.button-row', {}, connectAllBtn));
 
   // ---- step 4: ready
   const readyText = h('p.setup-text');
-  const stepReady = step(4, 'Ready to mix', readyText);
+  const stepReady = step(4, L('cap.step.ready'), readyText);
 
   const errorText = h('p.setup-error-text');
   const errorBox = h('div.setup-error', { role: 'alert', hidden: true }, errorText,
-    h('button.btn-ghost.small', { type: 'button', onclick: () => setup.dismissError() }, 'Dismiss'));
+    h('button.btn-ghost.small', { type: 'button', onclick: () => setup.dismissError() }, L('common.dismiss')));
   const adNote = h('p.setup-ad', { role: 'status', hidden: true });
 
   const el = h('section.capture-setup.card', { 'aria-labelledby': 'capture-setup-title', hidden: true },
     h('div.card-head', {},
-      h('h2#capture-setup-title.setup-title', {}, 'YouTube Music (full mixing)'),
+      h('h2#capture-setup-title.setup-title', {}, L('source.capture')),
       h('span.chip.setup-chip', {}, 'Chrome + SONARA Capture')),
-    h('p.hint.setup-lede', {}, 'SONARA mixes two YouTube Music tabs live, with beatmatching, EQ and effects. Nothing is downloaded or saved. YouTube Premium recommended: ads interrupt the mix.'),
+    h('p.hint.setup-lede', {}, L('cap.lede')),
     errorBox,
     h('ol.setup-steps', {}, stepExt.el, stepDecks.el, stepConnect.el, stepReady.el),
     adNote);
 
   const steps = { extension: stepExt, decks: stepDecks, connect: stepConnect, ready: stepReady };
 
+  let lastState = null;
+  onLanguageChange(() => { if (lastState) update(lastState); });
+
   function update(state) {
+    lastState = state;
     const current = setupStep(state);
     const currentIdx = STEP_ORDER.indexOf(current === 'pair' ? 'decks' : current);
     STEP_ORDER.forEach((name, i) => {
@@ -73,21 +80,19 @@ export function createCaptureSetupPanel({ setup }) {
 
     // extension
     const ext = state.extension;
-    setText(extText, ext === 'found' ? `Detected${state.version ? ` (version ${state.version})` : ''}.`
-      : ext === 'checking' ? 'Looking for the extension…'
-        : ext === 'gone' ? 'The extension was reloaded or removed. Reload this page.'
-          : 'Not detected. Install SONARA Capture in Chrome (one time):');
+    setText(extText, ext === 'found' ? (state.version ? t('cap.ext.foundVersion', { version: state.version }) : t('cap.ext.found'))
+      : ext === 'checking' ? t('cap.ext.checking')
+        : ext === 'gone' ? t('cap.ext.gone')
+          : t('cap.ext.missing'));
     extHelp.hidden = ext !== 'missing';
     extRetry.hidden = ext === 'found' || ext === 'checking';
 
     // decks
     const open = CAPTURE_DECKS.filter((d) => state.decks[d].open).length;
-    setText(decksText, state.paired === false
-      ? 'Another SONARA page controls the decks. Click the SONARA icon in Chrome’s toolbar while this page is in front.'
-      : open === 2 ? 'Both deck tabs are open (pinned, titled “SONARA Deck A” and “SONARA Deck B”). Sign in to YouTube Music there if it asks.'
-        : 'Opens two pinned YouTube Music tabs, “SONARA Deck A” and “SONARA Deck B”. Leave them open while you mix.');
+    setText(decksText, state.paired === false ? t('cap.decks.notPaired')
+      : open === 2 ? t('cap.decks.open') : t('cap.decks.closed'));
     openBtn.disabled = ext !== 'found' || state.opening;
-    setText(openBtn, state.opening ? 'Opening…' : open === 2 ? 'Reopen decks' : 'Open decks');
+    setText(openBtn, state.opening ? t('cap.opening') : open === 2 ? t('cap.reopenDecks') : t('cap.openDecks'));
 
     // connect
     let anyConnecting = false;
@@ -108,17 +113,15 @@ export function createCaptureSetupPanel({ setup }) {
     connectAllBtn.disabled = open < 2 || anyConnecting || ext !== 'found';
 
     // ready
-    setText(readyText, current === 'ready'
-      ? 'Both decks are connected. Pick a mood and press START. The deck tabs stay silent: you hear them through SONARA.'
-      : 'Finish the steps above to start a set.');
+    setText(readyText, current === 'ready' ? t('cap.ready') : t('cap.finishSteps'));
 
     // errors + ads
     errorBox.hidden = !state.error;
-    setText(errorText, state.error?.message || '');
+    setText(errorText, lm(state.error?.message || ''));
     const ads = CAPTURE_DECKS.filter((d) => state.decks[d].ad);
     adNote.hidden = ads.length === 0;
     setText(adNote, ads.length
-      ? `An ad is playing in ${ads.map((d) => `Deck ${d}`).join(' and ')}. SONARA never mixes into an ad and waits for it to end. YouTube Premium avoids ads.`
+      ? t('cap.ad', { decks: ads.map((d) => t('cap.deck', { deck: d })).join(t('common.and')) })
       : '');
     setFlag(el, '.is-ready', current === 'ready');
   }

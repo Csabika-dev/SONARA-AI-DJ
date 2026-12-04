@@ -1,6 +1,10 @@
 // Setup checklist for "YouTube Music (full mixing)" (provider 'youtube-capture', CONTRACTS §6): extension detected →
 // deck tabs open → each deck connected (one click on the SONARA icon per deck tab, Chrome's rule) → ready.
 // Pure state machine over the capture bridge (src/providers/captureBridge.js); no DOM, so it is tested in Node.
+// blockingReason / setupErrorMessage stay English (a phone's START gets the same reason in its ack); the host page
+// shows them in its language through localizeMessage (web/i18n). deckStatus is UI-only and follows the language.
+
+import { t } from './i18n/index.js';
 
 export const CAPTURE_DECKS = Object.freeze(['A', 'B']);
 export const SETUP_STEPS = Object.freeze(['extension', 'pair', 'decks', 'connect', 'ready']);
@@ -46,14 +50,14 @@ export function blockingReason(state) {
 
 /** Live status of one deck in plain words: { tone: 'ok'|'wait'|'todo'|'error', text }. */
 export function deckStatus(deck) {
-  if (deck.lost) return { tone: 'error', text: 'Stopped responding: reloading the tab…' };
-  if (!deck.open) return { tone: 'todo', text: 'Tab not open' };
-  if (deck.connected && deck.ad) return { tone: 'wait', text: 'Connected · an ad is playing' };
-  if (deck.connected) return { tone: 'ok', text: 'Connected' };
-  if (deck.connecting && deck.waiting) return { tone: 'wait', text: 'Waiting for your click on the SONARA icon' };
-  if (deck.connecting) return { tone: 'wait', text: 'Connecting…' };
-  if (!deck.ready) return { tone: 'wait', text: 'Loading YouTube Music…' };
-  return { tone: 'todo', text: 'Not connected yet' };
+  if (deck.lost) return { tone: 'error', text: t('cap.deck.lost') };
+  if (!deck.open) return { tone: 'todo', text: t('cap.deck.notOpen') };
+  if (deck.connected && deck.ad) return { tone: 'wait', text: t('cap.deck.ad') };
+  if (deck.connected) return { tone: 'ok', text: t('cap.deck.connected') };
+  if (deck.connecting && deck.waiting) return { tone: 'wait', text: t('cap.deck.waiting') };
+  if (deck.connecting) return { tone: 'wait', text: t('cap.deck.connecting') };
+  if (!deck.ready) return { tone: 'wait', text: t('cap.deck.loading') };
+  return { tone: 'todo', text: t('cap.deck.notConnected') };
 }
 
 /** User-facing message for a capture error code (CaptureError.code or a deckError code). */

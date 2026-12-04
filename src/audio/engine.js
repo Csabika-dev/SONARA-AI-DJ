@@ -968,6 +968,45 @@ export function createAudioEngine({
     };
   }
 
+  // --- visualizer tap (read-only) ---------------------------------------------------
+  // One shared AnalyserNode on `output` (after the limiter and soft clipper: what the speakers get), created on the
+  // first request and disconnected when the last holder releases it. It ends in the silent record sink so it keeps
+  // rendering without adding anything to the mix.
+  let vizAnalyser = null;
+  let vizHolders = 0;
+
+  /** → { analyser, sampleRate, release() } or null when this context has no AnalyserNode. */
+  function visualizerTap({ fftSize = 2048, smoothing = 0.55 } = {}) {
+    if (typeof ctx.createAnalyser !== 'function') return null;
+    if (!vizAnalyser) {
+      vizAnalyser = ctx.createAnalyser();
+      try {
+        vizAnalyser.fftSize = fftSize;
+        vizAnalyser.smoothingTimeConstant = smoothing;
+        vizAnalyser.minDecibels = -90;
+        vizAnalyser.maxDecibels = -12;
+      } catch { /* keep the browser defaults */ }
+      output.connect(vizAnalyser);
+      vizAnalyser.connect(recordSink);
+    }
+    vizHolders += 1;
+    const node = vizAnalyser;
+    let released = false;
+    return {
+      analyser: node,
+      sampleRate: ctx.sampleRate,
+      release() {
+        if (released) return;
+        released = true;
+        vizHolders -= 1;
+        if (vizHolders > 0 || vizAnalyser !== node) return;
+        safeDisconnect(output, node);
+        safeDisconnect(node);
+        vizAnalyser = null;
+      },
+    };
+  }
+
   const api = {
     context: ctx,
     decks,
@@ -995,6 +1034,7 @@ export function createAudioEngine({
     recorderPath: () => taps.path(),
     masterRecordStream,
     openMasterPcmTap,
+    visualizerTap,
     dispose() {
       if (activeEngine === api) activeEngine = null;
       clearInterval(meterTimer);

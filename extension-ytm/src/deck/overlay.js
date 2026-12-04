@@ -1,6 +1,9 @@
 // "Tap to connect" overlay inside a deck frame, shown when the deck's AudioContext stays suspended (autoplay
 // blocked). A click inside the frame is a user gesture there, which lets the context start.
-// Built with createElement/textContent only (the embed page enforces Trusted Types).
+// Built with createElement/textContent only (the embed page enforces Trusted Types). The deck frame cannot see the
+// panel's language choice, so the text follows this browser's language (hu* → Hungarian).
+
+import { t, detectLang } from '../i18n/index.js';
 
 const STYLE = {
   position: 'fixed',
@@ -28,7 +31,7 @@ const STYLE = {
  * Show the overlay. `onTap` runs inside the click (user gesture) and may return a promise; when it resolves
  * truthy the overlay removes itself. Returns { remove(), element }.
  */
-export function showConnectOverlay({ doc = document, deck = 'A', onTap }) {
+export function showConnectOverlay({ doc = document, deck = 'A', onTap, lang = detectLang(doc?.defaultView?.navigator) }) {
   const existing = doc.getElementById('sonara-connect');
   if (existing) existing.remove();
   const btn = doc.createElement('button');
@@ -41,9 +44,9 @@ export function showConnectOverlay({ doc = document, deck = 'A', onTap }) {
     background: 'linear-gradient(135deg, #a855f7, #6d28d9)', boxShadow: '0 0 40px rgba(139, 92, 246, .55)',
   });
   const title = doc.createElement('span');
-  title.textContent = `Tap to connect Deck ${deck}`;
+  title.textContent = t('deck.overlayTitle', { deck }, lang);
   const sub = doc.createElement('span');
-  sub.textContent = 'Your browser needs one click here before SONARA can play this deck.';
+  sub.textContent = t('deck.overlaySub', null, lang);
   Object.assign(sub.style, { font: '400 11px/1.3 system-ui, sans-serif', color: '#a1a1b5', maxWidth: '180px' });
   btn.append(ring, title, sub);
   let removed = false;

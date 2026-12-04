@@ -17,11 +17,12 @@ import { isVideoId, ytmCreatePlaylistBody, ytmAddVideosBody, YTM_CREATE_MAX } fr
 export const SONGS_PARAMS = 'EgWKAQIIAWoMEA4QChADEAQQCRAF';
 const MAX_PAGES = 40;
 
-function authError(message) {
-  const err = new Error(message);
-  err.code = 'AUTH';
-  return err;
+/** Errors carry a code and an i18n key (src/i18n/strings.js); the English message is for logs. */
+function codedError(message, code, i18nKey) {
+  return Object.assign(new Error(message), { code, i18nKey });
 }
+
+const authError = (message, i18nKey) => codedError(message, 'AUTH', i18nKey);
 
 /** Lower-case, trimmed, diacritics stripped, collapsed whitespace. */
 function nameKey(name) {
@@ -115,26 +116,24 @@ export function createYtmApi({ innertube, log = () => {} }) {
       }
     }
     if (!items.length && !first.title) {
-      const err = new Error('That playlist is empty or private');
-      err.code = 'NOT_FOUND';
-      throw err;
+      throw codedError('That playlist is empty or private', 'NOT_FOUND', 'err.ytm.notFound');
     }
     return { title: first.title || 'Playlist', count: first.count ?? items.length, items: items.slice(0, max) };
   }
 
   async function liked({ max = 1000 } = {}) {
-    if (!signedIn()) throw authError('Sign in to YouTube Music to use your Liked songs');
+    if (!signedIn()) throw authError('Sign in to YouTube Music to use your Liked songs', 'err.ytm.signInLiked');
     try {
       const res = await playlist('LM', { max });
       return { ...res, title: 'Liked songs' };
     } catch (e) {
-      if (e?.code === 'AUTH' || e?.code === 'NOT_FOUND') throw authError('Sign in to YouTube Music to use your Liked songs');
+      if (e?.code === 'AUTH' || e?.code === 'NOT_FOUND') throw authError('Sign in to YouTube Music to use your Liked songs', 'err.ytm.signInLiked');
       throw e;
     }
   }
 
   async function libraryPlaylists() {
-    if (!signedIn()) throw authError('Sign in to YouTube Music to use your playlists');
+    if (!signedIn()) throw authError('Sign in to YouTube Music to use your playlists', 'err.signInPlaylists');
     const json = await innertube.call('browse', { browseId: 'FEmusic_liked_playlists' });
     return parseLibraryPlaylists(json)
       .filter((p) => p.id !== 'LM' && p.id !== 'SE')
@@ -176,22 +175,20 @@ export function createYtmApi({ innertube, log = () => {} }) {
    * → { playlistId, url, added, failed }
    */
   async function createPlaylist({ title, description = '', videoIds = [] } = {}) {
-    if (!signedIn()) throw authError('Sign in to YouTube Music to save the set as a playlist');
+    if (!signedIn()) throw authError('Sign in to YouTube Music to save the set as a playlist', 'err.signInSave');
     const ids = [...new Set((Array.isArray(videoIds) ? videoIds : []).filter(isVideoId))];
-    if (!ids.length) throw new Error('This set has no YouTube Music tracks to save');
+    if (!ids.length) throw codedError('This set has no YouTube Music tracks to save', 'EMPTY', 'err.ytm.nothingToSave');
     const body = ytmCreatePlaylistBody({ title, description, videoIds: ids });
     let res;
     try {
       res = await innertube.call('playlist/create', body, { retry: false });
     } catch (e) {
-      if (e?.code === 'AUTH') throw authError('YouTube Music refused: sign in again and retry');
+      if (e?.code === 'AUTH') throw authError('YouTube Music refused: sign in again and retry', 'err.ytm.refusedSave');
       throw e;
     }
     const playlistId = typeof res?.playlistId === 'string' && /^[\w-]+$/.test(res.playlistId) ? res.playlistId : null;
     if (!playlistId) {
-      const err = new Error('YouTube Music did not create the playlist');
-      err.code = 'BAD_RESPONSE';
-      throw err;
+      throw codedError('YouTube Music did not create the playlist', 'BAD_RESPONSE', 'err.ytm.notCreated');
     }
     let added = Math.min(ids.length, YTM_CREATE_MAX);
     let failed = 0;
@@ -213,12 +210,12 @@ export function createYtmApi({ innertube, log = () => {} }) {
    * turned on "Also like it on YouTube Music" AND pressed Like. Never retried. → { ok: true }
    */
   async function likeSong(videoId) {
-    if (!signedIn()) throw authError('Sign in to YouTube Music to like songs there');
+    if (!signedIn()) throw authError('Sign in to YouTube Music to like songs there', 'err.ytm.signInLike');
     if (!isVideoId(videoId)) throw new Error('Invalid video id');
     try {
       await innertube.call('like/like', { target: { videoId } }, { retry: false });
     } catch (e) {
-      if (e?.code === 'AUTH') throw authError('YouTube Music refused the like: sign in again');
+      if (e?.code === 'AUTH') throw authError('YouTube Music refused the like: sign in again', 'err.ytm.refusedLike');
       throw e;
     }
     return { ok: true };

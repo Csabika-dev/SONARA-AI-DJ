@@ -5,9 +5,13 @@ import { EqControls, FxControls } from '../components/Controls';
 import { capabilitiesOf, soundNote } from '../provider';
 import { Card, GhostButton, Note, SectionLabel } from '../components/ui';
 import { colors, radius, space, type } from '../theme';
+import { LanguageSwitch } from '../components/LanguageSwitch';
+import { useT } from '../i18n/react';
+import { profileLabel } from '../i18n/host';
 
 function Profiles({ state, enabled }) {
   const { command, notify } = useRemote();
+  const t = useT();
   const [name, setName] = useState('');
   const [selected, setSelected] = useState(null); // optimistic selection
   const profiles = state?.profiles || [];
@@ -26,14 +30,14 @@ function Profiles({ state, enabled }) {
     command('saveProfile', { name: n })
       .then(() => {
         setName('');
-        notify(`Saved “${n}”.`, 'ok');
+        notify(t('sound.saved', { name: n }), 'ok');
       })
       .catch(() => {});
   };
 
   return (
     <View style={!enabled && { opacity: 0.4 }}>
-      {profiles.length === 0 ? <Text style={type.small}>No sound profiles yet.</Text> : null}
+      {profiles.length === 0 ? <Text style={type.small}>{t('sound.noProfiles')}</Text> : null}
       {profiles.map((p) => {
         const active = p.id === current;
         return (
@@ -46,8 +50,8 @@ function Profiles({ state, enabled }) {
             style={[styles.profile, active && styles.profileActive]}
           >
             <View style={[styles.radio, active && styles.radioOn]} />
-            <Text style={styles.profileName}>{p.name || p.id}</Text>
-            {p.custom ? <Text style={styles.badge}>Yours</Text> : null}
+            <Text style={styles.profileName}>{profileLabel(p)}</Text>
+            {p.custom ? <Text style={styles.badge}>{t('sound.yours')}</Text> : null}
           </Pressable>
         );
       })}
@@ -56,14 +60,14 @@ function Profiles({ state, enabled }) {
           value={name}
           onChangeText={setName}
           editable={enabled}
-          placeholder="Name for your current sound"
+          placeholder={t('sound.namePlaceholder')}
           placeholderTextColor={colors.faint}
           style={styles.input}
           maxLength={40}
           onSubmitEditing={save}
-          accessibilityLabel="Profile name"
+          accessibilityLabel={t('sound.nameA11y')}
         />
-        <GhostButton title="Save" onPress={save} disabled={!enabled || !name.trim()} />
+        <GhostButton title={t('sound.save')} onPress={save} disabled={!enabled || !name.trim()} />
       </View>
     </View>
   );
@@ -71,11 +75,15 @@ function Profiles({ state, enabled }) {
 
 export function SoundScreen() {
   const { snapshot } = useRemote();
+  const t = useT();
   const s = snapshot.state;
   if (!s) {
     return (
       <View style={styles.empty}>
-        <Text style={styles.emptyText}>Waiting for your computer…</Text>
+        <Text style={styles.emptyText}>{t('play.waiting')}</Text>
+        <View style={styles.emptyLang}>
+          <LanguageSwitch />
+        </View>
       </View>
     );
   }
@@ -84,24 +92,32 @@ export function SoundScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
-      <Text style={type.hero}>Sound</Text>
-      <Text style={styles.sub}>Shape how the music sounds.</Text>
+      <Text style={type.hero}>{t('sound.title')}</Text>
+      <Text style={styles.sub}>{t('sound.sub')}</Text>
 
       {!anySound ? <Note style={styles.ytNote}>{soundNote(s, 'any')}</Note> : null}
 
       <Card>
-        <SectionLabel>Sound profiles</SectionLabel>
+        <SectionLabel>{t('sound.profiles')}</SectionLabel>
         <Profiles state={s} enabled={anySound} />
       </Card>
 
       <Card>
-        <SectionLabel>Equalizer</SectionLabel>
+        <SectionLabel>{t('sound.equalizer')}</SectionLabel>
         <EqControls state={s} showNote={anySound} />
       </Card>
 
       <Card>
-        <SectionLabel>Effects</SectionLabel>
+        <SectionLabel>{t('sound.effects')}</SectionLabel>
         <FxControls state={s} showNote={anySound} />
+      </Card>
+
+      <Card>
+        <SectionLabel>{t('sound.settings')}</SectionLabel>
+        <View style={styles.settingRow}>
+          <Text style={styles.settingLabel}>{t('language.label')}</Text>
+          <LanguageSwitch />
+        </View>
       </Card>
     </ScrollView>
   );
@@ -113,6 +129,9 @@ const styles = StyleSheet.create({
   ytNote: { color: colors.warn, fontSize: 14, marginBottom: space(4) },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyText: { color: colors.muted, fontSize: 16 },
+  emptyLang: { marginTop: space(6) },
+  settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  settingLabel: { color: colors.text, fontSize: 16, fontWeight: '500' },
   profile: {
     flexDirection: 'row',
     alignItems: 'center',

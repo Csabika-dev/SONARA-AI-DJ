@@ -51,8 +51,10 @@ export function LabeledSlider({ label, value, onChange, onCommit, min = 0, max =
   return (
     <View style={[styles.sliderRow, disabled && { opacity: 0.4 }]}>
       <View style={styles.sliderHead}>
-        <Text style={styles.sliderLabel}>{label}</Text>
-        <Text style={styles.sliderValue}>{format ? format(v) : `${Math.round(v * 100)}%`}</Text>
+        <Text style={[styles.sliderLabel, styles.sliderHeadLabel]}>{label}</Text>
+        <Text style={styles.sliderValue} numberOfLines={1}>
+          {format ? format(v) : `${Math.round(v * 100)}%`}
+        </Text>
       </View>
       <Slider
         style={styles.slider}
@@ -125,9 +127,12 @@ const styles = StyleSheet.create({
   },
   ghostText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   sliderRow: { marginBottom: space(3) },
-  sliderHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+  // Wraps: a long value (e.g. Hungarian 'Kiegyensúlyozott · 50%' at a large font size) moves under the label instead of
+  // running past the card edge.
+  sliderHead: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline' },
+  sliderHeadLabel: { flexShrink: 1, marginRight: space(2) },
   sliderLabel: { color: colors.text, fontSize: 16, fontWeight: '500' },
-  sliderValue: { color: colors.muted, fontSize: 14, fontVariant: ['tabular-nums'] },
+  sliderValue: { color: colors.muted, fontSize: 14, fontVariant: ['tabular-nums'], flexShrink: 0, marginLeft: 'auto' },
   slider: { width: '100%', height: 40 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: space(2), marginBottom: space(1) },
   banner: {

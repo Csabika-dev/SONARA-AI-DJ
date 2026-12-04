@@ -5,8 +5,9 @@
 
 import { h, toast } from './dom.js';
 import { formatTime } from './format.js';
+import { L, getLanguage, locale, moodName, t } from '../i18n/index.js';
 import {
-  normalizeSetlist, toText, toM3u8, toJson, youtubeVideoIds, watchVideosLinks, setlistFilename, setTitle,
+  normalizeSetlist, toText, toM3u8, toJson, youtubeVideoIds, watchVideosLinks, setlistFilename, setTitle, shortDate,
 } from '../../src/export/setlist.js';
 
 const STYLE_ID = 'save-set-style';
@@ -22,20 +23,44 @@ const CSS = `
 .save-set-last-set[hidden] { display: none; }
 `;
 
+/** A set's date for the dialog, in the UI language ("4 Dec 2026"; Hungarian "2026. dec. 4."). */
+function displayDate(ms) {
+  if (!Number.isFinite(ms)) return '';
+  if (getLanguage() === 'en') return shortDate(ms);
+  try {
+    return new Date(ms).toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
+  } catch {
+    return shortDate(ms);
+  }
+}
+
+/**
+ * The set's title in the UI language, for the dialog only ("SONARA szett · Késő este · 2026. dec. 5."). The exported
+ * files keep setTitle()'s English title. A title the set already carries is shown as it is.
+ */
+export function displaySetTitle(set) {
+  if (set.title) return set.title;
+  const mood = set.mood.id === 'custom'
+    ? (set.mood.text || set.journey || t('mood.custom'))
+    : (moodName(set.mood) || set.journey || '');
+  return [t('save.setName'), String(mood).slice(0, 60), displayDate(set.startedAt)].filter(Boolean).join(' · ');
+}
+
 /**
  * Everything the dialog shows, from a raw setlist. Pure (Node-testable).
- * → { set, title, text, json, ids, links, localIds, summary, empty }
+ * → { set, title, displayTitle, text, json, ids, links, localIds, summary, empty }
  */
 export function buildExports(raw) {
   const set = normalizeSetlist(raw);
   const ids = youtubeVideoIds(set);
   const localIds = [...new Set(set.tracks.filter((t) => !t.videoId && t.id).map((t) => t.id))];
-  const parts = [`${set.tracks.length} track${set.tracks.length === 1 ? '' : 's'}`];
+  const parts = [t('save.tracks', { count: set.tracks.length })];
   if (set.elapsed) parts.push(formatTime(set.elapsed));
-  if (set.mood.label) parts.push(set.mood.label);
+  if (set.mood.label) parts.push(moodName(set.mood) || set.mood.label);
   return {
     set,
     title: setTitle(set),
+    displayTitle: displaySetTitle(set),
     text: toText(set),
     json: `${JSON.stringify(toJson(set), null, 2)}\n`,
     ids,
@@ -67,7 +92,7 @@ export async function fetchLocalPaths(ids, { fetchImpl = globalThis.fetch } = {}
 
 /** Label of one "Open as YouTube playlist" link. */
 export function linkLabel(link, total) {
-  return total > 1 ? `Open as YouTube playlist, part ${Math.ceil(link.from / 50)} (videos ${link.from}–${link.to})` : 'Open as YouTube playlist';
+  return total > 1 ? t('save.ytPart', { part: Math.ceil(link.from / 50), from: link.from, to: link.to }) : t('save.yt');
 }
 
 function ensureStyle(doc) {
@@ -112,19 +137,18 @@ export function createSaveSetButton({ controller, getSetlist, fetchPaths = fetch
   ensureStyle(doc);
   const readSetlist = getSetlist || (() => controller?.session?.getSetlist?.() ?? null);
 
-  const heading = h('h2#save-set-title', {}, 'Save this set');
+  const heading = h('h2#save-set-title', {}, L('save.title'));
   const summary = h('p.save-set-summary');
   const note = h('p.hint');
-  const list = h('textarea.text-input.save-set-list', { readOnly: true, 'aria-label': 'Tracklist', spellcheck: 'false', rows: 12 });
-  const copyBtn = h('button.btn-secondary', { type: 'button', onclick: copy }, 'Copy as text');
-  const txtBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('txt') }, 'Download .txt');
-  const m3uBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('m3u8') }, 'Download .m3u8');
-  const jsonBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('json') }, 'Download .json');
+  const list = h('textarea.text-input.save-set-list', { readOnly: true, 'aria-label': L('save.tracklist'), spellcheck: 'false', rows: 12 });
+  const copyBtn = h('button.btn-secondary', { type: 'button', onclick: copy }, L('save.copy'));
+  const txtBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('txt') }, L('save.download', { ext: '.txt' }));
+  const m3uBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('m3u8') }, L('save.download', { ext: '.m3u8' }));
+  const jsonBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('json') }, L('save.download', { ext: '.json' }));
   const ytLinks = h('div.save-set-links');
-  const ytHint = h('p.hint', {}, 'Opens the YouTube tracks as a temporary playlist on YouTube (50 videos per link). '
-    + 'To keep it, save it to your library from YouTube.');
+  const ytHint = h('p.hint', {}, L('save.ytHint'));
   const ytBlock = h('div.settings-block', {}, h('span.eyebrow', {}, 'YouTube'), ytLinks, ytHint);
-  const closeBtn = h('button.btn-icon', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, '×');
+  const closeBtn = h('button.btn-icon', { type: 'button', 'aria-label': L('common.close'), onclick: () => dialog.close() }, '×');
 
   const dialog = h('dialog.settings.save-set', { 'aria-labelledby': 'save-set-title' },
     h('header.drawer-head', {}, heading, closeBtn),
@@ -139,8 +163,8 @@ export function createSaveSetButton({ controller, getSetlist, fetchPaths = fetch
     let raw = null;
     try { raw = readSetlist(); } catch { raw = null; }
     current = buildExports(raw);
-    summary.textContent = current.empty ? 'Nothing has played yet.' : `${current.title} · ${current.summary}`;
-    note.textContent = raw?.running ? 'The set is still playing: this is the tracklist so far.' : '';
+    summary.textContent = current.empty ? t('save.nothing') : `${current.displayTitle} · ${current.summary}`;
+    note.textContent = raw?.running ? t('save.stillPlaying') : '';
     note.hidden = !raw?.running;
     list.value = current.empty ? '' : current.text;
     for (const b of [copyBtn, txtBtn, m3uBtn, jsonBtn]) b.disabled = current.empty;
@@ -153,7 +177,7 @@ export function createSaveSetButton({ controller, getSetlist, fetchPaths = fetch
   async function copy() {
     if (current.empty) return;
     const ok = await copyText(current.text, list);
-    toast(ok ? 'Tracklist copied' : 'Couldn’t copy: select the list and copy it by hand', { error: !ok });
+    toast(ok ? t('save.copied') : t('save.copyFailed'), { error: !ok });
   }
 
   async function saveFile(ext) {
@@ -165,12 +189,12 @@ export function createSaveSetButton({ controller, getSetlist, fetchPaths = fetch
     try {
       locations = await fetchPaths(current.localIds);
     } catch {
-      toast('Couldn’t look up the music files: the .m3u8 lists only what it can', { error: true });
+      toast(t('save.lookupFailed'), { error: true });
     }
     const m3u = toM3u8(current.set, { locations });
-    if (!m3u.count) { toast('None of these tracks has a file or link to put in a playlist', { error: true }); return; }
+    if (!m3u.count) { toast(t('save.noPlaylist'), { error: true }); return; }
     download(doc, name, m3u.text, 'audio/x-mpegurl;charset=utf-8');
-    if (m3u.skipped) toast(`${m3u.skipped} track${m3u.skipped === 1 ? '' : 's'} left out (no file found)`);
+    if (m3u.skipped) toast(t('save.skipped', { count: m3u.skipped }));
   }
 
   function open() {
@@ -181,7 +205,7 @@ export function createSaveSetButton({ controller, getSetlist, fetchPaths = fetch
     }
   }
 
-  const el = h('button.btn-ghost.save-set-btn', { type: 'button', title: 'Copy or download the tracklist of this set', onclick: open }, 'Save set');
+  const el = h('button.btn-ghost.save-set-btn', { type: 'button', title: L('save.buttonTitle'), onclick: open }, L('save.button'));
   return { el, open, dialog, render };
 }
 
@@ -213,7 +237,7 @@ export function mountLastSetOnStart(startEl, { controller, getSetlist, fetchPath
     if (el.hidden === show) el.hidden = !show;
     if (!show) return;
     const n = set.tracks.length;
-    const text = `Your last set: ${n} track${n === 1 ? '' : 's'}`;
+    const text = t('save.lastSet', { count: n });
     if (label.textContent !== text) label.textContent = text;
   }
   return { el, button, update };

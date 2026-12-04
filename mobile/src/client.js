@@ -2,6 +2,8 @@
 //
 // Pure JavaScript: no React Native imports. WebSocket, fetch and timers are injected so the
 // module can be tested in Node (see test/client.test.js). Protocol: docs/ARCHITECTURE.md §4.
+// User-facing text comes from src/i18n (English by default).
+import { t } from './i18n/index.js';
 
 export const DEFAULT_PORT = 4870;
 export const DEFAULT_ACK_TIMEOUT_MS = 5000;
@@ -99,12 +101,18 @@ export function resolveArtwork(url, host, token) {
 // ---------------------------------------------------------------------------
 
 export class PairingError extends Error {
-  constructor(message, kind, status) {
+  constructor(message, kind, status, key, vars) {
     super(message);
     this.name = 'PairingError';
     this.kind = kind; // 'invalid-code' | 'bad-input' | 'unreachable' | 'rate-limited' | 'server'
     this.status = status;
+    this.key = key; // i18n key, so the screen can show it again in another language
+    this.vars = vars;
   }
+}
+
+function pairingError(key, vars, kind, status) {
+  return new PairingError(t(key, vars || undefined), kind, status, key, vars || undefined);
 }
 
 /**
@@ -116,15 +124,15 @@ export async function pair(hostInput, code, { fetch: fetchImpl, timeoutMs = 8000
   const clearT = ct || globalThis.clearTimeout;
   const host = normalizeHost(hostInput);
   const cleanCode = String(code == null ? '' : code).replace(/\D/g, '');
-  if (!host) throw new PairingError('Enter the address shown on your computer.', 'bad-input');
-  if (cleanCode.length !== 6) throw new PairingError('The pairing code has 6 digits.', 'bad-input');
+  if (!host) throw pairingError('pair.noAddress', null, 'bad-input');
+  if (cleanCode.length !== 6) throw pairingError('pair.codeDigits', null, 'bad-input');
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setT(() => {
       if (controller) controller.abort();
-      reject(new PairingError(`No answer from ${host}. Check the address and that your phone is on the same Wi-Fi.`, 'unreachable'));
+      reject(pairingError('pair.noAnswer', { host }, 'unreachable'));
     }, timeoutMs);
   });
 
@@ -142,7 +150,7 @@ export async function pair(hostInput, code, { fetch: fetchImpl, timeoutMs = 8000
   } catch (err) {
     clearT(timer);
     if (err instanceof PairingError) throw err;
-    throw new PairingError(`Can't reach SONARA at ${host}. Check the address and that your phone is on the same Wi-Fi.`, 'unreachable');
+    throw pairingError('pair.unreachable', { host }, 'unreachable');
   }
   clearT(timer);
 
@@ -158,15 +166,15 @@ export async function pair(hostInput, code, { fetch: fetchImpl, timeoutMs = 8000
   }
   const status = res.status;
   if (status === 400 || status === 401 || status === 403) {
-    throw new PairingError("That code didn't work. Check the 6 digits on your computer and try again.", 'invalid-code', status);
+    throw pairingError('pair.invalidCode', null, 'invalid-code', status);
   }
   if (status === 429) {
-    throw new PairingError('Too many tries. Wait a moment, then try again.', 'rate-limited', status);
+    throw pairingError('pair.rateLimited', null, 'rate-limited', status);
   }
   if (res.ok) {
-    throw new PairingError('The computer answered, but without a pairing token. Is this a SONARA server?', 'server', status);
+    throw pairingError('pair.noToken', null, 'server', status);
   }
-  throw new PairingError(`The computer answered with an error (${status}). Try again.`, 'server', status);
+  throw pairingError('pair.serverError', { status }, 'server', status);
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +378,9 @@ export function createRemoteClient(options = {}) {
         clearT(p.timer);
         pending.delete(msg.id);
         if (msg.ok) p.resolve(msg);
-        else p.reject(new CommandError(msg.error ? String(msg.error) : "The DJ couldn't do that.", 'rejected', p.cmd));
+        // The host's error stays raw English here (live.js isUnknownCommandError matches it); remote.js notify
+        // shows it in the phone's language through i18n/host.js hostText.
+        else p.reject(new CommandError(msg.error ? String(msg.error) : t('cmd.rejected'), 'rejected', p.cmd));
         break;
       }
       default:
@@ -428,7 +438,7 @@ export function createRemoteClient(options = {}) {
     } catch {
       /* ignore */
     }
-    rejectAll('disconnected', 'Connection lost before the DJ answered.');
+    rejectAll('disconnected', t('cmd.lost'));
     update({ hostConnected: null, lastCloseCode: code });
     scheduleRetry();
   }
@@ -449,7 +459,7 @@ export function createRemoteClient(options = {}) {
         /* ignore */
       }
     }
-    rejectAll('disconnected', 'This phone is no longer paired.');
+    rejectAll('disconnected', t('cmd.unpaired'));
     update({ status: 'unauthorized', hostConnected: null, lastCloseCode: code, nextRetryAt: null });
   }
 
@@ -569,7 +579,7 @@ export function createRemoteClient(options = {}) {
     /** Connect (or reconnect to a different host/token). */
     connect(nextHost, nextToken) {
       stopSocket();
-      rejectAll('disconnected', 'Reconnecting.');
+      rejectAll('disconnected', t('cmd.reconnecting'));
       generation += 1;
       host = normalizeHost(nextHost);
       token = nextToken;
@@ -598,7 +608,7 @@ export function createRemoteClient(options = {}) {
       wanted = false;
       generation += 1;
       stopSocket();
-      rejectAll('disconnected', 'Disconnected.');
+      rejectAll('disconnected', t('cmd.disconnected'));
       update({
         status: 'idle',
         hostConnected: null,
@@ -620,10 +630,10 @@ export function createRemoteClient(options = {}) {
     send(cmd, args = {}, opts = {}) {
       const timeoutMs = (opts && opts.timeoutMs) || (isLongCommand(cmd) ? longAckTimeoutMs : ackTimeoutMs);
       if (!ws || snapshot.status !== 'connected') {
-        return Promise.reject(new CommandError('Not connected to your computer.', 'offline', cmd));
+        return Promise.reject(new CommandError(t('cmd.offline'), 'offline', cmd));
       }
       if (snapshot.hostConnected === false) {
-        return Promise.reject(new CommandError('SONARA is not open on your computer.', 'host-offline', cmd));
+        return Promise.reject(new CommandError(t('cmd.hostOffline'), 'host-offline', cmd));
       }
       const id = makeId(random);
       const msg = { type: 'command', id, cmd, args: args || {} };
@@ -634,8 +644,8 @@ export function createRemoteClient(options = {}) {
           reject(
             new CommandError(
               isLongCommand(cmd)
-                ? 'The DJ is still working on it. Your phone updates when it is ready.'
-                : 'The DJ did not answer in time.',
+                ? t('cmd.stillWorking')
+                : t('cmd.noAnswer'),
               'timeout',
               cmd
             )
@@ -649,7 +659,7 @@ export function createRemoteClient(options = {}) {
         } catch {
           clearT(timer);
           pending.delete(id);
-          reject(new CommandError('Not connected to your computer.', 'offline', cmd));
+          reject(new CommandError(t('cmd.offline'), 'offline', cmd));
         }
       });
     },
@@ -663,23 +673,23 @@ export function createRemoteClient(options = {}) {
 export function describeConnection(snap, nowMs = Date.now()) {
   switch (snap.status) {
     case 'connected':
-      if (snap.hostConnected === false) return 'Connected — waiting for SONARA to open on your computer';
-      return 'Connected';
+      if (snap.hostConnected === false) return t('conn.waitingHost');
+      return t('conn.connected');
     case 'connecting':
-      return 'Connecting…';
+      return t('conn.connecting');
     case 'reconnecting': {
       const secs = snap.nextRetryAt ? Math.max(0, Math.ceil((snap.nextRetryAt - nowMs) / 1000)) : 0;
       if (snap.lastCloseCode === TOO_MANY_REMOTES_CLOSE_CODE) {
         return secs > 0
-          ? `Too many phones are connected to SONARA — trying again in ${secs}s`
-          : 'Too many phones are connected to SONARA — trying again…';
+          ? t('conn.tooManyIn', { secs })
+          : t('conn.tooMany');
       }
-      return secs > 0 ? `Connection lost — trying again in ${secs}s` : 'Connection lost — trying again…';
+      return secs > 0 ? t('conn.lostIn', { secs }) : t('conn.lost');
     }
     case 'unauthorized':
-      return 'This phone is no longer paired. Enter a new code.';
+      return t('conn.unauthorized');
     default:
-      return 'Not connected';
+      return t('conn.idle');
   }
 }
 

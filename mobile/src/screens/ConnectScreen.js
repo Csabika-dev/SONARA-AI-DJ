@@ -3,6 +3,8 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRemote } from '../remote';
 import { Banner, GradientButton } from '../components/ui';
+import { LanguageSwitch } from '../components/LanguageSwitch';
+import { useT } from '../i18n/react';
 import { colors, gradient, radius, space, type } from '../theme';
 
 export function ConnectScreen() {
@@ -10,7 +12,8 @@ export function ConnectScreen() {
   const [host, setHost] = useState(pairing?.host || '');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // { key, vars } | { text }
+  const t = useT();
 
   const digits = code.replace(/\D/g, '');
   const canSubmit = host.trim().length > 0 && digits.length === 6 && !busy;
@@ -22,7 +25,9 @@ export function ConnectScreen() {
     try {
       await pairAndConnect(host, digits);
     } catch (err) {
-      setError(err && err.message ? err.message : 'Could not connect.');
+      // Keep the i18n key so the message follows a language switch.
+      if (err && err.key) setError({ key: err.key, vars: err.vars });
+      else setError(err && err.message ? { text: err.message } : { key: 'connect.failed' });
       setBusy(false);
     }
   };
@@ -30,15 +35,18 @@ export function ConnectScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
-        <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.orb} />
+        <View style={styles.top}>
+          <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.orb} />
+          <LanguageSwitch />
+        </View>
         <Text style={styles.brand}>SONARA</Text>
-        <Text style={styles.tagline}>Control your DJ from your phone.</Text>
+        <Text style={styles.tagline}>{t('connect.tagline')}</Text>
 
         {snapshot.status === 'unauthorized' ? (
-          <Banner tone="error" text="This phone is no longer paired. Enter a new code from your computer." />
+          <Banner tone="error" text={t('connect.unpaired')} />
         ) : null}
 
-        <Text style={type.label}>Computer address</Text>
+        <Text style={type.label}>{t('connect.address')}</Text>
         <TextInput
           value={host}
           onChangeText={setHost}
@@ -49,10 +57,10 @@ export function ConnectScreen() {
           keyboardType={Platform.OS === 'android' ? 'url' : 'numbers-and-punctuation'}
           style={styles.input}
           returnKeyType="next"
-          accessibilityLabel="Computer address"
+          accessibilityLabel={t('connect.address')}
         />
 
-        <Text style={type.label}>Pairing code</Text>
+        <Text style={type.label}>{t('connect.code')}</Text>
         <TextInput
           value={code}
           onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
@@ -63,19 +71,17 @@ export function ConnectScreen() {
           style={[styles.input, styles.code]}
           onSubmitEditing={submit}
           returnKeyType="go"
-          accessibilityLabel="Six-digit pairing code"
+          accessibilityLabel={t('connect.codeA11y')}
         />
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {error ? <Text style={styles.error}>{error.key ? t(error.key, error.vars) : error.text}</Text> : null}
 
-        <GradientButton title="Connect" onPress={submit} disabled={!canSubmit} busy={busy} style={{ marginTop: space(2) }} />
+        <GradientButton title={t('connect.submit')} onPress={submit} disabled={!canSubmit} busy={busy} style={{ marginTop: space(2) }} />
 
         <View style={styles.help}>
-          <Text style={styles.helpTitle}>Where do I find these?</Text>
-          <Text style={styles.helpText}>
-            Open SONARA on your computer. It shows the address and a 6-digit pairing code for your phone.
-          </Text>
-          <Text style={styles.helpText}>Your phone and computer need to be on the same Wi-Fi.</Text>
+          <Text style={styles.helpTitle}>{t('connect.helpTitle')}</Text>
+          <Text style={styles.helpText}>{t('connect.helpWhere')}</Text>
+          <Text style={styles.helpText}>{t('connect.helpWifi')}</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -84,7 +90,8 @@ export function ConnectScreen() {
 
 const styles = StyleSheet.create({
   wrap: { padding: space(6), paddingTop: space(12), flexGrow: 1 },
-  orb: { width: 56, height: 56, borderRadius: 28, marginBottom: space(6) },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: space(6) },
+  orb: { width: 56, height: 56, borderRadius: 28 },
   brand: { color: colors.text, fontSize: 40, fontWeight: '800', letterSpacing: 8 },
   tagline: { color: colors.muted, fontSize: 17, marginTop: space(2), marginBottom: space(10) },
   input: {

@@ -33,7 +33,14 @@ describe('ytm settings: defaults and clamping', () => {
     assert.equal(s.mood, 'club');
     assert.equal(s.intensity, 0.5);
     assert.equal(s.text, '');
-    assert.deepEqual(s.ui, { tab: 'mix' });
+    assert.deepEqual(s.ui, { tab: 'mix', lang: 'auto' });
+  });
+
+  test('ui.lang: auto (browser language) by default; en / hu kept; anything else falls back to auto', () => {
+    assert.equal(clampSettings({}).ui.lang, 'auto');
+    assert.equal(clampSettings({ ui: { lang: 'hu' } }).ui.lang, 'hu');
+    assert.equal(clampSettings({ ui: { lang: 'en', tab: 'music' } }).ui.lang, 'en');
+    for (const bad of ['de', 'HU', 42, null, '']) assert.equal(clampSettings({ ui: { lang: bad } }).ui.lang, 'auto', String(bad));
   });
 
   test('clampSettings repairs garbage and keeps valid values', () => {

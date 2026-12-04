@@ -10,36 +10,37 @@
 // the vibe in words (presets stay instant).
 
 import { matchesSpecShape, normalizeSpec } from '../../../src/ai/journeySpec.js';
+import { t } from '../i18n/index.js';
 
 export const DEFAULT_TEST_TEXT = 'warm deep house building into melodic techno';
 
 const BACKEND_NAMES = { ollama: 'Ollama', lmstudio: 'LM Studio' };
-export const backendName = (b) => BACKEND_NAMES[b] || 'local AI';
+export const backendName = (b) => BACKEND_NAMES[b] || t('ai.localAi');
 
-/** Plain-language text for a failure code (shown in the panel). Pure. */
+/** Plain-language text for a failure code (shown in the panel, in the current language). Pure. */
 export function aiErrorText(code, { backend = null, error = '' } = {}) {
   switch (code) {
     case 'no-permission':
-      return 'Local AI is not allowed yet: press "Allow local AI".';
+      return t('ai.err.noPermission');
     case 'forbidden':
-      return 'Ollama blocked the extension. Set the environment variable OLLAMA_ORIGINS to chrome-extension://*,moz-extension://* and restart Ollama.';
+      return t('ai.hint.forbidden');
     case 'not-running':
-      return 'No local AI found. Start Ollama or LM Studio\'s local server, then press Detect.';
+      return t('ai.err.notRunning');
     case 'unreachable':
-      return `Could not reach ${backendName(backend)}. Is it still running?`;
+      return t('ai.err.unreachable', { backend: backendName(backend) });
     case 'timeout':
-      return `${backendName(backend)} took too long to answer (a first request may load the model: try again).`;
+      return t('ai.err.timeout', { backend: backendName(backend) });
     case 'bad-json':
     case 'invalid':
-      return `The model's answer was not a usable plan${backend ? ` (${backendName(backend)})` : ''}. Try another model.`;
+      return backend ? t('ai.err.invalidBackend', { backend: backendName(backend) }) : t('ai.err.invalid');
     case 'http':
-      return `${backendName(backend)} returned an error${error ? `: ${error}` : ''}.`;
+      return error ? t('ai.err.httpDetail', { backend: backendName(backend), error }) : t('ai.err.http', { backend: backendName(backend) });
     case 'no-bridge':
     case 'no-background':
     case 'no-reply':
-      return 'The SONARA extension did not answer. Reload this page and try again.';
+      return t('ai.err.noReply');
     default:
-      return error || 'Local AI failed.';
+      return error || t('ai.err.failed');
   }
 }
 
@@ -102,7 +103,7 @@ export function createLocalPlanner({ request, getSettings, log = () => {}, onSta
     async planJourney({ moodId, text } = {}) {
       const s = settings();
       if (!shouldUseLocal(s.provider, text)) return null;
-      onStatus('Asking your local AI to plan the set…');
+      onStatus(t('ai.planning'));
       let r;
       try {
         r = await run({ moodId, text }, s);

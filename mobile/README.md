@@ -155,6 +155,9 @@ to your computer work in Expo Go.
   mixing" they work; with plain YouTube Music they are shown greyed out with a short explanation.
   The Play screen shows the current music source at the top ("Your music", "YouTube Music" or
   "YouTube Music · full mixing").
+- **Language:** English or Hungarian (magyar). The app starts in your phone's language (Hungarian when the phone
+  is set to Hungarian, English otherwise). Switch with **EN / HU** on the Connect screen or under **Sound → Settings**;
+  the choice is remembered. Song titles and artists are never translated.
 
 ## Development
 
@@ -173,7 +176,8 @@ cd mobile && npx expo export --platform android
 | `src/client.js` | Pure JS protocol client (no React Native imports): pairing, WebSocket connect, reconnect with backoff, commands with ack timeout, state snapshots, throttle, artwork URL resolution. WebSocket/fetch/timers are injected so it runs in Node tests. |
 | `src/remote.js` | React glue: shared client, context, `useCommand`, `useControl` (optimistic, throttled controls). |
 | `src/live.js` | Pure JS readers for optional DJState fields: liked state, "listening ahead" (`next.analysis`), planner label, "unknown command" detection. Tested in `test/live.test.js`. |
-| `src/storage.js` | Saves address + token with AsyncStorage. |
+| `src/storage.js` | Saves address + token (and the chosen language) with AsyncStorage. |
+| `src/i18n/*` | Strings: `en.js` (default and fallback), `hu.js`, `index.js` (pure `t(key, vars)` with `{var}` interpolation and plural forms, locale resolution), `react.js` (`useT` hook, device language from React Native's `I18nManager`/`Intl` with no extra native module, remembered choice). `test/i18n.test.js` checks that every English key exists in Hungarian with the same placeholders. |
 | `src/screens/*` | Connect, Play, Mood, Sound screens. |
 | `src/components/*` | UI building blocks, header, toast, controls bound to DJ state. |
 | `test/client.test.js` | `node:test` tests with a fake WebSocket, fake fetch and fake clock. |

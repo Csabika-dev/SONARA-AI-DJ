@@ -17,6 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync
 import { join, dirname, relative, resolve, sep, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync, crc32 } from 'node:zlib';
+import { DICTS } from './src/i18n/strings.js';
 
 export const EXT_DIR = dirname(fileURLToPath(import.meta.url));
 export const SRC_DIR = join(EXT_DIR, 'src');
@@ -98,6 +99,47 @@ export function buildManifest(target, { manifestDir = MANIFEST_DIR, version } = 
   const problem = versionProblem(merged.version);
   if (problem) throw new BuildError(`Bad version: ${problem}`, 'BAD_VERSION');
   return merged;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Locales: _locales/<lang>/messages.json for the manifest's __MSG_*__ placeholders (Chrome and Firefox both resolve
+// them), generated from the panel's own dictionary (src/i18n/strings.js) so there is one source for every string.
+
+/** Manifest message name → dictionary key. */
+export const MANIFEST_MESSAGES = Object.freeze({
+  extName: { key: 'manifest.name', description: 'Extension name (stores, add-on manager).' },
+  extDescription: { key: 'manifest.description', description: 'Extension description (stores, add-on manager), max 132 characters.' },
+});
+
+/** messages.json content per language: { en: { extName: { message, description } }, hu: {...} }. Pure. */
+export function localeMessages(dicts = DICTS) {
+  const out = {};
+  for (const [lang, dict] of Object.entries(dicts)) {
+    out[lang] = {};
+    for (const [name, { key, description }] of Object.entries(MANIFEST_MESSAGES)) {
+      const message = dict[key] ?? dicts.en?.[key];
+      if (typeof message !== 'string' || !message) throw new BuildError(`Locale ${lang}: no text for ${key}`, 'LOCALES');
+      out[lang][name] = { message, description };
+    }
+  }
+  return out;
+}
+
+/** __MSG_name__ placeholders used anywhere in a manifest. Pure. */
+export function manifestMessageNames(manifest) {
+  return [...new Set([...JSON.stringify(manifest).matchAll(/__MSG_([A-Za-z0-9_@]+)__/g)].map((m) => m[1]))];
+}
+
+/** Problems with a manifest's localisation (empty = fine): default_locale present and every placeholder defined. Pure. */
+export function localeProblems(manifest, messages = localeMessages()) {
+  const problems = [];
+  const names = manifestMessageNames(manifest);
+  if (names.length && !manifest.default_locale) problems.push('manifest uses __MSG_*__ but has no default_locale');
+  if (manifest.default_locale && !messages[manifest.default_locale]) problems.push(`no messages for default_locale "${manifest.default_locale}"`);
+  for (const [lang, msgs] of Object.entries(messages)) {
+    for (const n of names) if (!msgs[n]) problems.push(`_locales/${lang}: missing message "${n}"`);
+  }
+  return problems;
 }
 
 /** Every packaged file a manifest points at (posix paths). */
@@ -343,6 +385,15 @@ export async function build({
     }
 
     const manifest = buildManifest(target, { manifestDir, version });
+    const messages = localeMessages();
+    const localeIssues = localeProblems(manifest, messages);
+    if (localeIssues.length) throw new BuildError(`${target}: locale problems: ${localeIssues.join('; ')}`, 'LOCALES', localeIssues);
+    if (manifest.default_locale) {
+      for (const [lang, msgs] of Object.entries(messages)) {
+        mkdirSync(join(dir, '_locales', lang), { recursive: true });
+        writeFileSync(join(dir, '_locales', lang, 'messages.json'), JSON.stringify(msgs, null, 2) + '\n');
+      }
+    }
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     const absent = manifestFiles(manifest).filter((f) => !existsSync(join(dir, ...f.split('/'))));
     for (const war of manifest.web_accessible_resources || []) {

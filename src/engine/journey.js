@@ -303,16 +303,93 @@ const PHASE_PATTERNS = [
   /\bfrom\s+(.+?)\s+(?:to|into|towards)\s+(.+)$/,
 ];
 
+// Hungarian vibe words → the English words the parser above understands (SONARA's UI is English and Hungarian).
+// Each entry is a word stem: any Hungarian suffix after it is part of the match ("nyugis" also covers "nyugisan",
+// "technó" covers "technóval", "technóba"). Longer phrases come first. Matching is on whole words with Hungarian
+// letters, so English text never changes.
+const HU_LETTERS = 'a-záéíóöőúüű';
+const HUNGARIAN_SYNONYMS = [
+  // phases and direction: "kezdj nyugisan, aztán fokozatosan építkezz technóig"
+  ['kezdj(?:ük|en|jen)?', 'start with'], ['kezdés(?:nek|ként)?', 'start with'], ['indíts(?:uk|unk)?', 'start with'],
+  ['induljon', 'start with'], ['induljunk', 'start with'], ['eleinte', 'start with'], ['először', 'start with'],
+  ['aztán', 'then move to'], ['majd', 'then move to', true], ['utána', 'then move to', true], ['később', 'later'], ['végül', 'eventually'],
+  ['fokozatosan', 'gradually'], ['lépésről lépésre', 'step by step'], ['apránként', 'little by little'],
+  ['lassan', 'slowly'], ['egyenletesen', 'steadily'],
+  ['építkezz(?:en|ünk|ünk)?', 'build'], ['építkezés', 'build'], ['építsd fel', 'build'], ['építs fel', 'build'],
+  ['épüljön fel', 'build'], ['épüljön', 'build'], ['fokozd', 'build up'], ['fokozódjon', 'build up'],
+  ['pörgesd fel', 'build up'], ['pörögjön fel', 'build up'], ['menjen át', 'move to'], ['váltson át', 'move to'],
+  ['vezesd le', 'wind down'], ['levezetés', 'wind down'], ['nyugodjon le', 'calm down'], ['lassuljon le', 'slow down'],
+  ['csendesedjen el', 'wind down'], ['lecsendesedés', 'wind down'],
+  // "egyre …-abb/-ebb" (more and more …) is how Hungarian says "build up"; softer comparatives are handled first.
+  ['egyre inkább', 'build up', true], ['egyre', 'build up', true],
+  ['megállás nélkül', 'non-stop'], ['végig pörögjön', 'non-stop'], ['ne álljon le', 'non-stop'], ['lendület', 'momentum'],
+  // feelings
+  ['késő esti', 'late night'], ['késő este', 'late night'], ['késő éjjeli', 'late night'], ['késő éjszakai', 'late night'],
+  ['éjszakai autózás', 'night drive'], ['éjszak[aá]', 'late night'], ['éjjel', 'late night'], ['éjfél', 'midnight'],
+  ['hajnali', 'after hours'], ['autózás', 'road trip'], ['est[eéi]', 'night', true],
+  // comparatives ("pörgősebb" = more high-energy; "lazább" = more relaxed) before their base stems
+  ['pörgősebb', 'more high energy'], ['keményebb', 'harder heavy'], ['durvább', 'harder heavy'], ['gyorsabb', 'faster fast'],
+  ['intenzívebb', 'more intense'], ['energikusabb', 'more energetic'], ['bulisabb', 'more party'],
+  ['laz[aá]bb', 'softer chill'], ['nyugisabb', 'softer chill'], ['nyugodtabb', 'softer calm'], ['lágyabb', 'softer'],
+  ['csendesebb', 'softer quiet'], ['lassabb', 'slower'],
+  ['nyugis', 'chill'], ['nyugi', 'chill'], ['nyugodt', 'calm'], ['laz[aá]', 'chill'], ['lazulós', 'chill'], ['chilles', 'chill'],
+  ['relaxálós', 'relaxing'], ['pihentető', 'relaxing'], ['lágy', 'soft'], ['csendes', 'quiet'], ['kényelmes', 'cozy'],
+  ['pörgős', 'high energy'], ['pörgés', 'high energy'], ['pörög', 'high energy'], ['energikus', 'energetic'],
+  ['bulis', 'party'], ['buli', 'party'], ['házibuli', 'party'], ['tánc', 'dance floor'], ['táncol', 'dance floor'],
+  ['kemény techno', 'hard techno'], ['kemény technó', 'hard techno'], ['keménytechno', 'hard techno'], ['kemény', 'hard'], ['durva', 'hard'],
+  ['brutális', 'banging'], ['intenzív', 'intense'], ['gyors', 'fast'], ['vad', 'wild', true], ['vadul', 'wild'],
+  ['groove-os', 'groovy'], ['grooveos', 'groovy'], ['funkys', 'funky'],
+  ['vidám', 'happy'], ['napos', 'sunny'], ['napsütéses', 'sunny'], ['nyári', 'summer'], ['nyár', 'summer'],
+  ['strand(?:on|ra|ol|os|ra)', 'beach'], ['naplement[eé]', 'sunset'], ['felemelő', 'uplifting'],
+  ['sötét', 'dark'], ['hipnotikus', 'hypnotic'], ['mély', 'deep'],
+  ['szomorú', 'sad'], ['melankolikus', 'melancholic'], ['érzelmes', 'emotional'], ['keserédes', 'bittersweet'], ['esős', 'rainy'],
+  ['fókusz', 'focus'], ['koncentrál', 'focus'], ['tanul', 'study'], ['munká', 'work'], ['munka', 'work'], ['kódol', 'coding'],
+  ['alvás', 'sleep'], ['alváshoz', 'sleep'], ['meditáció', 'meditation'],
+  ['edzés', 'workout'], ['futás', 'running'], ['konditerem', 'gym'],
+  ['slágerek', 'hits'], ['sláger', 'hits'], ['ismert', 'popular'], ['ismeretlen', 'unknown'], ['új zenék', 'new music'],
+  // genre spellings Hungarian text uses
+  ['technó', 'techno'], ['hiphop', 'hip hop'], ['háusz', 'house'], ['diszkó', 'disco'], ['dzsessz', 'jazz'], ['dzsungel', 'jungle'],
+  ['transz', 'trance'], ['popzene', 'pop'], ['elektronikus', 'electro'],
+  // postpositions with no meaning for the parser ("techno felé" = towards techno)
+  ['felé', ' '], ['irányába', ' '], ['zenével', ' '], ['zen[eé]', ' '], ['és', 'and', true],
+].sort((a, b) => b[0].length - a[0].length)
+  .map(([stem, en, exact]) => [new RegExp(`(^|[^${HU_LETTERS}])${stem}${exact ? '' : `[${HU_LETTERS}-]*`}(?=[^${HU_LETTERS}]|$)`, 'g'), en]);
+
+const HU_EGYRE_SOFTER = new RegExp(`(^|[^${HU_LETTERS}])egyre(?: inkább)?(?=\\s+(?:laz[aá]bb|nyugisabb|nyugodtabb|lágyabb|csendesebb|lassabb|halkabb)(?:[^${HU_LETTERS}]|$))`, 'g');
+
+/**
+ * Hungarian vibe text → the English words parseMoodText understands, or null when nothing Hungarian was found.
+ * Exported for tests.
+ */
+export function translateHungarianVibe(raw) {
+  let out = String(raw || '');
+  // "egyre lazább" (more and more relaxed) winds down; every other "egyre …" builds up (table below).
+  const softer = out.replace(HU_EGYRE_SOFTER, (m, pre) => `${pre}wind down to`);
+  let changed = softer !== out;
+  out = softer;
+  for (const [re, en] of HUNGARIAN_SYNONYMS) {
+    re.lastIndex = 0;
+    if (!re.test(out)) continue;
+    re.lastIndex = 0;
+    out = out.replace(re, (m, pre) => `${pre}${en}`);
+    changed = true;
+  }
+  return changed ? out.replace(/\s+/g, ' ').replace(/\s+([,;.])/g, '$1').trim() : null;
+}
+
 /** Deterministic text → JourneySpec. Handles genres, feelings, "start X … build into Y", momentum and intensity words. */
 export function parseMoodText(text) {
-  const raw = String(text || '').toLowerCase().replace(/[“”"]/g, '').replace(/\s+/g, ' ').trim();
+  const original = String(text || '').toLowerCase().replace(/[“”„"]/g, '').replace(/\s+/g, ' ').trim();
+  const hungarian = translateHungarianVibe(original);
+  const raw = hungarian ?? original;
   const phases = splitPhases(raw);
   const familiarity = familiarityFrom(raw);
   const spec = phases
     ? twoPhaseSpec(analysePhrase(phases[0]), analysePhrase(phases[1], phases[1]), raw)
     : singlePhaseSpec(analysePhrase(raw), raw);
   spec.familiarity = familiarity ?? spec.familiarity;
-  spec.label = labelFrom(text, phases);
+  // Hungarian text keeps the listener's own words as the label (the phases are in the translated words).
+  spec.label = labelFrom(text, hungarian === null ? phases : null);
   // Descriptive words stay with the phase they were said about ("energetic techno", not "energetic melodic house").
   const words = phases ? [phases[0], phases[0], phases[1]] : spec.segments.map(() => raw);
   spec.searchQueries = queriesFor(spec.segments, words);

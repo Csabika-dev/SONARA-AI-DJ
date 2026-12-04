@@ -5,6 +5,7 @@ import { mountUi, dockMode, ROOT_ID } from '../extension-ytm/src/ui/panel.js';
 import { css, TOKENS } from '../extension-ytm/src/ui/styles.js';
 import { MOODS } from '../src/engine/moods.js';
 import { defaultSound } from '../src/audio/profiles.js';
+import { setLang } from '../extension-ytm/src/i18n/index.js';
 
 // ---------------------------------------------------------------------------------------------------------
 // A minimal DOM: enough for the builder, the panel and event dispatch. No innerHTML at all (like YT Music's TT).
@@ -733,5 +734,86 @@ describe('ytm ui: taste, listening ahead, tidy settings', () => {
     const txt = ui.parts.sound.el.textContent;
     assert.ok(txt.includes('Never play this track again'));
     assert.ok(txt.includes('While the panel has focus'));
+  });
+});
+describe('ytm ui: language (English / Hungarian)', () => {
+  const restore = () => setLang('en');
+
+  test('English by default; state.lang "hu" switches every static and dynamic text, "en" switches back', () => {
+    try {
+      const { ui, root } = setup();
+      ui.update(baseState({ panelOpen: true }));
+      assert.equal(ui.parts.tabButtons.music.textContent, 'Music');
+      assert.equal(ui.parts.mix.startBtn.textContent, 'Start mix');
+      assert.ok(byText(root, 'div', 'Up next'));
+
+      ui.update(baseState({ panelOpen: true, lang: 'hu', langPref: 'hu' }));
+      assert.equal(ui.parts.tabButtons.mix.textContent, 'Mix');
+      assert.equal(ui.parts.tabButtons.music.textContent, 'Zene');
+      assert.equal(ui.parts.tabButtons.sound.textContent, 'Hang');
+      assert.equal(ui.parts.mix.startBtn.textContent, 'Mix indítása');
+      assert.ok(byText(root, 'div', 'Következik'), 'static section label translated');
+      assert.equal(ui.parts.status.textContent, 'Kész', 'engine status line translated');
+      assert.equal(ui.parts.mix.tiles.get('late-night').textContent, 'Késő este');
+      assert.equal(ui.parts.mix.tiles.get('techno').textContent, 'Techno');
+      assert.equal(ui.parts.mix.tiles.get('custom').textContent, 'Írd le a hangulatot');
+      assert.equal(ui.parts.mix.tiles.get('summer').getAttribute('title'), 'Napfényes, vidám, jókedvű.');
+      assert.equal(ui.parts.mix.customInput.placeholder, 'pl. kezdd nyugisan, aztán építkezz melodic technóig');
+      assert.equal(ui.parts.mix.skipBtn.title, 'Következő szám (N vagy Alt+Shift+N)');
+      assert.equal(ui.parts.launcher.el.getAttribute('aria-label'), 'SONARA bezárása', 'open panel: the launcher closes it');
+      assert.equal(ui.parts.launcher.el.title, 'SONARA (Alt+Shift+D)');
+      assert.equal(ui.parts.captions.A.role.textContent, 'A · ÜRESJÁRAT');
+
+      ui.update(baseState({ panelOpen: true, lang: 'en', langPref: 'en' }));
+      assert.equal(ui.parts.tabButtons.music.textContent, 'Music');
+      assert.equal(ui.parts.mix.tiles.get('late-night').textContent, 'Late Night');
+      assert.ok(byText(root, 'div', 'Up next'));
+    } finally { restore(); }
+  });
+
+  test('the Sound tab footer has the EN / HU switch: it shows the current language and dispatches setLang', () => {
+    try {
+      const { ui, calls } = setup();
+      ui.update(baseState({ tab: 'sound', lang: 'en', langPref: 'auto' }));
+      const so = ui.parts.sound;
+      assert.deepEqual(Object.keys(so.langButtons), ['en', 'hu']);
+      assert.equal(so.langButtons.en.textContent, 'EN');
+      assert.equal(so.langButtons.hu.textContent, 'HU');
+      assert.equal(so.langButtons.hu.getAttribute('aria-label'), 'Magyar');
+      assert.equal(so.langButtons.en.getAttribute('aria-pressed'), 'true');
+      assert.match(so.langHint.textContent, /browser/);
+      so.langButtons.hu.click();
+      assert.deepEqual(calls.at(-1), ['setLang', { lang: 'hu' }]);
+
+      ui.update(baseState({ tab: 'sound', lang: 'hu', langPref: 'hu' }));
+      assert.equal(so.langButtons.hu.getAttribute('aria-pressed'), 'true');
+      assert.equal(so.langButtons.en.getAttribute('aria-pressed'), 'false');
+      assert.ok(so.langButtons.hu.classList.contains('on'));
+      assert.match(so.langHint.textContent, /Elmentve/);
+      const text = so.el.textContent;
+      assert.ok(text.includes('Hangszín'));
+      assert.ok(text.includes('Alt+Shift+D A SONARA megnyitása vagy bezárása'));
+      assert.equal(so.fx.reverb.amount.getAttribute('aria-label'), 'Reverb erőssége');
+      ui.update(baseState({ tab: 'sound', lang: 'hu', capabilities: { tempo: true, eq: false, fx: false } }));
+      assert.match(so.notice.textContent, /csak hangerővel/);
+    } finally { restore(); }
+  });
+
+  test('Music tab and dynamic lists in Hungarian (never-play list, playlists, source summary)', () => {
+    try {
+      const { ui } = setup();
+      ui.update(baseState({
+        tab: 'music', lang: 'hu', signedIn: false,
+        source: { kind: 'playlist', title: 'Running Mix', count: 3 },
+        taste: { counts: { liked: 2, disliked: 0, banned: 1 }, banned: [{ id: 'v1', title: 'Opus', artist: 'Eric Prydz' }] },
+      }));
+      const m = ui.parts.music;
+      assert.equal(m.summary.textContent, 'Running Mix, 3 dal');
+      assert.equal(m.learnedLine.textContent, '2 kedvelt · 1 soha többé');
+      assert.ok(m.bannedBox.textContent.includes('Opus'), 'track titles are never translated');
+      assert.ok(m.bannedBox.textContent.includes('Újra mehet'));
+      assert.equal(m.select.children[0].textContent, 'Válassz egy listát');
+      assert.equal(m.stickBtn.textContent, 'Csak a forrásból');
+    } finally { restore(); }
   });
 });

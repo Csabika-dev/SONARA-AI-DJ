@@ -134,6 +134,19 @@ The folder paths stay the same every time, so after you export again:
 
 While SONARA plays, the normal YouTube Music player is paused. Press **Stop** in SONARA to use it again.
 
+### Language (English / magyar)
+
+The panel, the welcome page, the messages and the add-on name/description come in English and Hungarian. SONARA
+follows the browser language (any `hu*` language → Hungarian, everything else → English) until you pick one with the
+**EN / HU** switch at the bottom of the **Sound** tab; that choice is remembered (settings `ui.lang`) and the welcome
+page uses it too. Track titles, artists and genre names are never translated. The "Tap to connect" overlay inside a
+deck frame follows the browser language.
+
+For developers: strings live in `src/i18n/strings.js` (English is the fallback for any missing key), `t(key, vars)` in
+`src/i18n/index.js` does `{var}` interpolation and `{ one, other }` plurals, and the build writes
+`_locales/en|hu/messages.json` for the manifest's `__MSG_extName__` / `__MSG_extDescription__` from the same
+dictionary. `test/ytm-i18n.test.js` fails on a missing Hungarian key or a placeholder mismatch.
+
 ## Free local AI (optional)
 
 "Describe a vibe" can be planned by an AI model that runs on your own computer. It is free (no API key, no account),

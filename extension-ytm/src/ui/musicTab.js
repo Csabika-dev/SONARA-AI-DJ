@@ -5,6 +5,7 @@
 import { setText, setAttr, setClass, setProp, clear } from './h.js';
 import { sourceSummary, learnedText } from './format.js';
 import { cleanArtists, sourceFromLink, MAX_ARTISTS } from '../app/settings.js';
+import { t, tr, getLang } from '../i18n/index.js';
 
 export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => false }) {
   const { h } = b;
@@ -17,12 +18,12 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
   const send = (next) => dispatch('setSource', { source: { ...source, ...next } });
 
   // --- Mood search
-  const moodCard = card('mood', 'Mood search', 'SONARA searches YouTube Music for songs that fit the mood you pick.', null,
+  const moodCard = card('mood', tr('music.mood.name'), tr('music.mood.desc'), null,
     () => send({ kind: 'mood' }));
 
   // --- My playlist
   const select = h('select', {
-    class: 'input', 'aria-label': 'Your playlist',
+    class: 'input', 'aria-label': tr('music.playlist.aria'),
     onChange: () => {
       const id = select.value;
       if (!id) return;
@@ -31,8 +32,8 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     },
   });
   const libHint = h('div', { class: 'hint' }, '');
-  const libReload = h('button', { class: 'btn', type: 'button', onClick: () => dispatch('loadLibrary', { force: true }) }, 'Refresh list');
-  const playlistCard = card('playlist', 'My playlist', 'Mix from one of your own playlists.',
+  const libReload = h('button', { class: 'btn', type: 'button', onClick: () => dispatch('loadLibrary', { force: true }) }, tr('music.playlist.refresh'));
+  const playlistCard = card('playlist', tr('music.playlist.name'), tr('music.playlist.desc'),
     h('div', null, h('div', { class: 'row' }, h('div', { class: 'grow' }, select), libReload), libHint),
     () => {
       if (source.playlistId && select.value === source.playlistId) send({ kind: 'playlist' });
@@ -41,19 +42,19 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
 
   // --- Liked songs
   const likedHint = h('div', { class: 'hint' }, '');
-  const likedCard = card('liked', 'Liked songs', 'Mix from the songs you liked on YouTube Music.', likedHint, () => {
+  const likedCard = card('liked', tr('music.liked.name'), tr('music.liked.desc'), likedHint, () => {
     if (signedIn) send({ kind: 'liked' });
   });
 
   // --- Paste a link
   const linkInput = h('input', {
-    class: 'input grow', type: 'url', placeholder: 'https://music.youtube.com/playlist?list=…', 'aria-label': 'Playlist link',
+    class: 'input grow', type: 'url', placeholder: 'https://music.youtube.com/playlist?list=…', 'aria-label': tr('music.link.aria'),
     onKeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); useLink(); } },
     onInput: () => { setText(linkHint, ''); setClass(linkHint, 'error', false); },
   });
   const linkHint = h('div', { class: 'hint' }, '');
-  const linkCard = card('link', 'Paste playlist link', 'Any public playlist or album link from YouTube Music or YouTube.',
-    h('div', null, h('div', { class: 'row' }, linkInput, h('button', { class: 'btn', type: 'button', onClick: () => useLink() }, 'Use')), linkHint),
+  const linkCard = card('link', tr('music.link.name'), tr('music.link.desc'),
+    h('div', null, h('div', { class: 'row' }, linkInput, h('button', { class: 'btn', type: 'button', onClick: () => useLink() }, tr('music.link.use'))), linkHint),
     () => { if (source.playlistId && source.link) send({ kind: 'link' }); else linkInput.focus?.(); });
 
   function useLink() {
@@ -64,28 +65,28 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
       return;
     }
     setClass(linkHint, 'error', false);
-    setText(linkHint, res.source.kind === 'liked' ? 'That is your Liked songs: using them.' : 'Playlist found. Loading it…');
+    setText(linkHint, res.source.kind === 'liked' ? t('music.link.liked') : t('music.link.found'));
     dispatch('setSource', { source: res.source });
   }
 
   // --- Artists
   const artistInput = h('input', {
-    class: 'input grow', type: 'text', placeholder: 'Add an artist and press Enter', 'aria-label': 'Add an artist', maxlength: '80',
+    class: 'input grow', type: 'text', placeholder: tr('music.artists.placeholder'), 'aria-label': tr('music.artists.aria'), maxlength: '80',
     onKeydown: (e) => {
       if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addArtist(); }
       else if (e.key === 'Backspace' && !artistInput.value && artists.length) removeArtist(artists[artists.length - 1]);
     },
   });
-  const chips = h('div', { class: 'chips', 'aria-label': 'Artists' });
+  const chips = h('div', { class: 'chips', 'aria-label': tr('music.artists.chipsAria') });
   const artistHint = h('div', { class: 'hint' }, '');
-  const artistsCard = card('artists', 'Artists I like', 'Songs by these artists (and, with "similar", songs like theirs).',
-    h('div', null, h('div', { class: 'row' }, artistInput, h('button', { class: 'btn', type: 'button', onClick: () => addArtist() }, 'Add')), chips, artistHint),
+  const artistsCard = card('artists', tr('music.artists.name'), tr('music.artists.desc'),
+    h('div', null, h('div', { class: 'row' }, artistInput, h('button', { class: 'btn', type: 'button', onClick: () => addArtist() }, tr('music.artists.add'))), chips, artistHint),
     () => { if (artists.length) send({ kind: 'artists', artists }); else artistInput.focus?.(); });
 
   function addArtist() {
     const name = artistInput.value.trim();
     if (!name) return;
-    if (artists.length >= MAX_ARTISTS) { setText(artistHint, `Up to ${MAX_ARTISTS} artists.`); return; }
+    if (artists.length >= MAX_ARTISTS) { setText(artistHint, t('music.artists.max', { max: MAX_ARTISTS })); return; }
     artists = cleanArtists([...artists, name]);
     artistInput.value = '';
     renderChips();
@@ -100,14 +101,14 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     clear(chips);
     for (const a of artists) {
       chips.appendChild(h('span', { class: 'chip' }, a,
-        h('button', { type: 'button', 'aria-label': `Remove ${a}`, onClick: () => removeArtist(a) }, '×')));
+        h('button', { type: 'button', 'aria-label': t('music.artists.remove', { name: a }), onClick: () => removeArtist(a) }, '×')));
     }
-    setText(artistHint, artists.length ? '' : 'No artists yet.');
+    setText(artistHint, artists.length ? '' : t('music.artists.none'));
   }
 
   // --- Mode
-  const stickBtn = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'stick' }) }, 'Stick to the source');
-  const similarBtn = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'similar' }) }, 'Source + similar');
+  const stickBtn = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'stick' }) }, tr('music.stick'));
+  const similarBtn = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'similar' }) }, tr('music.similar'));
   const modeHint = h('div', { class: 'hint' }, '');
 
   const summary = h('div', { class: 'card' }, '');
@@ -117,39 +118,39 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
       const now = Date.now();
       if (now - resetArmed < 5000) {
         resetArmed = 0;
-        setText(resetBtn, 'Reset what SONARA learned');
+        setText(resetBtn, t('music.reset'));
         dispatch('resetTaste', {});
       } else {
         resetArmed = now;
-        setText(resetBtn, 'Click again to forget your likes and skips');
+        setText(resetBtn, t('music.resetConfirm'));
       }
     },
-  }, 'Reset what SONARA learned');
+  }, t('music.reset'));
 
   const learnedLine = h('div', { class: 'muted' }, '');
-  const bannedHint = h('div', { class: 'hint' }, 'Tracks you marked "Never play" show up here.');
-  const bannedBox = h('div', { class: 'banned', role: 'list', 'aria-label': 'Never play list' });
+  const bannedHint = h('div', { class: 'hint' }, t('music.neverEmpty'));
+  const bannedBox = h('div', { class: 'banned', role: 'list', 'aria-label': tr('music.neverAria') });
   let bannedKey = '';
   function renderBanned(list) {
     clear(bannedBox);
-    for (const b of list) {
+    for (const item of list) {
       bannedBox.appendChild(h('div', { class: 'row banned-item', role: 'listitem' },
-        h('div', { class: 'grow' }, h('div', { class: 't' }, b.title), b.artist ? h('div', { class: 'muted' }, b.artist) : null),
-        h('button', { class: 'btn', type: 'button', 'aria-label': `Play "${b.title}" again`, onClick: () => dispatch('unban', { id: b.id }) }, 'Play again')));
+        h('div', { class: 'grow' }, h('div', { class: 't' }, item.title), item.artist ? h('div', { class: 'muted' }, item.artist) : null),
+        h('button', { class: 'btn', type: 'button', 'aria-label': t('music.playAgainAria', { title: item.title }), onClick: () => dispatch('unban', { id: item.id }) }, t('music.playAgain'))));
     }
-    setText(bannedHint, list.length ? 'These never play. "Play again" takes a track off the list.' : 'Tracks you marked "Never play" show up here.');
+    setText(bannedHint, list.length ? t('music.neverHint') : t('music.neverEmpty'));
   }
 
   const cards = { mood: moodCard, playlist: playlistCard, liked: likedCard, link: linkCard, artists: artistsCard };
   const el = h('div', { class: 'view', dataset: { view: 'music' }, hidden: true },
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Play music from'),
-      h('div', { class: 'sources', role: 'radiogroup', 'aria-label': 'Music source' }, Object.values(cards).map((c) => c.el))),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'How closely'), h('div', { class: 'seg' }, stickBtn, similarBtn), modeHint),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Your source'), summary),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'What SONARA learned'),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.playFrom')),
+      h('div', { class: 'sources', role: 'radiogroup', 'aria-label': tr('music.sourceAria') }, Object.values(cards).map((c) => c.el))),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.how')), h('div', { class: 'seg' }, stickBtn, similarBtn), modeHint),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.yourSource')), summary),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.learned')),
       learnedLine,
-      h('div', { class: 'hint' }, 'Likes, dislikes and skips shape what plays next. Resetting forgets them.'), resetBtn),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Never play'), bannedHint, bannedBox),
+      h('div', { class: 'hint' }, tr('music.learnedHint')), resetBtn),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.never')), bannedHint, bannedBox),
   );
 
   function card(kind, name, desc, extra, onPick) {
@@ -163,7 +164,7 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
   function renderLibrary() {
     const keep = source.playlistId;
     clear(select);
-    select.appendChild(h('option', { value: '' }, library.loading ? 'Loading your playlists…' : 'Choose a playlist'));
+    select.appendChild(h('option', { value: '' }, library.loading ? t('music.playlist.loading') : t('music.playlist.choose')));
     for (const p of library.items) {
       select.appendChild(h('option', { value: p.id }, p.count ? `${p.title} (${p.count})` : p.title));
     }
@@ -177,7 +178,7 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     signedIn = Boolean(s.signedIn);
     const lib = s.library || {};
     const nextLib = { items: Array.isArray(lib.items) ? lib.items : [], loading: Boolean(lib.loading), error: lib.error || null, loaded: Boolean(lib.loaded) };
-    const key = JSON.stringify([nextLib.items.map((p) => p.id), nextLib.loading, source.playlistId]);
+    const key = JSON.stringify([nextLib.items.map((p) => p.id), nextLib.loading, source.playlistId, getLang()]);
     library = nextLib;
     if (key !== libKey) { libKey = key; renderLibrary(); }
 
@@ -191,11 +192,11 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     setProp(libReload, 'disabled', !signedIn || library.loading);
     setProp(playlistCard.radio, 'disabled', !signedIn);
     setProp(likedCard.radio, 'disabled', !signedIn);
-    setText(libHint, !signedIn ? 'Sign in to YouTube Music to use your playlists.'
+    setText(libHint, !signedIn ? t('music.playlist.signIn')
       : library.error ? library.error
-        : library.loaded && !library.items.length ? 'No playlists found in your library.' : '');
+        : library.loaded && !library.items.length ? t('music.playlist.none') : '');
     setClass(libHint, 'error', Boolean(signedIn && library.error));
-    setText(likedHint, signedIn ? '' : 'Sign in to YouTube Music to use your Liked songs.');
+    setText(likedHint, signedIn ? '' : t('music.liked.signIn'));
 
     if (!isFocused(linkInput) && !linkInput.value && source.link) linkInput.value = source.link;
     const nextArtists = cleanArtists(source.artists);
@@ -208,16 +209,23 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     setClass(similarBtn, 'on', source.mode === 'similar' && !moodKind);
     setProp(stickBtn, 'disabled', moodKind);
     setProp(similarBtn, 'disabled', moodKind);
-    setText(modeHint, moodKind ? 'Mood search always finds new songs for the mood.'
-      : source.mode === 'stick' ? 'Only songs from your source.' : 'Mostly your source, plus up to 40 % songs like them.');
+    setText(modeHint, moodKind ? t('music.modeMood')
+      : source.mode === 'stick' ? t('music.modeStick') : t('music.modeSimilar'));
     setText(summary, sourceSummary(s.source));
 
     const tv = s.taste || {};
     setText(learnedLine, learnedText(tv.counts));
     const banned = Array.isArray(tv.banned) ? tv.banned : [];
-    const bk = JSON.stringify(banned.map((b) => [b.id, b.title, b.artist]));
+    const bk = JSON.stringify([banned.map((x) => [x.id, x.title, x.artist]), getLang()]);
     if (bk !== bannedKey) { bannedKey = bk; renderBanned(banned); }
   }
 
-  return { el, update, cards, select, linkInput, linkHint, artistInput, chips, stickBtn, similarBtn, resetBtn, summary, bannedBox, learnedLine };
+  /** After a language switch: texts built outside tr() (chips, reset button). Lists re-render on the next update. */
+  function relocalize() {
+    renderChips();
+    resetArmed = 0;
+    setText(resetBtn, t('music.reset'));
+  }
+
+  return { el, update, relocalize, cards, select, linkInput, linkHint, artistInput, chips, stickBtn, similarBtn, resetBtn, summary, bannedBox, learnedLine };
 }

@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp, eventArgs, memoryStorage, TASTE_KEY } from '../extension-ytm/src/app/controller.js';
 import { SETTINGS_KEY } from '../extension-ytm/src/app/settings.js';
+import { getLang, setLang, localizeStatus } from '../extension-ytm/src/i18n/index.js';
 import { createTasteStore } from '../extension-ytm/src/taste/taste.js';
 import { STORAGE_KEY as SESSION_KEY } from '../src/engine/session.js';
 
@@ -1121,5 +1122,68 @@ describe('ytm controller: listening ahead', () => {
     release(null);
     await job;
     assert.equal(env.state().ahead.phase, 'ready');
+  });
+});
+describe('ytm controller: language (English default, Hungarian, remembered)', () => {
+  test('auto follows the page navigator (hu-HU → Hungarian); English otherwise', async () => {
+    try {
+      const env = makeEnv();
+      env.win.navigator = { language: 'hu-HU', languages: ['hu-HU', 'en'] };
+      await env.app.init();
+      assert.equal(getLang(), 'hu');
+      const s = env.state();
+      assert.equal(s.lang, 'hu');
+      assert.equal(s.langPref, 'auto');
+      assert.equal(localizeStatus(s.status), 'Kész', 'engine status lines are translated by the panel');
+      const en = makeEnv();
+      en.win.navigator = { language: 'en-GB' };
+      await en.app.init();
+      assert.equal(en.state().lang, 'en');
+      assert.equal(localizeStatus(en.state().status), 'Ready');
+    } finally { setLang('en'); }
+  });
+
+  test('setLang switches, is saved in settings.ui.lang, survives setTab and a reload; bad values are refused', async () => {
+    try {
+      const storage = new FakeStorage();
+      const env = makeEnv({ storage });
+      await env.app.init();
+      assert.equal(env.state().lang, 'en');
+      const r = await env.app.dispatch('setLang', { lang: 'hu' });
+      assert.deepEqual(r, { ok: true, lang: 'hu' });
+      assert.equal(env.state().lang, 'hu');
+      assert.equal(env.state().langPref, 'hu');
+      assert.equal(JSON.parse(storage.get(SETTINGS_KEY)).ui.lang, 'hu');
+      await env.app.dispatch('setTab', { tab: 'music' });
+      env.timers.advance?.(1000);
+      await flush();
+      assert.equal(JSON.parse(storage.get(SETTINGS_KEY)).ui.lang, 'hu', 'the tab save keeps the language');
+      const bad = await env.app.dispatch('setLang', { lang: 'de' });
+      assert.equal(bad.ok, false);
+      assert.match(bad.error, /Ismeretlen nyelv/);
+      assert.equal(env.state().lang, 'hu');
+
+      setLang('en');
+      const again = makeEnv({ storage });
+      again.win.navigator = { language: 'en-US' };
+      await again.app.init();
+      assert.equal(again.state().lang, 'hu', 'a picked language beats the browser language');
+      await again.app.dispatch('setLang', { lang: 'auto' });
+      assert.equal(again.state().lang, 'en', 'auto follows the browser again');
+      assert.equal(again.state().langPref, 'auto');
+    } finally { setLang('en'); }
+  });
+
+  test('notices and errors come out in the current language', async () => {
+    try {
+      const env = await started();
+      await env.app.dispatch('setLang', { lang: 'hu' });
+      const r = await env.app.dispatch('setMood', { mood: 'custom', text: '' });
+      assert.equal(r.ok, false);
+      assert.equal(r.error, 'Előbb írd le a hangulatot');
+      await env.app.dispatch('skip');
+      await env.app.dispatch('like');
+      assert.match(env.state().status, /^Értem: több ilyet, mint „/);
+    } finally { setLang('en'); }
   });
 });

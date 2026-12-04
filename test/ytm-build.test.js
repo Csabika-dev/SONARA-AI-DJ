@@ -114,6 +114,15 @@ test('synthetic tree: builds both browsers into a temp dir with every entry and 
       assert.ok(existsSync(join(dir, 'icons', f)), `${target}/icons/${f}`);
     }
     assert.ok(existsSync(join(dir, 'manifest.json')));
+    // _locales for the manifest's __MSG_*__ name/description (English default + Hungarian)
+    const en = JSON.parse(readFileSync(join(dir, '_locales', 'en', 'messages.json'), 'utf8'));
+    const hu = JSON.parse(readFileSync(join(dir, '_locales', 'hu', 'messages.json'), 'utf8'));
+    assert.equal(en.extName.message, 'SONARA for YouTube Music');
+    assert.equal(hu.extName.message, 'SONARA a YouTube Musichoz');
+    assert.ok(hu.extDescription.message.length <= 132);
+    const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.default_locale, 'en');
+    assert.equal(manifest.name, '__MSG_extName__');
     assert.ok(existsSync(join(dir, 'content', 'ytm-main.js.map')), 'dev build has linked source maps');
     assert.match(readFileSync(join(dir, 'content', 'ytm-main.js'), 'utf8'), /\/\/# sourceMappingURL=ytm-main\.js\.map/);
   }
@@ -157,6 +166,7 @@ test('synthetic tree: zips are valid, deterministic, rooted at manifest.json and
     const entries = readZip(buf);
     assert.ok(entries.has('manifest.json'), 'manifest at the zip root');
     assert.ok(entries.has('content/deck-agent.js'), 'forward-slash paths');
+    assert.ok(entries.has('_locales/en/messages.json') && entries.has('_locales/hu/messages.json'), 'locales are packaged');
     assert.ok(![...entries.keys()].some((n) => n.endsWith('.map')), 'no source maps');
     assert.ok(![...entries.keys()].some((n) => n.includes('\\')), 'no backslashes');
     assert.deepEqual(

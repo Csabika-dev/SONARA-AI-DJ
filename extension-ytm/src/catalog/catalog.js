@@ -24,7 +24,30 @@ const MIN_SONG_S = 60;
 const MAX_SEARCH_SONG_S = 900;
 const MAX_SOURCE_SONG_S = 1200;
 
+// English titles (logs, tests) travel with the i18n key the panel shows instead (ui/format.js sourceSummary), so
+// generic titles never reach a Hungarian panel in English. titleKey null = a real name (playlist, artists), shown as is.
 const SOURCE_TITLES = { mood: 'Mood search', liked: 'Liked songs', artists: 'Artists I like' };
+const GENERIC_TITLE = 'Playlist';
+
+function genericTitle(kind) {
+  if (SOURCE_TITLES[kind]) return { title: SOURCE_TITLES[kind], titleKey: `source.kind.${kind}`, titleVars: null };
+  return { title: GENERIC_TITLE, titleKey: `source.kind.${kind === 'link' ? 'link' : 'playlist'}`, titleVars: null };
+}
+const realTitle = (title) => ({ title, titleKey: null, titleVars: null });
+
+/** The title fields of a pool (the generic ones when it has no title yet). */
+function titleOf(pool, kind) {
+  if (!pool?.title) return genericTitle(kind);
+  return { title: pool.title, titleKey: pool.titleKey ?? null, titleVars: pool.titleVars ?? null };
+}
+
+/** Error fields for sourceInfo: the English message (logs) + an i18n key / code the panel translates. */
+function errorFields(e) {
+  return { error: e?.message || String(e), errorKey: typeof e?.i18nKey === 'string' ? e.i18nKey : null, errorCode: e?.code || null };
+}
+const NO_ERROR = { error: null, errorKey: null, errorCode: null };
+
+const coded = (message, code, i18nKey) => Object.assign(new Error(message), { code, i18nKey });
 
 function songLengthOk(item, maxS) {
   const d = item?.duration;
@@ -50,7 +73,7 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
   const moodPool = new Map(); // videoId → { item, origin: 'source', genres }
   const preparing = new Map(); // videoId → Promise<Track>
   let rotation = 0;
-  let info = { kind: 'mood', title: SOURCE_TITLES.mood, count: 0, loading: false, error: null };
+  let info = { kind: 'mood', ...genericTitle('mood'), count: 0, loading: false, ...NO_ERROR };
 
   const currentSource = () => {
     const s = getSource?.() || { kind: 'mood' };
@@ -86,7 +109,7 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
         if (genres.length) taste?.learnGenres?.(item, genres);
       }
     });
-    if (!ok) throw settled[0]?.reason || new Error('YouTube Music search failed');
+    if (!ok) throw settled[0]?.reason || coded('YouTube Music search failed', 'SEARCH', 'err.ytm.searchFailed');
     // Keep the pool bounded: oldest entries go first (Map keeps insertion order).
     while (moodPool.size > MOOD_POOL_MAX) moodPool.delete(moodPool.keys().next().value);
     return [...moodPool.values()];
@@ -124,21 +147,21 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
   }
 
   async function buildSourcePool(src) {
-    let title = SOURCE_TITLES[src.kind] || 'Playlist';
+    let title = genericTitle(src.kind);
     let items = [];
     let kind = src.kind;
     let ref = null;
     if (kind === 'link') {
       ref = parseSourceUrl(src.link || '');
-      if (!ref) throw Object.assign(new Error('That link is not a YouTube Music playlist or song'), { code: 'BAD_LINK' });
+      if (!ref) throw coded('That link is not a YouTube Music playlist or song', 'BAD_LINK', 'err.ytm.badLink');
     }
     if (kind === 'playlist' || ref?.kind === 'playlist') {
       const res = await api.playlist(ref?.id || src.playlistId);
-      title = res.title || title;
+      if (res.title && res.title !== GENERIC_TITLE) title = realTitle(res.title);
       items = res.items;
     } else if (kind === 'liked' || ref?.kind === 'liked') {
       const res = await api.liked();
-      title = 'Liked songs';
+      title = genericTitle('liked');
       items = res.items;
       try {
         taste?.importLiked?.(items);
@@ -147,22 +170,24 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
       }
     } else if (ref?.kind === 'video') {
       const seed = await api.radio(ref.id, { max: 60 });
-      title = seed[0] ? `Radio: ${seed[0].title}` : 'Song radio';
+      title = seed[0]?.title
+        ? { title: `Radio: ${seed[0].title}`, titleKey: 'source.radio', titleVars: { title: seed[0].title } }
+        : { title: 'Song radio', titleKey: 'source.songRadio', titleVars: null };
       items = seed;
     } else if (kind === 'artists') {
       const names = (src.artists || []).map((a) => String(a).trim()).filter(Boolean).slice(0, 20);
-      if (!names.length) throw Object.assign(new Error('Add at least one artist'), { code: 'NO_ARTISTS' });
+      if (!names.length) throw coded('Add at least one artist', 'NO_ARTISTS', 'err.addArtist');
       const settled = await Promise.allSettled(names.map((n) => api.artistSongs(n, { limit: 20 })));
       const lists = [];
       settled.forEach((s, i) => {
         if (s.status === 'fulfilled') lists.push(s.value);
         else log('warn', `Songs by ${names[i]} could not be loaded: ${s.reason?.message || s.reason}`);
       });
-      if (!lists.length) throw settled[0]?.reason || new Error('No songs found for those artists');
+      if (!lists.length) throw settled[0]?.reason || coded('No songs found for those artists', 'NO_SONGS', 'err.ytm.noArtistSongs');
       // Interleave so every artist is represented.
       const longest = Math.max(0, ...lists.map((l) => l.length));
       for (let i = 0; i < longest; i++) for (const l of lists) if (l[i]) items.push(l[i]);
-      title = names.length === 1 ? names[0] : `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`;
+      title = realTitle(names.length === 1 ? names[0] : `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`);
     } else {
       throw new Error(`Unknown source ${kind}`);
     }
@@ -188,7 +213,7 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
       entries.push(...(await fetchRadio(seeds, perSeed, maxRadio, have)));
     }
     const sourceCount = entries.filter((e) => e.origin === 'source').length;
-    return { entries, fetchedAt: now(), title, count: sourceCount };
+    return { entries, fetchedAt: now(), ...title, count: sourceCount };
   }
 
   async function ensureSourcePool(src, { force = false } = {}) {
@@ -196,18 +221,18 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
     const cached = pools.get(key);
     if (!force && cached?.entries && now() - cached.fetchedAt < POOL_TTL_MS) return cached;
     if (cached?.loading) return cached.loading;
-    setInfo({ kind: src.kind, loading: true, error: null, title: cached?.title || SOURCE_TITLES[src.kind] || 'Playlist' });
+    setInfo({ kind: src.kind, loading: true, ...NO_ERROR, ...titleOf(cached, src.kind) });
     const loading = buildSourcePool(src)
       .then((pool) => {
         pools.set(key, pool);
-        if (sourceKey(currentSource()) === key) setInfo({ kind: src.kind, title: pool.title, count: pool.count, loading: false, error: null });
+        if (sourceKey(currentSource()) === key) setInfo({ kind: src.kind, ...titleOf(pool, src.kind), count: pool.count, loading: false, ...NO_ERROR });
         return pool;
       })
       .catch((e) => {
         const stale = cached?.entries ? { ...cached, loading: null } : null;
         if (stale) pools.set(key, stale);
         else pools.delete(key);
-        if (sourceKey(currentSource()) === key) setInfo({ kind: src.kind, loading: false, error: e?.message || String(e) });
+        if (sourceKey(currentSource()) === key) setInfo({ kind: src.kind, loading: false, ...errorFields(e) });
         throw e;
       });
     pools.set(key, { ...(cached || {}), loading });
@@ -244,13 +269,13 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
     await cache?.load?.();
     const src = currentSource();
     if (src.kind === 'mood') {
-      setInfo({ kind: 'mood', title: SOURCE_TITLES.mood, loading: true, error: null });
+      setInfo({ kind: 'mood', ...genericTitle('mood'), loading: true, ...NO_ERROR });
       try {
         const entries = await moodSearch(target, journey);
         setInfo({ count: moodPool.size, loading: false });
         return withCachedAnalyses(rank(entries, target, { exclude, limit, mode: 'stick' }));
       } catch (e) {
-        setInfo({ loading: false, error: e?.message || String(e) });
+        setInfo({ loading: false, ...errorFields(e) });
         throw e;
       }
     }
@@ -333,10 +358,10 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
   async function refreshSource() {
     const src = currentSource();
     if (src.kind === 'mood') {
-      setInfo({ kind: 'mood', title: SOURCE_TITLES.mood, count: moodPool.size, loading: false, error: null });
+      setInfo({ kind: 'mood', ...genericTitle('mood'), count: moodPool.size, loading: false, ...NO_ERROR });
       return;
     }
-    setInfo({ kind: src.kind, title: SOURCE_TITLES[src.kind] || 'Playlist', count: 0 });
+    setInfo({ kind: src.kind, ...genericTitle(src.kind), count: 0 });
     await ensureSourcePool(src, { force: true });
   }
 
@@ -346,7 +371,7 @@ export function createYtmCatalog({ api, taste, cache, prelistener = null, getSou
     const pool = src.kind === 'mood' ? { entries: [...moodPool.values()] } : pools.get(key);
     const ids = (pool?.entries || []).filter((e) => e.origin === 'source').map((e) => e.item.videoId);
     const analysed = cache?.has ? ids.filter((id) => cache.has(id)).length : 0;
-    if (info.kind !== src.kind) return { kind: src.kind, title: pool?.title || SOURCE_TITLES[src.kind] || 'Playlist', count: ids.length, loading: Boolean(pool?.loading), error: null, analysed };
+    if (info.kind !== src.kind) return { kind: src.kind, ...titleOf(pool, src.kind), count: ids.length, loading: Boolean(pool?.loading), ...NO_ERROR, analysed };
     return { ...info, count: src.kind === 'mood' ? moodPool.size : info.count, analysed };
   }
 

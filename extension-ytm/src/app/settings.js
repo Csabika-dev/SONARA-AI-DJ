@@ -3,6 +3,7 @@
 
 import { defaultSound, clampSettings as clampSound } from '../../../src/audio/profiles.js';
 import { getMood } from '../../../src/engine/moods.js';
+import { t, normalizeLangPref } from '../i18n/index.js';
 
 export const SETTINGS_KEY = 'sonara.ytm.settings';
 export const SETTINGS_VERSION = 1;
@@ -33,7 +34,7 @@ export function defaultSettings() {
     text: '',
     ai: defaultAi(),
     taste: defaultTasteOptions(),
-    ui: { tab: 'mix' },
+    ui: { tab: 'mix', lang: 'auto' }, // lang: 'auto' (browser language) | 'en' | 'hu'
   };
 }
 
@@ -122,7 +123,7 @@ export function clampSettings(settings = {}) {
     text: str(s.text),
     ai: clampAi(s.ai),
     taste: clampTasteOptions(s.taste),
-    ui: { tab: TABS.includes(s.ui?.tab) ? s.ui.tab : d.ui.tab },
+    ui: { tab: TABS.includes(s.ui?.tab) ? s.ui.tab : d.ui.tab, lang: normalizeLangPref(s.ui?.lang) },
   };
 }
 
@@ -132,18 +133,18 @@ export function clampSettings(settings = {}) {
  */
 export function sourceFromLink(text, parseSourceUrl, current = defaultSource()) {
   const link = str(text, 500);
-  if (!link) return { error: 'Paste a playlist link first.' };
+  if (!link) return { error: t('link.empty') };
   let parsed = null;
   try { parsed = typeof parseSourceUrl === 'function' ? parseSourceUrl(link) : null; } catch { parsed = null; }
-  if (!parsed) return { error: "That doesn't look like a YouTube Music playlist link." };
+  if (!parsed) return { error: t('link.bad') };
   if (parsed.kind === 'liked') return { source: clampSource({ ...current, kind: 'liked', link }) };
   if (parsed.kind === 'video') {
-    return { error: 'That link is a single song. Paste a playlist or album link (it contains "list=").' };
+    return { error: t('link.song') };
   }
   if (parsed.kind === 'playlist' && isPlaylistId(parsed.id)) {
     return { source: clampSource({ ...current, kind: 'link', link, playlistId: parsed.id, playlistTitle: null }) };
   }
-  return { error: "That doesn't look like a YouTube Music playlist link." };
+  return { error: t('link.bad') };
 }
 
 export function loadSettings(storage) {

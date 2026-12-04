@@ -3,6 +3,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState } from 'react-native';
 import { createRemoteClient, isLongCommand, pair, throttle } from './client';
 import { loadPairing, savePairing, forgetToken } from './storage';
+import { t } from './i18n/index.js';
+import { hostText } from './i18n/host.js';
 
 const RemoteContext = createContext(null);
 
@@ -19,9 +21,11 @@ export function RemoteProvider({ children }) {
   const [toast, setToast] = useState(null); // { id, text, tone }
   const toastTimer = useRef(null);
 
+  // Command errors in acks come from the computer in English (CommandError.message keeps that raw text, e.g. for
+  // live.js isUnknownCommandError); known ones are shown in the phone's language.
   const notify = useCallback((text, tone = 'error') => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ id: Date.now(), text, tone });
+    setToast({ id: Date.now(), text: hostText(text), tone });
     toastTimer.current = setTimeout(() => setToast(null), 2800);
   }, []);
 
@@ -70,7 +74,7 @@ export function RemoteProvider({ children }) {
       client.send(cmd, args).catch((err) => {
         // A slow start/mood change/skip is not an error: the DJ is still working and the next state shows it.
         const stillWorking = err && err.kind === 'timeout' && isLongCommand(cmd);
-        notify(err && err.message ? err.message : 'Something went wrong.', stillWorking ? 'info' : 'error');
+        notify(err && err.message ? err.message : t('common.error'), stillWorking ? 'info' : 'error');
         throw err;
       }),
     [client, notify]

@@ -3,6 +3,7 @@
 // Settings has a "Show welcome guide" button to reopen it. Skippable, keyboard accessible and focus-trapped.
 
 import { h, setText, toast } from './dom.js';
+import { L, formatNumber, lm, t } from '../i18n/index.js';
 
 export const WELCOME_KEY = 'sonara.welcome';
 
@@ -17,9 +18,9 @@ export const LINKS = {
 };
 
 export const STEPS = [
-  { id: 'source', title: 'Where does your music come from?' },
-  { id: 'ai', title: 'Who plans the journey?' },
-  { id: 'phone', title: 'Control it from your phone' },
+  { id: 'source', title: 'Where does your music come from?', key: 'onb.step.source' },
+  { id: 'ai', title: 'Who plans the journey?', key: 'onb.step.ai' },
+  { id: 'phone', title: 'Control it from your phone', key: 'onb.step.phone' },
 ];
 
 // ---------------------------------------------------------------- pure helpers (tested in test/web-onboarding.test.js)
@@ -71,16 +72,17 @@ const isTimeout = (err) => err?.code === 'TIMEOUT' || /timed? ?out/i.test(String
 /** 0 -> 'no tracks yet', 1 -> '1 track', 1234 -> '1,234 tracks'. */
 export function trackCountText(n) {
   const v = Number(n);
-  if (!Number.isFinite(v) || v <= 0) return 'no tracks yet';
-  return `${Math.round(v).toLocaleString('en-US')} track${Math.round(v) === 1 ? '' : 's'}`;
+  if (!Number.isFinite(v) || v <= 0) return t('onb.noTracks');
+  const count = Math.round(v);
+  return t('onb.tracks', { count, n: formatNumber(count) });
 }
 
 /** The line about the detected music folder. */
 export function folderText(musicDir, tracks, scanning = false) {
-  if (!musicDir) return 'No music folder found yet. Enter the folder that holds your music files.';
-  if (Number(tracks) > 0) return `Found your music folder: ${musicDir} (${trackCountText(tracks)}).`;
-  if (scanning) return `Found your music folder: ${musicDir}. Scanning it now… this can take a few minutes for a big library.`;
-  return `Found a music folder: ${musicDir}, but it has no tracks SONARA can play yet. Choose another folder.`;
+  if (!musicDir) return t('onb.folder.none');
+  if (Number(tracks) > 0) return t('onb.folder.found', { dir: musicDir, tracks: trackCountText(tracks) });
+  if (scanning) return t('onb.folder.scanning', { dir: musicDir });
+  return t('onb.folder.empty', { dir: musicDir });
 }
 
 /** "123456" -> "123 456". */
@@ -93,8 +95,8 @@ export function formatPairCode(c) {
 export function lanAddressText(urls, port = '4870') {
   const list = Array.isArray(urls) ? urls.filter((u) => typeof u === 'string' && u) : [];
   return list.length
-    ? `Address: ${list.join('  or  ')}`
-    : `Address: this computer\u2019s network address, printed in the terminal where you ran npm start (for example http://192.168.1.20:${port}).`;
+    ? t('phone.address', { urls: list.join(t('phone.or')) })
+    : t('phone.addressUnknown', { port });
 }
 
 /**
@@ -149,77 +151,77 @@ export function createOnboarding({
 
   // ---- step 1: music source
   const choiceLocal = h('button.onb-choice', { type: 'button', 'aria-pressed': 'true', onclick: () => choose('local') },
-    h('span.onb-choice-title', {}, 'Your music'),
-    h('span.onb-choice-text', {}, 'Files on this computer (MP3, FLAC, WAV, OGG, M4A). Full mixing: beatmatching, EQ and effects.'));
+    h('span.onb-choice-title', {}, L('source.local')),
+    h('span.onb-choice-text', {}, L('onb.localText')));
   const choiceYt = h('button.onb-choice', { type: 'button', 'aria-pressed': 'false', onclick: () => choose('youtube') },
-    h('span.onb-choice-title', {}, 'YouTube Music'),
-    h('span.onb-choice-text', {}, 'Mix from YouTube Music with a free browser extension.'));
-  const detectedLine = h('p.onb-detected', { 'aria-live': 'polite' }, 'Looking for your music folder\u2026');
-  const folderInput = h('input.text-input', { id: 'onb-music-dir', type: 'text', spellcheck: false, autocomplete: 'off', placeholder: 'C:\\Users\\you\\Music' });
-  const folderBtn = h('button.btn-secondary', { type: 'submit' }, 'Use this folder');
+    h('span.onb-choice-title', {}, L('source.youtube')),
+    h('span.onb-choice-text', {}, L('onb.ytText')));
+  const detectedLine = h('p.onb-detected', { 'aria-live': 'polite' }, t('onb.lookingFolder'));
+  const folderInput = h('input.text-input', { id: 'onb-music-dir', type: 'text', spellcheck: false, autocomplete: 'off', placeholder: L('settings.folderPlaceholder') });
+  const folderBtn = h('button.btn-secondary', { type: 'submit' }, L('settings.useFolder'));
   const folderForm = h('form.inline-form', { onsubmit: saveFolder }, folderInput, folderBtn);
   const scanLine = h('p.hint.onb-scan', { role: 'status', 'aria-live': 'polite' });
   const localPanel = h('div.onb-panel', {},
     detectedLine,
-    h('label.hint', { for: 'onb-music-dir' }, 'Music folder (the full path, for example the Music folder in your user folder)'),
+    h('label.hint', { for: 'onb-music-dir' }, L('onb.folderLabel')),
     folderForm, scanLine);
-  const ytBtn = h('button.btn-secondary', { type: 'button', onclick: useYouTube }, 'Use YouTube Music (full mixing)');
+  const ytBtn = h('button.btn-secondary', { type: 'button', onclick: useYouTube }, L('onb.useCapture'));
   const ytPanel = h('div.onb-panel', {},
-    h('p', {}, 'In this app, choose ', h('strong', {}, 'YouTube Music (full mixing)'), ' as the source: SONARA mixes two YouTube Music tabs live, with beatmatching, EQ and effects. It needs Chrome and the ',
-      h('strong', {}, 'SONARA Capture'), ' browser extension, loaded once from the project\u2019s extension folder.'),
-    h('p.hint', {}, 'Prefer no server at all? ', h('strong', {}, 'SONARA for YouTube Music'), ' is a separate extension that DJs right inside music.youtube.com.'),
-    h('div.button-row.onb-actions', {}, ytBtn, link(LINKS.youtube, 'Open the setup guide')));
+    h('p', {}, L('onb.yt1'), h('strong', {}, L('source.capture')), L('onb.yt2'),
+      h('strong', {}, 'SONARA Capture'), L('onb.yt3')),
+    h('p.hint', {}, L('onb.yt4'), h('strong', {}, 'SONARA for YouTube Music'), L('onb.yt5')),
+    h('div.button-row.onb-actions', {}, ytBtn, link(LINKS.youtube, L('onb.setupGuide'))));
   show(ytPanel, false);
   const stepSource = h('section.onb-step', { 'aria-labelledby': 'onb-title-0' },
-    h('h2#onb-title-0.onb-title', { tabindex: '-1' }, STEPS[0].title),
-    h('div.onb-choices', { role: 'group', 'aria-label': 'Music source' }, choiceLocal, choiceYt),
+    h('h2#onb-title-0.onb-title', { tabindex: '-1' }, L(STEPS[0].key)),
+    h('div.onb-choices', { role: 'group', 'aria-label': L('start.source') }, choiceLocal, choiceYt),
     localPanel, ytPanel);
 
   // ---- step 2: AI planner
-  const aiSettingsBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => openSettings('ai-provider') }, 'Open AI settings');
+  const aiSettingsBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => openSettings('ai-provider') }, L('onb.openAi'));
   const stepAi = h('section.onb-step', { 'aria-labelledby': 'onb-title-1' },
-    h('h2#onb-title-1.onb-title', { tabindex: '-1' }, STEPS[1].title),
-    h('p.hint.onb-lead', {}, 'Pick a mood or describe a vibe, and a planner turns it into an energy curve for the whole set. You can change this any time in Settings.'),
+    h('h2#onb-title-1.onb-title', { tabindex: '-1' }, L(STEPS[1].key)),
+    h('p.hint.onb-lead', {}, L('onb.aiLead')),
     h('ul.onb-options', {},
       h('li.onb-option', {},
-        h('span.onb-option-title', {}, 'Built-in'),
-        h('p', {}, 'Works right away, no setup and no account. Plans every preset mood.')),
+        h('span.onb-option-title', {}, L('onb.builtin')),
+        h('p', {}, L('onb.builtinText'))),
       h('li.onb-option', {},
-        h('span.onb-option-title', {}, 'Free local AI'),
-        h('p', {}, 'Ollama or LM Studio on this computer: free and private. Describe any vibe in your own words.'),
-        h('div.button-row.onb-actions', {}, aiSettingsBtn, link(LINKS.localAi, 'How to set it up'))),
+        h('span.onb-option-title', {}, L('onb.localAi')),
+        h('p', {}, L('onb.localAiText')),
+        h('div.button-row.onb-actions', {}, aiSettingsBtn, link(LINKS.localAi, L('onb.howTo')))),
       h('li.onb-option', {},
-        h('span.onb-option-title', {}, 'Claude app'),
-        h('p', {}, 'Use Claude Desktop or Claude Code? Let Claude DJ through MCP with your normal subscription, no API key.'),
-        h('div.button-row.onb-actions', {}, link(LINKS.claudeApp, 'Connect the Claude app')))));
+        h('span.onb-option-title', {}, L('onb.claudeApp')),
+        h('p', {}, L('onb.claudeAppText')),
+        h('div.button-row.onb-actions', {}, link(LINKS.claudeApp, L('onb.connectClaude'))))));
   if (!services.openSettings) show(aiSettingsBtn, false);
 
   // ---- step 3: phone remote
   const lanLine = h('p.hint.onb-lan', {}, lanAddressText([], pairPort));
-  const code = h('p.pair-code.onb-code', { 'aria-live': 'polite', 'aria-label': 'Pairing code' }, '······');
+  const code = h('p.pair-code.onb-code', { 'aria-live': 'polite', 'aria-label': L('phone.code') }, '······');
   const stepPhone = h('section.onb-step', { 'aria-labelledby': 'onb-title-2' },
-    h('h2#onb-title-2.onb-title', { tabindex: '-1' }, STEPS[2].title),
+    h('h2#onb-title-2.onb-title', { tabindex: '-1' }, L(STEPS[2].key)),
     h('ol.steps', {},
-      h('li', {}, 'Install the SONARA Remote app on your Android phone: ', link(LINKS.apk, 'download the APK'), '.'),
-      h('li', {}, 'Connect the phone to the same Wi-Fi as this computer.'),
-      h('li', {}, 'In the app, enter this address and the pairing code below.')),
+      h('li', {}, L('onb.phone1'), link(LINKS.apk, L('onb.apk')), '.'),
+      h('li', {}, L('phone.step2')),
+      h('li', {}, L('onb.phone3'))),
     lanLine, code,
-    h('p.hint', {}, 'The code is also in Settings, under Phone remote.'));
+    h('p.hint', {}, L('onb.codeInSettings')));
 
   const stepEls = [stepSource, stepAi, stepPhone];
 
   // ---- frame
   const progress = h('span#onb-progress.onb-progress', { 'aria-live': 'polite' });
   const dots = h('ol.onb-dots', { 'aria-hidden': 'true' }, ...STEPS.map(() => h('li')));
-  const skipBtn = h('button.btn-ghost.onb-skip', { type: 'button', onclick: () => finish('skip') }, 'Skip');
-  const backBtn = h('button.btn-secondary.onb-back', { type: 'button', onclick: () => go(step - 1) }, 'Back');
-  const nextBtn = h('button.onb-next', { type: 'button', onclick: () => (step < STEPS.length - 1 ? go(step + 1) : finish('done')) }, 'Next');
-  const closeBtn = h('button.btn-icon', { type: 'button', 'aria-label': 'Close the welcome guide', onclick: () => finish('skip') }, '\u00d7');
+  const skipBtn = h('button.btn-ghost.onb-skip', { type: 'button', onclick: () => finish('skip') }, L('onb.skip'));
+  const backBtn = h('button.btn-secondary.onb-back', { type: 'button', onclick: () => go(step - 1) }, L('onb.back'));
+  const nextBtn = h('button.onb-next', { type: 'button', onclick: () => (step < STEPS.length - 1 ? go(step + 1) : finish('done')) }, t('onb.next'));
+  const closeBtn = h('button.btn-icon', { type: 'button', 'aria-label': L('onb.close'), onclick: () => finish('skip') }, '\u00d7');
 
   const el = h('dialog.onboarding', { 'aria-labelledby': 'onb-heading', 'aria-describedby': 'onb-progress' },
     h('header.onb-head', {},
       h('div', {},
-        h('p#onb-heading.onb-eyebrow', {}, 'Welcome to SONARA'),
+        h('p#onb-heading.onb-eyebrow', {}, L('onb.welcome')),
         h('div.onb-meta', {}, dots, progress)),
       closeBtn),
     h('div.onb-body', {}, ...stepEls),
@@ -238,12 +240,12 @@ export function createOnboarding({
 
   function render() {
     stepEls.forEach((s, i) => show(s, i === step));
-    setText(progress, `Step ${step + 1} of ${STEPS.length}`);
+    setText(progress, t('onb.progress', { n: step + 1, total: STEPS.length }));
     [...dots.children].forEach((d, i) => {
       d.className = i === step ? 'is-current' : i < step ? 'is-done' : '';
     });
     show(backBtn, step > 0);
-    setText(nextBtn, step === STEPS.length - 1 ? 'Start mixing' : 'Next');
+    setText(nextBtn, step === STEPS.length - 1 ? t('onb.startMixing') : t('onb.next'));
     el.dataset.step = STEPS[step].id;
   }
 
@@ -279,7 +281,7 @@ export function createOnboarding({
         });
       }
     } catch {
-      setText(detectedLine, 'Couldn\u2019t reach the SONARA server. Is npm start still running?');
+      setText(detectedLine, t('onb.serverUnreachable'));
     }
   }
 
@@ -306,22 +308,22 @@ export function createOnboarding({
 
   async function reportScan(dir, tracks) {
     setText(scanLine, tracks > 0
-      ? `Scanned: ${trackCountText(tracks)} in ${dir}. SONARA analyses them in the background (tempo, key, phrases).`
-      : `Scanned ${dir}: no tracks SONARA can play were found there. Try another folder.`);
+      ? t('onb.scanned', { tracks: trackCountText(tracks), dir })
+      : t('onb.scannedEmpty', { dir }));
     setText(detectedLine, folderText(dir, tracks));
     if (tracks > 0 && services.getSource?.() !== 'local') await services.setSource?.('local');
   }
 
   /** The server is (still) scanning `path`: wait for it instead of starting another scan or reporting a timeout. */
   async function finishAfterScan(path) {
-    setText(scanLine, 'Scanning\u2026 this can take a few minutes for a big library.');
+    setText(scanLine, t('onb.scanning'));
     const done = await waitForScan();
     if (!done) {
-      setText(scanLine, 'Still scanning. The track count shows in Settings when it is done.');
+      setText(scanLine, t('onb.stillScanning'));
       return;
     }
     if (done.musicDir && !samePath(done.musicDir, path)) {
-      setText(scanLine, `Couldn\u2019t confirm that folder: the server still uses ${done.musicDir}. Check it in Settings.`);
+      setText(scanLine, t('onb.notConfirmed', { dir: done.musicDir }));
       setText(detectedLine, folderText(done.musicDir, done.tracks));
       return;
     }
@@ -344,7 +346,7 @@ export function createOnboarding({
   async function saveFolder(e) {
     e?.preventDefault?.();
     const path = folderInput.value.trim();
-    if (!path) { setText(scanLine, 'Enter a folder path first.'); folderInput.focus(); return; }
+    if (!path) { setText(scanLine, t('onb.enterFolder')); folderInput.focus(); return; }
     if (!services.setMusicDir) return;
     folderBtn.disabled = true;
     try {
@@ -353,7 +355,7 @@ export function createOnboarding({
         await finishAfterScan(path);
         return;
       }
-      setText(scanLine, 'Scanning the folder\u2026 this can take a few minutes for a big library.');
+      setText(scanLine, t('onb.scanningFolder'));
       let res;
       try {
         res = await services.setMusicDir(path);
@@ -366,19 +368,19 @@ export function createOnboarding({
       if (!Number.isFinite(tracks)) tracks = Number(services.libraryProgress?.()?.total) || 0;
       await reportScan(res?.musicDir || path, tracks);
     } catch (err) {
-      setText(scanLine, `Couldn\u2019t use that folder: ${err?.message || err}`);
+      setText(scanLine, t('onb.folderFailed', { error: lm(String(err?.message || err)) }));
     } finally { folderBtn.disabled = false; }
   }
 
   async function useYouTube() {
     try {
       await services.setSource?.('youtube-capture');
-      if (services.getSource?.() === 'youtube-capture') toast('Source: YouTube Music (full mixing). The setup checklist is on the Moods page.');
-    } catch (err) { toast(`Couldn\u2019t switch source: ${err?.message || err}`, { error: true }); }
+      if (services.getSource?.() === 'youtube-capture') toast(t('onb.captureChosen'));
+    } catch (err) { toast(t('onb.switchFailed', { error: lm(String(err?.message || err)) }), { error: true }); }
   }
 
   function openSettings(focusId) {
-    try { services.openSettings?.(focusId); } catch (err) { toast(`Couldn\u2019t open Settings: ${err?.message || err}`, { error: true }); }
+    try { services.openSettings?.(focusId); } catch (err) { toast(t('onb.settingsFailed', { error: String(err?.message || err) }), { error: true }); }
   }
 
   function open({ step: at = 0 } = {}) {
@@ -396,7 +398,7 @@ export function createOnboarding({
   function finish(how) {
     markDismissed(storage);
     close();
-    if (how === 'done') toast('All set. Pick a mood and press START.');
+    if (how === 'done') toast(t('onb.allSet'));
   }
 
   /** Boot: opens the guide when shouldShowWelcome() says so. -> Promise<boolean> (shown?) */
@@ -431,10 +433,10 @@ export function mountWelcomeButton(settingsEl, onOpen) {
   if (!body) return null;
   const existing = body.querySelector?.('.onb-reopen');
   if (existing) return existing;
-  const btn = h('button.btn-secondary.onb-reopen', { type: 'button', onclick: () => onOpen?.() }, 'Show welcome guide');
+  const btn = h('button.btn-secondary.onb-reopen', { type: 'button', onclick: () => onOpen?.() }, L('onb.showGuide'));
   body.append(h('section.settings-block.onb-settings-block', {},
-    h('h3.section-title', {}, 'Welcome guide'),
-    h('p.hint', {}, 'The short tour from the first start: music source, AI planner and phone remote.'),
+    h('h3.section-title', {}, L('onb.guideTitle')),
+    h('p.hint', {}, L('onb.guideHint')),
     btn));
   return btn;
 }

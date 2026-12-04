@@ -1,6 +1,8 @@
 // Pure formatting helpers for the SONARA panel: plain-language strings, tempo %, clock times, captions,
 // mood tile tints and keyboard shortcut matching. No DOM.
 
+import { t, hasKey, errorText, localizeTransition } from '../i18n/index.js';
+
 const MINUS = '−';
 
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -39,9 +41,7 @@ export function pctText(fraction) {
   return `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)} %`;
 }
 
-const STYLE_LABELS = {
-  blend: 'Smooth blend', bassSwap: 'Bass swap', filter: 'Filter sweep', echoOut: 'Echo out', cut: 'Cut', crossfade: 'Crossfade',
-};
+const STYLES = new Set(['blend', 'bassSwap', 'filter', 'echoOut', 'cut', 'crossfade']);
 
 /**
  * The "Up next" sentence: "Smooth blend into Strobe in 0:42". `transition` is DJState.transition
@@ -50,14 +50,15 @@ const STYLE_LABELS = {
 export function transitionLine(transition, nextTrack, { running = true } = {}) {
   if (!transition) {
     if (!running) return '';
-    return nextTrack?.title ? `Next: ${nextTrack.title}` : 'Choosing the next track';
+    return nextTrack?.title ? t('transition.next', { title: nextTrack.title }) : t('transition.choosing');
   }
-  const title = nextTrack?.title || 'the next track';
-  const label = transition.label || `${STYLE_LABELS[transition.style] || 'Mix'} into ${title}`;
+  const title = nextTrack?.title || t('transition.theNext');
+  const style = t(`transition.style.${STYLES.has(transition.style) ? transition.style : 'mix'}`);
+  const label = transition.label ? localizeTransition(transition.label) : t('transition.into', { style, title });
   const secs = transition.inSeconds;
   if (!finite(secs)) return label;
-  if (secs <= 0.5) return `${label} now`;
-  return `${label} in ${clock(Math.ceil(secs))}`;
+  if (secs <= 0.5) return t('transition.now', { label });
+  return t('transition.in', { label, time: clock(Math.ceil(secs)) });
 }
 
 /**
@@ -66,38 +67,53 @@ export function transitionLine(transition, nextTrack, { running = true } = {}) {
  * Returns { role, title, detail } with plain strings.
  */
 export function deckCaption(d = {}) {
-  let role = 'IDLE';
-  if (d.blocked) role = 'TAP TO CONNECT';
-  else if (d.ad) role = 'AD';
-  else if (d.analysing) role = 'Analysing ×2';
-  else if (d.live) role = 'LIVE';
-  else if (d.next) role = 'NEXT';
-  const title = d.title ? (d.artist ? `${d.title} · ${d.artist}` : d.title) : role === 'IDLE' ? 'Empty' : '';
+  // `kind` is language-independent (CSS classes key on it); `role` is the visible, translated text.
+  let kind = 'idle';
+  if (d.blocked) kind = 'connect';
+  else if (d.ad) kind = 'ad';
+  else if (d.analysing) kind = 'analysing';
+  else if (d.live) kind = 'live';
+  else if (d.next) kind = 'next';
+  const role = t(`deck.role.${kind}`);
+  const title = d.title ? (d.artist ? `${d.title} · ${d.artist}` : d.title) : kind === 'idle' ? t('deck.empty') : '';
   let detail;
   if (d.analysing) {
-    detail = `Listening at double speed, ${pctText(d.progress || 0)}`;
+    detail = t('deck.listening', { pct: pctText(d.progress || 0) });
   } else {
     const parts = [bpmText(d.bpm, d.estimated), keyText(d.key)];
     if (d.title && finite(d.rate) && d.rate > 0) parts.push(tempoPct(d.rate));
     detail = parts.filter(Boolean).join(' · ');
   }
-  return { role, title, detail };
+  return { role, kind, title, detail };
 }
 
-const KIND_NAMES = {
-  mood: 'Mood search', playlist: 'Your playlist', liked: 'Liked songs', link: 'Pasted playlist', artists: 'Artists you like',
-};
+const KINDS = new Set(['mood', 'playlist', 'liked', 'link', 'artists']);
+
+// The catalog's generic English titles (src/catalog/catalog.js): never shown as names, the kind is translated instead.
+const GENERIC_TITLES = new Set(['Mood search', 'Liked songs', 'Artists I like', 'Playlist', 'Song radio']);
+
+/** The source's display name: a translated titleKey, a real name (playlist, artists), or the translated kind. */
+function sourceName(info) {
+  if (typeof info.titleKey === 'string' && hasKey(info.titleKey, 'en')) return t(info.titleKey, info.titleVars || undefined);
+  if (typeof info.title === 'string' && info.title && !GENERIC_TITLES.has(info.title)) return info.title;
+  return KINDS.has(info.kind) ? t(`source.kind.${info.kind}`) : t('source.yours');
+}
 
 /** "Running Mix, 87 songs, 31 analysed". info = catalog.sourceInfo() (+ optional analysed). */
 export function sourceSummary(info) {
-  if (!info) return 'No source chosen yet';
-  const name = info.title || KIND_NAMES[info.kind] || 'Your source';
-  if (info.error) return `Couldn't load ${name}: ${typeof info.error === 'string' ? info.error : info.error.message || 'unknown error'}`;
-  if (info.loading) return `Loading ${name}…`;
-  if (info.kind === 'mood' && !finite(info.count)) return `${name}: songs are found for the mood as the mix goes`;
+  if (!info) return t('source.none');
+  const name = sourceName(info);
+  if (info.error) {
+    const error = typeof info.error === 'string'
+      ? errorText({ message: info.error, i18nKey: info.errorKey, code: info.errorCode })
+      : errorText(info.error);
+    return t('source.error', { name, error });
+  }
+  if (info.loading) return t('source.loading', { name });
+  if (info.kind === 'mood' && !finite(info.count)) return t('source.moodLive', { name });
   const parts = [name];
-  if (finite(info.count)) parts.push(`${info.count} ${info.count === 1 ? 'song' : 'songs'}`);
-  if (finite(info.analysed)) parts.push(`${info.analysed} analysed`);
+  if (finite(info.count)) parts.push(t('source.songs', { count: info.count }));
+  if (finite(info.analysed)) parts.push(t('source.analysed', { count: info.analysed }));
   return parts.join(', ');
 }
 
@@ -105,20 +121,20 @@ export function sourceSummary(info) {
 export function learnedText(counts) {
   const c = counts || {};
   const parts = [];
-  if (c.liked > 0) parts.push(`${c.liked} liked`);
-  if (c.disliked > 0) parts.push(`${c.disliked} disliked`);
-  if (c.banned > 0) parts.push(`${c.banned} never play`);
-  return parts.length ? parts.join(' · ') : 'Nothing yet: use Like, Dislike and Never play in the Mix tab.';
+  if (c.liked > 0) parts.push(t('learned.liked', { count: c.liked }));
+  if (c.disliked > 0) parts.push(t('learned.disliked', { count: c.disliked }));
+  if (c.banned > 0) parts.push(t('learned.banned', { count: c.banned }));
+  return parts.length ? parts.join(' · ') : t('learned.none');
 }
 
 /** Slider value 0..1 → plain word. */
 export function intensityLabel(v) {
-  if (!finite(v)) return 'As planned';
-  if (v < 0.2) return 'Chill';
-  if (v < 0.4) return 'Relaxed';
-  if (v <= 0.6) return 'As planned';
-  if (v <= 0.8) return 'Lifted';
-  return 'Peak';
+  if (!finite(v)) return t('intensity.planned');
+  if (v < 0.2) return t('intensity.chill');
+  if (v < 0.4) return t('intensity.relaxed');
+  if (v <= 0.6) return t('intensity.planned');
+  if (v <= 0.8) return t('intensity.lifted');
+  return t('intensity.peak');
 }
 
 function parseHex(hex) {
@@ -196,21 +212,22 @@ export function matchShortcut(e, { typing = false, panelOpen = false, panelFocus
 export function aheadText(a) {
   const phase = a?.phase;
   const f = finite(a?.fraction) ? Math.min(1, Math.max(0, a.fraction)) : 0;
-  const name = a?.title ? ` to "${a.title}"` : '';
+  const title = a?.title || '';
   const facts = (estimated) => [bpmText(a?.bpm, estimated), keyText(a?.key)].filter(Boolean).join(' · ');
   switch (phase) {
-    case 'listening': return { text: `Listening ahead${name} · ${pctText(f)}`, fraction: f, busy: true };
-    case 'analysing': return { text: `Listening ahead${name} · working out the beat and key`, fraction: 1, busy: true };
+    case 'listening':
+      return { text: t(title ? 'ahead.listeningTo' : 'ahead.listening', { title, pct: pctText(f) }), fraction: f, busy: true };
+    case 'analysing': return { text: t(title ? 'ahead.analysingTo' : 'ahead.analysing', { title }), fraction: 1, busy: true };
     case 'ready': {
       const s = facts(false);
-      return { text: s ? `Ready: ${s}${a.partial ? ' (partly listened)' : ''}` : 'Ready', fraction: 1, busy: false };
+      return { text: s ? t(a.partial ? 'ahead.readyPartial' : 'ahead.ready', { facts: s }) : t('ahead.readyBare'), fraction: 1, busy: false };
     }
     case 'estimated': {
       const s = facts(true);
-      return { text: s ? `Estimated: ${s}` : 'Estimated (not listened ahead)', fraction: null, busy: false };
+      return { text: s ? t('ahead.estimated', { facts: s }) : t('ahead.estimatedBare'), fraction: null, busy: false };
     }
-    case 'live': return { text: `Listening to the end of this track · ${pctText(f)}`, fraction: f, busy: true };
-    case 'choosing': return { text: 'Choosing the next track', fraction: null, busy: true };
+    case 'live': return { text: t('ahead.live', { pct: pctText(f) }), fraction: f, busy: true };
+    case 'choosing': return { text: t('ahead.choosing'), fraction: null, busy: true };
     default: return { text: '', fraction: null, busy: false };
   }
 }

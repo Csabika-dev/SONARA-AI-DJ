@@ -1,8 +1,10 @@
 // Sound tab: bass/mid/treble, bass boost, the six effects and volume. Applied identically to both decks.
 // Disabled with a one-line reason when the decks run in safe mode (no Web Audio graph: eq:false).
+// The footer holds the keyboard shortcuts and the language switch (EN / HU, remembered in the settings).
 
-import { setText, setProp } from './h.js';
+import { setText, setProp, setAttr, setClass } from './h.js';
 import { SHORTCUTS, PANEL_SHORTCUTS } from './format.js';
+import { t, tr, getLang, LANGS } from '../i18n/index.js';
 
 export const FX = [
   { name: 'reverb', label: 'Reverb', what: 'Adds space' },
@@ -33,45 +35,58 @@ export function createSoundTab(b, { dispatch, isFocused = () => false }) {
 
   const eq = {};
   const sendEq = () => dispatch('setEq', { bass: Number(eq.bass.input.value), mid: Number(eq.mid.input.value), treble: Number(eq.treble.input.value) });
-  for (const [k, label] of [['bass', 'Bass'], ['mid', 'Mid'], ['treble', 'Treble']]) {
-    eq[k] = slider(label, { min: -12, max: 12, step: 1, fmt: dbText, onInput: sendEq });
+  for (const k of ['bass', 'mid', 'treble']) {
+    eq[k] = slider(tr(`sound.${k}`), { min: -12, max: 12, step: 1, fmt: dbText, onInput: sendEq });
     controls.push(eq[k].input);
   }
 
-  const boostToggle = h('input', { type: 'checkbox', 'aria-label': 'Bass boost', onChange: () => sendBoost() });
-  const boost = slider('Bass boost amount', { min: 0, max: 100, step: 1, fmt: (v) => pct(v / 100), onInput: () => sendBoost() });
+  const boostToggle = h('input', { type: 'checkbox', 'aria-label': tr('sound.boost'), onChange: () => sendBoost() });
+  const boost = slider(tr('sound.boostAmount'), { min: 0, max: 100, step: 1, fmt: (v) => pct(v / 100), onInput: () => sendBoost() });
   const sendBoost = () => dispatch('setBassBoost', { enabled: Boolean(boostToggle.checked), amount: Number(boost.input.value) / 100 });
   controls.push(boostToggle, boost.input);
 
   const fx = {};
   const fxRows = FX.map((f) => {
-    const toggle = h('input', { type: 'checkbox', 'aria-label': f.label, onChange: () => sendFx(f.name) });
+    const toggle = h('input', { type: 'checkbox', 'aria-label': tr(`fx.${f.name}`), onChange: () => sendFx(f.name) });
     const amount = h('input', {
-      type: 'range', min: '0', max: '100', step: '1', 'aria-label': `${f.label} amount`, onInput: () => sendFx(f.name),
+      type: 'range', min: '0', max: '100', step: '1', 'aria-label': tr('sound.fxAmount', () => ({ fx: t(`fx.${f.name}`) })), onInput: () => sendFx(f.name),
     });
     fx[f.name] = { toggle, amount };
     controls.push(toggle, amount);
-    return [h('label', { class: 'row', title: f.what }, toggle, h('span', null, f.label)), amount];
+    return [h('label', { class: 'row', title: tr(`fxWhat.${f.name}`) }, toggle, h('span', null, tr(`fx.${f.name}`))), amount];
   });
   const sendFx = (name) => dispatch('setFx', { name, enabled: Boolean(fx[name].toggle.checked), amount: Number(fx[name].amount.value) / 100 });
 
-  const volume = slider('Volume', { min: 0, max: 100, step: 1, fmt: (v) => pct(v / 100), onInput: (v) => dispatch('setVolume', { value: v / 100 }) });
+  const volume = slider(tr('sound.volume'), { min: 0, max: 100, step: 1, fmt: (v) => pct(v / 100), onInput: (v) => dispatch('setVolume', { value: v / 100 }) });
 
   const notice = h('div', { class: 'notice', hidden: true }, '');
 
+  // Language switch: EN / HU. 'auto' (the default) follows the browser language until one is picked.
+  const langButtons = {};
+  for (const lang of LANGS) {
+    langButtons[lang] = h('button', {
+      class: 'btn', type: 'button', lang, 'aria-pressed': 'false', 'aria-label': t(`lang.${lang}`), title: t(`lang.${lang}`), dataset: { lang },
+      onClick: () => dispatch('setLang', { lang }),
+    }, lang.toUpperCase());
+  }
+  const langHint = h('div', { class: 'hint' }, '');
+
   const el = h('div', { class: 'view', dataset: { view: 'sound' }, hidden: true },
     notice,
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Tone'), eq.bass.el, eq.mid.el, eq.treble.el),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Bass boost'),
-      h('label', { class: 'row', style: { 'margin-bottom': '8px' } }, boostToggle, h('span', null, 'Boost the low end')), boost.el),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Effects'), h('div', { class: 'fx' }, fxRows)),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Output'), volume.el,
-      h('div', { class: 'hint' }, 'Each deck is limited below full scale, so the mix never clips.')),
-    h('div', { class: 'section keys' }, h('div', { class: 'label' }, 'Keyboard'),
-      SHORTCUTS.map((s) => h('div', null, h('kbd', null, s.label), ` ${s.what}`)),
-      h('div', null, h('kbd', null, 'Esc'), ' Close the panel'),
-      h('div', { class: 'hint' }, 'While the panel has focus (click in it first):'),
-      PANEL_SHORTCUTS.map((s) => h('div', null, h('kbd', null, s.label), ` ${s.what}`))),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('sound.tone')), eq.bass.el, eq.mid.el, eq.treble.el),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('sound.boost')),
+      h('label', { class: 'row', style: { 'margin-bottom': '8px' } }, boostToggle, h('span', null, tr('sound.boostToggle'))), boost.el),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('sound.effects')), h('div', { class: 'fx' }, fxRows)),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('sound.output')), volume.el,
+      h('div', { class: 'hint' }, tr('sound.noClip'))),
+    h('div', { class: 'section keys' }, h('div', { class: 'label' }, tr('keys.label')),
+      SHORTCUTS.map((s) => h('div', null, h('kbd', null, s.label), ' ', tr(`keys.global.${s.cmd}`))),
+      h('div', null, h('kbd', null, 'Esc'), ' ', tr('keys.esc')),
+      h('div', { class: 'hint' }, tr('keys.focusHint')),
+      PANEL_SHORTCUTS.map((s) => h('div', null, h('kbd', null, s.label), ' ', tr(`keys.panel.${s.cmd}`)))),
+    h('div', { class: 'section lang' }, h('div', { class: 'label' }, tr('lang.label')),
+      h('div', { class: 'seg', role: 'group', 'aria-label': tr('lang.label') },LANGS.map((l) => langButtons[l])),
+      langHint),
   );
 
   function setRange(input, value) {
@@ -80,12 +95,24 @@ export function createSoundTab(b, { dispatch, isFocused = () => false }) {
     if (input.value !== v) input.value = v;
   }
 
+  function renderLang(pref) {
+    const current = getLang();
+    for (const [lang, btn] of Object.entries(langButtons)) {
+      setAttr(btn, 'aria-pressed', lang === current ? 'true' : 'false');
+      setClass(btn, 'on', lang === current);
+    }
+    setText(langHint, pref === 'en' || pref === 'hu' ? t('lang.picked') : t('lang.auto'));
+  }
+
+  let lastPref = 'auto';
   function update(s) {
+    lastPref = s.langPref || lastPref;
+    renderLang(lastPref);
     sound = s.sound || sound;
     const caps = s.capabilities || {};
     const safe = caps.eq === false;
     notice.hidden = !safe;
-    setText(notice, safe ? 'Tone and effects are off: this browser would not let SONARA process the deck audio, so it mixes with volume only. Volume still works.' : '');
+    setText(notice, safe ? t('sound.safeMode') : '');
     for (const c of controls) setProp(c, 'disabled', safe);
     if (!sound) return;
     for (const k of ['bass', 'mid', 'treble']) {
@@ -107,5 +134,7 @@ export function createSoundTab(b, { dispatch, isFocused = () => false }) {
     setText(volume.val, pct(vol / 100));
   }
 
-  return { el, update, eq, boostToggle, boost, fx, volume, notice };
+  function relocalize() { renderLang(lastPref); }
+
+  return { el, update, relocalize, eq, boostToggle, boost, fx, volume, notice, langButtons, langHint };
 }

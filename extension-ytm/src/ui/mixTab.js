@@ -7,6 +7,7 @@ import { setText, setAttr, setClass, setProp } from './h.js';
 import { clock, bpmText, keyText, tempoPct, transitionLine, intensityLabel, moodTint, pctText, aheadText } from './format.js';
 import { createAiSection, aiSummary } from './aiSection.js';
 import { createSaveSetSection } from './saveSet.js';
+import { t, tr, moodLabel, moodDescription, localizeStatus } from '../i18n/index.js';
 
 /** `request(cmd, args)` resolves the command's result (Save set needs it); `dispatch` fires and forgets. */
 export function createMixTab(b, { dispatch, isFocused = () => false, request = null, clipboard = null }) {
@@ -14,12 +15,12 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
   const tiles = new Map();
 
   const customInput = h('input', {
-    class: 'input grow', type: 'text', placeholder: 'e.g. start mellow, build into melodic techno', maxlength: '300',
-    'aria-label': 'Describe a vibe',
+    class: 'input grow', type: 'text', placeholder: tr('mix.vibePlaceholder'), maxlength: '300',
+    'aria-label': tr('mix.vibeAria'),
     onKeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); useCustom(); } },
   });
   const customBox = h('div', { class: 'custom', hidden: true },
-    h('div', { class: 'row' }, customInput, h('button', { class: 'btn', type: 'button', onClick: () => useCustom() }, 'Use this vibe')));
+    h('div', { class: 'row' }, customInput, h('button', { class: 'btn', type: 'button', onClick: () => useCustom() }, tr('mix.useVibe'))));
 
   function useCustom() {
     const text = customInput.value.trim();
@@ -27,10 +28,10 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     dispatch('setMood', { mood: 'custom', text });
   }
 
-  const grid = h('div', { class: 'moods', role: 'group', 'aria-label': 'Moods' }, MOODS.map((m) => {
+  const grid = h('div', { class: 'moods', role: 'group', 'aria-label': tr('mix.moodsAria') }, MOODS.map((m) => {
     const tint = moodTint(m.color);
     const tile = h('button', {
-      class: 'mood', type: 'button', title: m.description, 'aria-pressed': 'false', dataset: { mood: m.id },
+      class: 'mood', type: 'button', title: m.description,'aria-pressed': 'false', dataset: { mood: m.id },
       style: { background: `linear-gradient(160deg, ${tint.edge}, ${tint.bg} 70%)` },
       onClick: () => {
         if (m.id === 'custom') {
@@ -41,30 +42,41 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
         customBox.hidden = true;
         dispatch('setMood', { mood: m.id });
       },
-    }, m.id === 'custom' ? 'Describe a vibe' : m.label);
+    }, m.id === 'custom' ? tr('mix.describeTile') : m.label);
     tiles.set(m.id, tile);
     return tile;
   }));
 
-  const startBtn = h('button', { class: 'btn primary big', type: 'button', onClick: () => dispatch(lastRunning ? 'stop' : 'start', {}) }, 'Start mix');
-  const pauseBtn = h('button', { class: 'btn', type: 'button', disabled: true, onClick: () => dispatch(lastPaused ? 'resume' : 'pause', {}) }, 'Pause');
-  const skipBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Skip (N, or Alt+Shift+N)', onClick: () => dispatch('skip', {}) }, 'Skip');
-  const likeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'More like this (L, or Alt+Shift+L)', 'aria-pressed': 'false', onClick: () => dispatch('like', {}) }, 'Like');
-  const dislikeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Not this one: skips it and plays less like it (D)', onClick: () => dispatch('dislike', {}) }, 'Dislike');
-  const banBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Never play this track again: skips it now (X)', onClick: () => dispatch('ban', {}) }, 'Never play');
+  /** Mood tiles: translated name and description (moods without a translation keep the engine's English). */
+  function renderTiles() {
+    for (const m of MOODS) {
+      const tile = tiles.get(m.id);
+      if (!tile) continue;
+      setAttr(tile, 'title', moodDescription(m));
+      if (m.id !== 'custom') setText(tile, moodLabel(m));
+    }
+  }
+  renderTiles();
+
+  const startBtn = h('button', { class: 'btn primary big', type: 'button', onClick: () => dispatch(lastRunning ? 'stop' : 'start', {}) }, t('mix.start'));
+  const pauseBtn = h('button', { class: 'btn', type: 'button', disabled: true, onClick: () => dispatch(lastPaused ? 'resume' : 'pause', {}) }, t('mix.pause'));
+  const skipBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: tr('mix.skipTitle'), onClick: () => dispatch('skip', {}) }, tr('mix.skip'));
+  const likeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: tr('mix.likeTitle'), 'aria-pressed': 'false', onClick: () => dispatch('like', {}) }, t('mix.like'));
+  const dislikeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: tr('mix.dislikeTitle'), onClick: () => dispatch('dislike', {}) }, tr('mix.dislike'));
+  const banBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: tr('mix.banTitle'), onClick: () => dispatch('ban', {}) }, tr('mix.ban'));
   const undoText = h('span', { class: 'grow muted' }, '');
-  const undoBtn = h('button', { class: 'btn', type: 'button', onClick: () => dispatch('unban', {}) }, 'Undo');
+  const undoBtn = h('button', { class: 'btn', type: 'button', onClick: () => dispatch('unban', {}) }, tr('mix.undo'));
   const undoRow = h('div', { class: 'row undo', hidden: true }, undoText, undoBtn);
   const ytmLike = h('input', {
-    type: 'checkbox', 'aria-label': 'Also like it on YouTube Music',
+    type: 'checkbox', 'aria-label': tr('mix.ytmLike'),
     onChange: () => dispatch('setTasteOptions', { likeOnYtm: Boolean(ytmLike.checked) }),
   });
   const ytmLikeHint = h('div', { class: 'hint' }, '');
-  const keysHint = h('div', { class: 'hint' }, 'With the panel focused: L like · D dislike · X never play · N skip.');
+  const keysHint = h('div', { class: 'hint' }, tr('mix.keysHint'));
 
   const art = h('img', { class: 'art', alt: '', referrerpolicy: 'no-referrer' });
-  const title = h('div', { class: 'title' }, 'Nothing playing');
-  const artist = h('div', { class: 'artist' }, 'Pick a mood and press Start');
+  const title = h('div', { class: 'title' }, t('mix.nothing'));
+  const artist = h('div', { class: 'artist' }, t('mix.pickMood'));
   const progress = h('i');
   const elapsed = h('span', null, '0:00');
   const total = h('span', null, '0:00');
@@ -73,7 +85,7 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
 
   const deckCards = {};
   const deckRow = h('div', { class: 'deckrow' }, ['A', 'B'].map((d) => {
-    const role = h('div', { class: 'label' }, `Deck ${d}`);
+    const role = h('div', { class: 'label' }, t('mix.deck', { deck: d }));
     const name = h('div', { class: 'cap' }, h('div', { class: 't' }, '—'));
     const detail = h('div', { class: 'muted' }, '');
     deckCards[d] = { role, name, detail };
@@ -84,47 +96,47 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
   const nextWhy = h('div', { class: 'hint' }, '');
   const aheadLabel = h('div', { class: 'ahead-t' }, '');
   const aheadFill = h('i');
-  const aheadBar = h('div', { class: 'bar', role: 'progressbar', 'aria-label': 'Listening ahead', 'aria-valuemin': '0', 'aria-valuemax': '100' }, aheadFill);
+  const aheadBar = h('div', { class: 'bar', role: 'progressbar', 'aria-label': tr('mix.aheadAria'), 'aria-valuemin': '0', 'aria-valuemax': '100' }, aheadFill);
   const ahead = h('div', { class: 'ahead', hidden: true }, aheadLabel, aheadBar);
 
   const intensity = h('input', {
-    type: 'range', min: '0', max: '100', step: '1', value: '50', 'aria-label': 'Intensity',
+    type: 'range', min: '0', max: '100', step: '1', value: '50', 'aria-label': tr('mix.intensity'),
     onInput: () => setText(intensityVal, intensityLabel(Number(intensity.value) / 100)),
     onChange: () => dispatch('setIntensity', { value: Number(intensity.value) / 100 }),
   });
-  const intensityVal = h('span', { class: 'muted' }, 'As planned');
+  const intensityVal = h('span', { class: 'muted' }, intensityLabel(0.5));
 
   const aiSection = createAiSection(b, { dispatch });
   const ask = request || (async (cmd, args) => {
-    try { return (await dispatch(cmd, args)) || { ok: false, error: 'No answer' }; } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+    try { return (await dispatch(cmd, args)) || { ok: false, error: t('common.noAnswer') }; } catch (e) { return { ok: false, error: String(e?.message || e) }; }
   });
   const saveSet = createSaveSetSection(b, { request: ask, clipboard });
   const aiState = h('span', { class: 'muted more-state' }, '');
   const aiMore = h('details', { class: 'section more' },
-    h('summary', null, h('span', { class: 'label' }, 'AI planner'), aiState),
+    h('summary', null, h('span', { class: 'label' }, tr('ai.title')), aiState),
     aiSection.el);
 
   const el = h('div', { class: 'view', dataset: { view: 'mix' } },
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Mood'), grid, customBox),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('mix.section.mood')), grid, customBox),
     h('div', { class: 'section' }, startBtn),
     h('div', { class: 'section card' },
       h('div', { class: 'now' }, art, h('div', { class: 'grow' }, title, artist)),
       h('div', { class: 'bar' }, progress),
       h('div', { class: 'times' }, elapsed, total),
-      h('div', { class: 'energy' }, h('span', null, 'Energy'), h('div', { class: 'bar' }, energyFill), energyVal)),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Up next'), nextLine, nextWhy, ahead),
+      h('div', { class: 'energy' }, h('span', null, tr('mix.energy')), h('div', { class: 'bar' }, energyFill), energyVal)),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('mix.upNext')), nextLine, nextWhy, ahead),
     h('div', { class: 'section controls' }, pauseBtn, skipBtn),
-    h('div', { class: 'section taste', role: 'group', 'aria-label': 'Your taste' },
-      h('div', { class: 'label' }, 'Your taste'),
+    h('div', { class: 'section taste', role: 'group', 'aria-label': tr('mix.taste') },
+      h('div', { class: 'label' }, tr('mix.taste')),
       h('div', { class: 'feedback' }, likeBtn, dislikeBtn, banBtn),
       undoRow,
-      h('label', { class: 'row toggle' }, ytmLike, h('span', null, 'Also like it on YouTube Music')),
+      h('label', { class: 'row toggle' }, ytmLike, h('span', null, tr('mix.ytmLike'))),
       ytmLikeHint, keysHint),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Decks'), deckRow),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('mix.decks')), deckRow),
     h('div', { class: 'section' },
-      h('div', { class: 'row' }, h('div', { class: 'label grow' }, 'Intensity'), intensityVal),
+      h('div', { class: 'row' }, h('div', { class: 'label grow' }, tr('mix.intensity')), intensityVal),
       intensity,
-      h('div', { class: 'ends' }, h('span', null, 'Chill'), h('span', null, 'Peak'))),
+      h('div', { class: 'ends' }, h('span', null, tr('mix.endChill')), h('span', null, tr('mix.endPeak')))),
     saveSet.el,
     aiMore,
   );
@@ -141,10 +153,10 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     if (selected === 'custom' && customBox.hidden) customBox.hidden = false;
     if (!isFocused(customInput) && !customInput.value && s.settings?.text) customInput.value = s.settings.text;
 
-    setText(startBtn, s.starting && !running ? 'Starting…' : running ? 'Stop' : 'Start mix');
+    setText(startBtn, s.starting && !running ? t('mix.starting') : running ? t('mix.stop') : t('mix.start'));
     setClass(startBtn, 'primary', !running);
     setProp(startBtn, 'disabled', Boolean(s.starting && !running));
-    setText(pauseBtn, lastPaused ? 'Resume' : 'Pause');
+    setText(pauseBtn, lastPaused ? t('mix.resume') : t('mix.pause'));
     setProp(pauseBtn, 'disabled', !running);
     const hasTrack = running && Boolean(s.track);
     setProp(skipBtn, 'disabled', !hasTrack);
@@ -154,29 +166,28 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     const tv = s.taste || {};
     const lb = tv.lastBanned;
     undoRow.hidden = !lb;
-    setText(undoText, lb ? `"${lb.title}" won't play again.` : '');
+    setText(undoText, lb ? t('mix.undoText', { title: lb.title }) : '');
     setProp(ytmLike, 'checked', Boolean(tv.likeOnYtm));
     // Turning it off always works; turning it on needs a signed-in YouTube Music.
     setProp(ytmLike, 'disabled', !s.signedIn && !tv.likeOnYtm);
-    setText(ytmLikeHint, !s.signedIn ? 'Sign in to YouTube Music to like songs there too.'
-      : tv.likeOnYtm ? 'Like also adds the song to your Liked music on YouTube Music.' : 'Off: likes stay in SONARA.');
-    setText(likeBtn, s.liked ? 'Liked' : 'Like');
+    setText(ytmLikeHint, !s.signedIn ? t('mix.ytmSignIn') : tv.likeOnYtm ? t('mix.ytmOn') : t('mix.ytmOff'));
+    setText(likeBtn, s.liked ? t('mix.liked') : t('mix.like'));
     setAttr(likeBtn, 'aria-pressed', s.liked ? 'true' : 'false');
     setClass(likeBtn, 'on', Boolean(s.liked));
 
-    const t = s.track;
-    if (t) {
-      setText(title, t.title || 'Unknown title');
-      setText(artist, t.artist || '');
-      if (t.artwork && art.getAttribute('src') !== t.artwork) art.setAttribute('src', t.artwork);
-      const dur = Number(t.duration) || 0;
-      const pos = Math.min(dur || Infinity, Number(t.position) || 0);
+    const tk = s.track;
+    if (tk) {
+      setText(title, tk.title || t('mix.unknownTitle'));
+      setText(artist, tk.artist || '');
+      if (tk.artwork && art.getAttribute('src') !== tk.artwork) art.setAttribute('src', tk.artwork);
+      const dur = Number(tk.duration) || 0;
+      const pos = Math.min(dur || Infinity, Number(tk.position) || 0);
       progress.style.setProperty('width', dur > 0 ? `${(pos / dur) * 100}%` : '0%');
       setText(elapsed, clock(pos));
       setText(total, clock(dur));
     } else {
-      setText(title, running ? 'Getting the first track ready' : 'Nothing playing');
-      setText(artist, running ? s.status || '' : 'Pick a mood and press Start');
+      setText(title, running ? t('mix.firstTrack') : t('mix.nothing'));
+      setText(artist, running ? localizeStatus(s.status || '') : t('mix.pickMood'));
       if (art.getAttribute('src')) art.removeAttribute('src');
       progress.style.setProperty('width', '0%');
       setText(elapsed, '0:00');
@@ -187,7 +198,7 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     setText(energyVal, running ? pctText(energy) : '');
 
     const nextTrack = s.upcoming?.[0];
-    setText(nextLine, running ? transitionLine(s.transition, nextTrack, { running }) : 'Start a mix to see what comes next');
+    setText(nextLine, running ? transitionLine(s.transition, nextTrack, { running }) : t('mix.startToSee'));
     setText(nextWhy, running && nextTrack ? [nextTrack.artist, bpmText(nextTrack.bpm), keyText(nextTrack.key)].filter(Boolean).join(' · ') : '');
     const av = aheadText(running ? s.ahead : null);
     ahead.hidden = !av.text;
@@ -201,8 +212,8 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     for (const d of ['A', 'B']) {
       const ds = s.decks?.[d] || {};
       const c = deckCards[d];
-      const role = ds.analysing ? 'Analysing ×2' : ds.live ? 'Live' : ds.next ? 'Next' : 'Idle';
-      setText(c.role, `Deck ${d} · ${role}`);
+      const role = ds.analysing ? t('mix.role.analysing') : ds.live ? t('mix.role.live') : ds.next ? t('mix.role.next') : t('mix.role.idle');
+      setText(c.role, t('mix.deckRole', { deck: d, role }));
       setText(c.name, ds.title || '—');
       setText(c.detail, ds.analysing ? pctText(ds.progress || 0)
         : [bpmText(ds.bpm, ds.estimated), keyText(ds.key), ds.title ? tempoPct(ds.rate) : ''].filter(Boolean).join(' · '));
@@ -220,8 +231,15 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     }
   }
 
+  /** After a language switch: texts that are not tr() markers (mood tiles, select options). */
+  function relocalize() {
+    renderTiles();
+    aiSection.relocalize?.();
+    saveSet.relocalize?.();
+  }
+
   return {
-    el, update, tiles, startBtn, pauseBtn, skipBtn, likeBtn, dislikeBtn, banBtn, undoBtn, undoRow, ytmLike, ytmLikeHint, intensity, customInput,
+    el, update, relocalize, tiles, startBtn, pauseBtn, skipBtn, likeBtn, dislikeBtn, banBtn, undoBtn, undoRow, ytmLike, ytmLikeHint, intensity, customInput,
     ahead, aheadLabel, aheadBar, aheadFill, ai: aiSection, aiMore, saveSet,
   };
 }

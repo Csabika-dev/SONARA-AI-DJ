@@ -6,9 +6,13 @@ import { formatTime, sessionSeconds, trackMeta, transitionSentence, hexToRgbTrip
 import { sampleJourney, drawJourney, playedOnJourney } from './journeyCurve.js';
 import { createSaveSetButton } from './saveSetDialog.js'; // save-set hook
 import { createRecordButton } from './recordButton.js'; // record hook
+import { createVisualizer } from './visualizer.js'; // visualizer hook
 
-const STYLE_NAMES = {
-  blend: 'Blend', bassSwap: 'Bass swap', filter: 'Filter sweep', echoOut: 'Echo out', cut: 'Cut', crossfade: 'Crossfade',
+import { L, getLanguage, lm, moodName, t, trackText } from '../i18n/index.js'; // i18n
+
+/** Transition style chip text (dictionary keys; DJ terms such as Bass swap stay as Hungarian DJs say them). */
+const STYLE_KEYS = {
+  blend: 'style.blend', bassSwap: 'style.bassSwap', filter: 'style.filter', echoOut: 'style.echoOut', cut: 'style.cut', crossfade: 'style.crossfade',
 };
 
 /**
@@ -23,13 +27,13 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   const posNow = h('span.time');
   const posEnd = h('span.time');
   const progressFill = h('div.progress-fill');
-  const progress = h('div.progress', { role: 'progressbar', 'aria-label': 'Track position', 'aria-valuemin': 0, 'aria-valuemax': 100 }, progressFill);
+  const progress = h('div.progress', { role: 'progressbar', 'aria-label': L('live.trackPosition'), 'aria-valuemin': 0, 'aria-valuemax': 100 }, progressFill);
 
   const timer = h('span.stat-value', { 'aria-live': 'off' });
   const tracksPlayed = h('span.stat-value');
   const energyFill = h('div.energy-fill');
   const energyValue = h('span.stat-value');
-  const energyMeter = h('div.energy', { role: 'meter', 'aria-label': 'Current energy', 'aria-valuemin': 0, 'aria-valuemax': 100 }, energyFill);
+  const energyMeter = h('div.energy', { role: 'meter', 'aria-label': L('live.currentEnergy'), 'aria-valuemin': 0, 'aria-valuemax': 100 }, energyFill);
 
   const canvas = h('canvas.journey-canvas', { 'aria-hidden': 'true' });
   const journeyLabel = h('span.journey-label');
@@ -39,36 +43,36 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   // "Listening ahead": how far the analysis of the next track is (DJState.next.analysis). The visible text carries
   // the percentage; screen readers get the status only (a percentage every second would flood the live region).
   const analysisFill = h('div.analysis-fill');
-  const analysisBar = h('div.analysis-bar', { role: 'progressbar', 'aria-label': 'Next track analysis', 'aria-valuemin': 0, 'aria-valuemax': 100 }, analysisFill);
+  const analysisBar = h('div.analysis-bar', { role: 'progressbar', 'aria-label': L('live.nextAnalysis'), 'aria-valuemin': 0, 'aria-valuemax': 100 }, analysisFill);
   const analysisText = h('span.analysis-text', { 'aria-hidden': 'true' });
   const analysisSr = h('span.visually-hidden');
   const analysisRow = h('div.next-analysis', { hidden: true }, analysisBar, analysisText, analysisSr);
-  const nextCard = h('div.card.next-card', { 'aria-live': 'polite' }, h('span.eyebrow', {}, 'Up next'), nextLine, analysisRow, nextStyle);
+  const nextCard = h('div.card.next-card', { 'aria-live': 'polite' }, h('span.eyebrow', {}, L('live.upNext')), nextLine, analysisRow, nextStyle);
   const upcomingList = h('ol.upcoming');
 
   const pauseBtn = h('button.btn-round.btn-pause', { type: 'button', 'aria-keyshortcuts': 'Space', onclick: togglePause });
-  const skipBtn = h('button.btn-round', { type: 'button', 'aria-label': 'Skip to next track', 'aria-keyshortcuts': 'ArrowRight', title: 'Skip (→)', onclick: () => run(controller, 'skip') }, icon('skip'));
-  const stopBtn = h('button.btn-round.btn-stop', { type: 'button', 'aria-label': 'Stop the set', title: 'Stop', onclick: () => run(controller, 'stop') }, icon('stop'));
+  const skipBtn = h('button.btn-round', { type: 'button', 'aria-label': L('live.skipLabel'), 'aria-keyshortcuts': 'ArrowRight', title: L('live.skipTitle'), onclick: () => run(controller, 'skip') }, icon('skip'));
+  const stopBtn = h('button.btn-round.btn-stop', { type: 'button', 'aria-label': L('live.stopLabel'), title: L('live.stopTitle'), onclick: () => run(controller, 'stop') }, icon('stop'));
   const sendVolume = frameThrottle((v) => run(controller, 'setVolume', { value: v }));
   const volume = trackDragging(h('input.slider.volume', {
-    type: 'range', min: 0, max: 1, step: 0.01, 'aria-label': 'Volume', oninput: () => sendVolume(+volume.value),
+    type: 'range', min: 0, max: 1, step: 0.01, 'aria-label': L('live.volume'), oninput: () => sendVolume(+volume.value),
   }));
-  const changeMood = h('button.btn-ghost', { type: 'button', onclick: onChangeMood }, 'Change mood');
+  const changeMood = h('button.btn-ghost', { type: 'button', onclick: onChangeMood }, L('start.changeMood'));
 
   // Taste: Like (L) / Dislike (D, also skips) / Never play (removes the track for good and skips). The pressed state
   // follows DJState.current.liked; pressing a pressed Like/Dislike again clears the rating (undo).
   const likeBtn = h('button.btn-round.btn-taste.btn-like', {
-    type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'L', 'aria-label': 'Like this track', title: 'Like (L)', onclick: like,
+    type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'L', 'aria-label': t('live.like'), title: L('live.likeTitle'), onclick: like,
   }, icon('like'));
   const dislikeBtn = h('button.btn-round.btn-taste.btn-dislike', {
-    type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'D', 'aria-label': 'Dislike and skip this track', title: 'Dislike and skip (D)', onclick: dislike,
+    type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'D', 'aria-label': t('live.dislike'), title: L('live.dislikeTitle'), onclick: dislike,
   }, icon('dislike'));
   const banBtn = h('button.btn-round.btn-taste.btn-ban', {
-    type: 'button', 'aria-label': 'Never play this track again', title: 'Never play this again', onclick: () => ban(),
+    type: 'button', 'aria-label': L('live.banLabel'), title: L('live.banTitle'), onclick: () => ban(),
   }, icon('ban'));
-  const tasteBtns = h('div.taste-btns', { role: 'group', 'aria-label': 'Your taste' }, likeBtn, dislikeBtn, banBtn);
+  const tasteBtns = h('div.taste-btns', { role: 'group', 'aria-label': L('live.taste') }, likeBtn, dislikeBtn, banBtn);
 
-  const el = h('section.view.view-live', { 'aria-label': 'Now playing' },
+  const el = h('section.view.view-live', { 'aria-label': L('live.nowPlaying') },
     h('div.live-hero', {},
       art.el,
       h('div.live-info', {},
@@ -80,16 +84,17 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
           h('label.volume-wrap', {}, icon('volume'), volume)))),
     h('div.live-grid', {},
       h('div.card.journey-card', {},
-        h('div.card-head', {}, h('span.eyebrow', {}, 'Journey'), journeyLabel),
+        h('div.card-head', {}, h('span.eyebrow', {}, L('live.journey')), journeyLabel),
         h('div.journey-wrap', {}, canvas),
         h('div.stats', {},
-          h('div.stat', {}, h('span.stat-label', {}, 'Session'), timer),
-          h('div.stat', {}, h('span.stat-label', {}, 'Tracks'), tracksPlayed),
-          h('div.stat.stat-energy', {}, h('span.stat-label', {}, 'Energy'), energyMeter, energyValue))),
-      h('div.live-side', {}, nextCard, h('div.card.upcoming-card', {}, h('span.eyebrow', {}, 'Coming up'), upcomingList))));
+          h('div.stat', {}, h('span.stat-label', {}, L('live.session')), timer),
+          h('div.stat', {}, h('span.stat-label', {}, L('live.tracks')), tracksPlayed),
+          h('div.stat.stat-energy', {}, h('span.stat-label', {}, L('live.energy')), energyMeter, energyValue))),
+      h('div.live-side', {}, nextCard, h('div.card.upcoming-card', {}, h('span.eyebrow', {}, L('live.comingUp')), upcomingList))));
 
   el.querySelector('.live-tags')?.append(createSaveSetButton({ controller }).el); // save-set hook
   el.querySelector('.live-tags')?.append(createRecordButton({ controller }).el); // record hook
+  el.querySelector('.live-tags')?.append(createVisualizer({ controller, art: art.el }).toggle); // visualizer hook
 
   let lastState = null;
   let upcomingKey = '';
@@ -122,34 +127,35 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     if (!cmd) return;
     const result = await run(controller, cmd.cmd, cmd.args);
     const undo = undoCommand(cmd.cmd, cmd.args, result);
-    if (undo) toast(undo.message, { action: { label: 'Undo', onClick: () => run(controller, undo.cmd, undo.args) } });
+    if (undo) toast(undo.message, { action: { label: t('common.undo'), onClick: () => run(controller, undo.cmd, undo.args) } });
   }
 
   function renderTaste(state) {
     const liked = state.running ? state.current?.liked ?? null : null;
     const enabled = state.running && !!state.track;
-    setPressed(likeBtn, liked === true, 'Like this track', 'Remove like');
-    setPressed(dislikeBtn, liked === false, 'Dislike and skip this track', 'Remove dislike');
+    setPressed(likeBtn, liked === true, t('live.like'), t('live.unlike'));
+    setPressed(dislikeBtn, liked === false, t('live.dislike'), t('live.undislike'));
     for (const b of [likeBtn, dislikeBtn, banBtn]) b.disabled = !enabled;
   }
 
   function update(state) {
     lastState = state;
-    const t = state.track;
-    art.update(t);
-    setText(title, t ? t.title : (state.running ? 'Finding the first track…' : 'Nothing playing'));
-    setText(artist, t ? t.artist : '');
-    setText(meta, trackMeta(t));
-    setText(posNow, formatTime(t?.position));
-    setText(posEnd, formatTime(t?.duration));
-    const pct = t && t.duration > 0 ? Math.min(100, (t.position / t.duration) * 100) : 0;
+    const tr = state.track;
+    art.update(tr);
+    setText(title, tr ? trackText(tr.title, 'title') : (state.running ? t('live.findingFirst') : t('live.nothingPlaying')));
+    setText(artist, tr ? trackText(tr.artist, 'artist') : '');
+    setText(meta, trackMeta(tr));
+    setText(posNow, formatTime(tr?.position));
+    setText(posEnd, formatTime(tr?.duration));
+    const pct = tr && tr.duration > 0 ? Math.min(100, (tr.position / tr.duration) * 100) : 0;
     progressFill.style.transform = `scaleX(${pct / 100})`;
     progress.setAttribute('aria-valuenow', String(Math.round(pct)));
 
     const color = moodColor(state.mood.id);
     el.style.setProperty('--mood', color);
     el.style.setProperty('--mood-rgb', hexToRgbTriplet(color));
-    setText(moodChip, state.mood.text ? `${state.mood.label || 'Custom'}: “${truncate(state.mood.text, 48)}”` : state.mood.label);
+    const moodLabel = moodName(state.mood) || t('mood.custom');
+    setText(moodChip, state.mood.text ? t('live.moodWithText', { mood: moodLabel, text: truncate(state.mood.text, 48) }) : moodName(state.mood));
 
     setText(timer, formatTime(sessionSeconds(state.session)));
     setText(tracksPlayed, String(state.session.tracksPlayed));
@@ -161,17 +167,18 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     // DJState.next without an upcoming track is only a prepare in flight; a finished one names a dropped track.
     const inFlight = state.next && (state.next.analysis?.status === 'pending' || state.next.analysis?.status === 'running');
     const upNext = state.upcoming[0] || (inFlight ? state.next : null);
-    setText(nextLine, transitionSentence(state.transition) || (upNext ? `Next: ${upNext.title}` : 'Choosing what comes next…'));
-    setText(nextStyle, state.transition ? STYLE_NAMES[state.transition.style] || state.transition.style : '');
+    setText(nextLine, transitionSentence(state.transition) || (upNext ? t('live.next', { title: trackText(upNext.title, 'title') }) : t('live.choosingNext')));
+    setText(nextStyle, state.transition ? (STYLE_KEYS[state.transition.style] ? t(STYLE_KEYS[state.transition.style]) : state.transition.style) : '');
     setFlag(nextStyle, 'hidden', !state.transition);
     renderAnalysis(state.next?.analysis);
     renderUpcoming(state.upcoming);
 
-    if (pauseBtn.dataset.paused !== String(state.paused)) {
-      pauseBtn.dataset.paused = String(state.paused);
+    const pausedKey = `${state.paused}|${getLanguage()}`;
+    if (pauseBtn.dataset.paused !== pausedKey) {
+      pauseBtn.dataset.paused = pausedKey;
       pauseBtn.replaceChildren(icon(state.paused ? 'play' : 'pause'));
-      pauseBtn.setAttribute('aria-label', state.paused ? 'Resume' : 'Pause');
-      pauseBtn.title = state.paused ? 'Resume (Space)' : 'Pause (Space)';
+      pauseBtn.setAttribute('aria-label', state.paused ? t('live.resume') : t('live.pause'));
+      pauseBtn.title = state.paused ? t('live.resumeTitle') : t('live.pauseTitle');
     }
     for (const b of [pauseBtn, skipBtn, stopBtn]) b.disabled = !state.running;
     renderTaste(state);
@@ -188,7 +195,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     analysisRow.dataset.status = status;
     setText(analysisText, label);
     // Status changes only (no percentage), so the polite live region speaks once per step.
-    setText(analysisSr, status === 'running' ? 'Analysing the next track' : label);
+    setText(analysisSr, status === 'running' ? t('analysis.sr') : label);
     const known = Number.isFinite(analysis.progress);
     const pct = status === 'ready' || status === 'estimated' ? 100 : known ? Math.round(analysis.progress * 100) : 0;
     setFlag(analysisBar, '.indeterminate', (status === 'running' || status === 'pending') && !known);
@@ -199,15 +206,15 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   }
 
   function renderUpcoming(list) {
-    const key = list.map((t) => `${t.title}|${t.artist}`).join('\n');
+    const key = `${getLanguage()}\n${list.map((x) => `${x.title}|${x.artist}`).join('\n')}`;
     if (key === upcomingKey) return;
     upcomingKey = key;
     upcomingList.replaceChildren(...(list.length ? list.slice(0, 5).map((t) => {
       const a = createArtwork('art art-sm');
       a.update(t);
-      return h('li.upcoming-item', {}, a.el, h('div.upcoming-text', {}, h('span.u-title', {}, t.title), h('span.u-artist', {}, t.artist)),
+      return h('li.upcoming-item', {}, a.el, h('div.upcoming-text', {}, h('span.u-title', {}, trackText(t.title, 'title')), h('span.u-artist', {}, trackText(t.artist, 'artist'))),
         h('span.u-meta', {}, trackMeta(t)));
-    }) : [h('li.upcoming-empty', {}, 'The DJ is lining up tracks…')]));
+    }) : [h('li.upcoming-empty', {}, t('live.liningUp'))]));
   }
 
   function queueDraw() {
@@ -228,7 +235,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const source = journeyFor(state);
-    setText(journeyLabel, source?.journey?.label || '');
+    setText(journeyLabel, journeyName(source?.journey, state));
     const offsetMin = source?.offsetMin || 0; // journey clock minus session clock (+ restored set, − after a mood change)
     const elapsedMin = Math.max(0, sessionSeconds(state.session) / 60 + offsetMin);
     const sample = source
@@ -276,18 +283,30 @@ export function undoCommand(cmd, args, result) {
   const trackId = typeof result.result?.trackId === 'string' && result.result.trackId ? result.result.trackId : args?.trackId;
   if (!trackId) return null;
   const title = typeof result.result?.title === 'string' ? result.result.title : '';
-  const what = title ? `“${title}”` : 'Track';
+  const key = cmd === 'ban' ? (title ? 'live.bannedTitle' : 'live.banned') : (title ? 'live.dislikedTitle' : 'live.disliked');
   return {
-    message: cmd === 'ban' ? `${what} will never play again` : `${what} disliked and skipped`,
+    message: t(key, { title }),
     cmd, args: { trackId, undo: true },
   };
 }
 
 function setPressed(btn, pressed, label, pressedLabel) {
   const value = String(pressed);
-  if (btn.getAttribute('aria-pressed') === value) return;
+  const key = `${value}|${getLanguage()}`; // a language switch re-labels the button too
+  if (btn.getAttribute('aria-pressed') === value && btn.dataset.labelKey === key) return;
+  btn.dataset.labelKey = key;
   btn.setAttribute('aria-pressed', value);
   btn.setAttribute('aria-label', pressed ? pressedLabel : label);
+}
+
+/** The journey's name on the curve card: a preset mood's journey by its translated mood name. */
+function journeyName(journey, state) {
+  const label = journey?.label || '';
+  if (!label) return '';
+  const id = journey.moodId || state?.mood?.id;
+  if (id && id !== 'custom' && label === state?.mood?.label) return moodName({ id, label });
+  if (journey.moodId && journey.moodId !== 'custom') return moodName({ id: journey.moodId, label });
+  return lm(label);
 }
 
 function truncate(text, n) {

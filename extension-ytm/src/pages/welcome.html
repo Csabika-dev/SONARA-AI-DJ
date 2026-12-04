@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SONARA for YouTube Music</title>
+<title data-i18n="welcome.title">SONARA for YouTube Music</title>
 <link rel="icon" href="../icons/icon-32.png">
 <style>
   :root {
@@ -54,50 +54,50 @@
     <img src="../icons/icon-128.png" alt="">
     <div>
       <h1 class="wordmark">SONARA</h1>
-      <p class="sub">for YouTube Music</p>
+      <p class="sub" data-i18n="welcome.sub">for YouTube Music</p>
     </div>
   </header>
 
-  <p class="lead">SONARA turns YouTube Music into a DJ that mixes for you, the way a real DJ would.</p>
+  <p class="lead" data-i18n="welcome.lead">SONARA turns YouTube Music into a DJ that mixes for you, the way a real DJ would.</p>
   <ul class="points">
-    <li><b>Two decks</b>, matched in tempo without changing pitch, with the beats locked together.</li>
-    <li><b>Transitions on the phrase</b>: bass swaps, filter sweeps, echo outs and harmonic key choices.</li>
-    <li><b>Your taste</b>: mix from a mood, one of your playlists, your Liked songs, a pasted playlist link or artists you like. Skips and likes teach it.</li>
+    <li><b data-i18n="welcome.p1b">Two decks</b><span data-i18n="welcome.p1">, matched in tempo without changing pitch, with the beats locked together.</span></li>
+    <li><b data-i18n="welcome.p2b">Transitions on the phrase</b><span data-i18n="welcome.p2">: bass swaps, filter sweeps, echo outs and harmonic key choices.</span></li>
+    <li><b data-i18n="welcome.p3b">Your taste</b><span data-i18n="welcome.p3">: mix from a mood, one of your playlists, your Liked songs, a pasted playlist link or artists you like. Skips and likes teach it.</span></li>
   </ul>
 
   <section class="step" id="step-access">
-    <h2><span class="num">1</span> Allow SONARA on YouTube Music</h2>
-    <p>SONARA needs access to <code>music.youtube.com</code> and to YouTube's embedded players, which it uses as its two decks. It does not read any other site.</p>
+    <h2><span class="num">1</span> <span data-i18n="welcome.s1.title">Allow SONARA on YouTube Music</span></h2>
+    <p><span data-i18n="welcome.s1.a">SONARA needs access to</span> <code>music.youtube.com</code> <span data-i18n="welcome.s1.b">and to YouTube's embedded players, which it uses as its two decks. It does not read any other site.</span></p>
     <div class="row">
-      <button id="grant" type="button">Grant access</button>
-      <span class="status" id="access-status" data-state="checking" role="status" aria-live="polite">Checking…</span>
+      <button id="grant" type="button" data-i18n="welcome.grant">Grant access</button>
+      <span class="status" id="access-status" data-state="checking" role="status" aria-live="polite" data-i18n="welcome.status.checking">Checking…</span>
     </div>
   </section>
 
   <section class="step" id="step-open">
-    <h2><span class="num">2</span> Start mixing</h2>
-    <p>Open YouTube Music, then press the purple SONARA button at the bottom right (or the SONARA icon in the toolbar). Pick a mood or a playlist and press Start.</p>
+    <h2><span class="num">2</span> <span data-i18n="welcome.s2.title">Start mixing</span></h2>
+    <p data-i18n="welcome.s2.text">Open YouTube Music, then press the purple SONARA button at the bottom right (or the SONARA icon in the toolbar). Pick a mood or a playlist and press Start.</p>
     <div class="row">
-      <button id="open-ytm" type="button" class="secondary">Open YouTube Music</button>
+      <button id="open-ytm" type="button" class="secondary" data-i18n="welcome.s2.open">Open YouTube Music</button>
     </div>
   </section>
 
   <section class="step" id="local-ai">
-    <h2><span class="num">3</span> Free local AI (optional)</h2>
-    <p>"Describe a vibe" can be planned by an AI model running on your own computer: free, private, no API key. Install <a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama</a> and run <code>ollama pull qwen3:8b</code> (any 7-14B instruct model works), or start the local server in LM Studio. Then allow SONARA to talk to it. SONARA only contacts <code>127.0.0.1</code> on this computer; nothing leaves your PC.</p>
+    <h2><span class="num">3</span> <span data-i18n="welcome.s3.title">Free local AI (optional)</span></h2>
+    <p><span data-i18n="welcome.s3.a">"Describe a vibe" can be planned by an AI model running on your own computer: free, private, no API key. Install</span> <a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama</a> <span data-i18n="welcome.s3.b">and run</span> <code>ollama pull qwen3:8b</code> <span data-i18n="welcome.s3.c">(any 7-14B instruct model works), or start the local server in LM Studio. Then allow SONARA to talk to it. SONARA only contacts</span> <code>127.0.0.1</code> <span data-i18n="welcome.s3.d">on this computer; nothing leaves your PC.</span></p>
     <div class="row">
-      <button id="grant-ai" type="button">Allow local AI</button>
-      <button id="detect-ai" type="button" class="secondary">Detect</button>
-      <span class="status" id="ai-status" data-state="checking" role="status" aria-live="polite">Checking…</span>
+      <button id="grant-ai" type="button" data-i18n="welcome.ai.allow">Allow local AI</button>
+      <button id="detect-ai" type="button" class="secondary" data-i18n="welcome.ai.detect">Detect</button>
+      <span class="status" id="ai-status" data-state="checking" role="status" aria-live="polite" data-i18n="welcome.ai.checking">Checking…</span>
     </div>
     <ul class="detected" id="ai-detected"></ul>
-    <p class="note" id="ai-forbidden" hidden>Ollama blocked the extension. Set the environment variable <code>OLLAMA_ORIGINS</code> to <code>chrome-extension://*,moz-extension://*</code> and restart Ollama (on Windows: Settings, System, About, Advanced system settings, Environment Variables; then quit Ollama from the tray and start it again).</p>
-    <p class="note">Then pick the AI planner and model in the SONARA panel (Mix tab, "AI planner") and press Test. If the model fails or is not running, SONARA quietly uses its built-in planner.</p>
+    <p class="note" id="ai-forbidden" hidden><span data-i18n="welcome.s3.forbiddenA">Ollama blocked the extension. Set the environment variable</span> <code>OLLAMA_ORIGINS</code> <span data-i18n="welcome.s3.forbiddenB">to</span> <code>chrome-extension://*,moz-extension://*</code><span data-i18n="welcome.s3.forbiddenC"> and restart Ollama (on Windows: Settings, System, About, Advanced system settings, Environment Variables; then quit Ollama from the tray and start it again).</span></p>
+    <p class="note" data-i18n="welcome.s3.then">Then pick the AI planner and model in the SONARA panel (Mix tab, "AI planner") and press Test. If the model fails or is not running, SONARA quietly uses its built-in planner.</p>
   </section>
 
   <footer>
-    <p id="browser-tip">Tip: pin SONARA to your toolbar so the panel is one click away.</p>
-    <p>Sign in to YouTube Music to use your playlists and Liked songs.</p>
+    <p id="browser-tip" data-i18n="welcome.footer.tip">Tip: pin SONARA to your toolbar so the panel is one click away.</p>
+    <p data-i18n="welcome.footer.signIn">Sign in to YouTube Music to use your playlists and Liked songs.</p>
   </footer>
 </main>
 <script src="welcome.js"></script>

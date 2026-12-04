@@ -1,4 +1,6 @@
-// Pure presentation helpers shared by the views (no DOM, Node-testable).
+// Pure presentation helpers shared by the views (no DOM, Node-testable). Text follows the UI language (web/i18n).
+
+import { getLanguage, t, tFor, lm } from '../i18n/index.js';
 
 /** 83 -> "1:23", 3725 -> "1:02:05". Negative / unknown -> "0:00". */
 export function formatTime(seconds) {
@@ -13,7 +15,8 @@ export function formatTime(seconds) {
 export function transitionSentence(transition) {
   if (!transition || !transition.label) return '';
   const secs = Math.round(transition.inSeconds);
-  return secs > 0 ? `${transition.label} in ${formatTime(secs)}` : `${transition.label} now`;
+  const label = lm(transition.label);
+  return secs > 0 ? t('live.transitionIn', { label, time: formatTime(secs) }) : t('live.transitionNow', { label });
 }
 
 /** Session time in seconds. `elapsed` is taken as seconds (the contract does not give a unit). */
@@ -98,11 +101,11 @@ export function initials(text) {
   return words.slice(0, 2).map((w) => [...w][0].toUpperCase()).join('') || '♪';
 }
 
-/** Status text for the analysis queue. */
-export function analysisStatus(done, total) {
-  if (!total) return 'No tracks in your library yet';
-  if (done >= total) return `All ${total} tracks analysed`;
-  return `Analysing your library… ${done} of ${total}`;
+/** Status text for the analysis queue (in `lang`, default the UI language). */
+export function analysisStatus(done, total, lang = getLanguage()) {
+  if (!total) return tFor(lang, 'library.empty');
+  if (done >= total) return tFor(lang, 'library.allAnalysed', { count: total });
+  return tFor(lang, 'library.analysing', { done, total });
 }
 
 /**
@@ -113,18 +116,18 @@ export function analysisLabel(analysis) {
   if (!analysis || typeof analysis !== 'object') return '';
   const pct = Number.isFinite(analysis.progress) ? Math.round(Math.min(1, Math.max(0, analysis.progress)) * 100) : null;
   switch (analysis.status) {
-    case 'pending': return 'Waiting to analyse next track…';
+    case 'pending': return t('analysis.pending');
     case 'running': {
-      const what = analysis.phase === 'listening' ? 'Listening ahead at 2×…' : 'Analysing next track…';
+      const what = analysis.phase === 'listening' ? t('analysis.listening') : t('analysis.running');
       return pct === null ? what : `${what} ${pct}%`;
     }
     case 'ready': {
       const meta = trackMeta(analysis);
-      const line = meta ? `Ready: ${meta}` : 'Ready';
-      return analysis.partial ? `${line} (partial listen)` : line;
+      const line = meta ? t('analysis.readyMeta', { meta }) : t('analysis.ready');
+      return analysis.partial ? t('analysis.partial', { line }) : line;
     }
-    case 'estimated': return 'Estimated from genre';
-    case 'failed': return 'Couldn’t analyse the next track';
+    case 'estimated': return t('analysis.estimated');
+    case 'failed': return t('analysis.failed');
     default: return '';
   }
 }

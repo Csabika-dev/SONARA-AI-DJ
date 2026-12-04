@@ -11,6 +11,7 @@ import { createMusicTab } from './musicTab.js';
 import { createSoundTab } from './soundTab.js';
 import { deckCaption, matchShortcut, isTypingTarget } from './format.js';
 import { TABS } from '../app/settings.js';
+import { tr, t, getLang, setLang, localizeStatus } from '../i18n/index.js';
 
 export const ROOT_ID = 'sonara-ytm-root';
 
@@ -47,7 +48,7 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
   // Commands whose answer the UI needs (Save set): resolves the result, never rejects.
   const request = async (cmd, args) => {
     try {
-      return (await dispatch(cmd, args)) || { ok: false, error: 'No answer' };
+      return (await dispatch(cmd, args)) || { ok: false, error: t('common.noAnswer') };
     } catch (e) {
       return { ok: false, error: String(e?.message || e) };
     }
@@ -62,19 +63,19 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
     const btn = h('button', {
       class: 'tab', type: 'button', role: 'tab', 'aria-selected': t === 'mix' ? 'true' : 'false', dataset: { tab: t },
       onClick: () => safeDispatch('setTab', { tab: t }),
-    }, t === 'mix' ? 'Mix' : t === 'music' ? 'Music' : 'Sound');
+    }, tr(`tab.${t}`));
     tabButtons[t] = btn;
     return btn;
   }));
 
   const dot = h('span', { class: 'dot', 'aria-hidden': 'true' });
-  const status = h('div', { class: 'statusline', role: 'status', 'aria-live': 'polite' }, 'Ready');
+  const status = h('div', { class: 'statusline', role: 'status', 'aria-live': 'polite' }, tr('status.ready'));
   const dockspace = h('div', { class: 'dockspace', 'aria-hidden': 'true', hidden: true });
   const panel = h('aside', { class: 'panel', role: 'dialog', 'aria-label': 'SONARA DJ', 'aria-hidden': 'true' },
     h('div', { class: 'head' },
-      h('span', { class: 'wordmark' }, 'SONARA'), dot, h('span', { class: 'muted', style: { 'font-size': '12px' } }, 'AI DJ'),
+      h('span', { class: 'wordmark' }, 'SONARA'), dot, h('span', { class: 'muted', style: { 'font-size': '12px' } }, tr('panel.tagline')),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Close SONARA', title: 'Close (Esc)', onClick: () => safeDispatch('closePanel', {}) }, '✕')),
+      h('button', { class: 'iconbtn', type: 'button', 'aria-label': tr('panel.close'), title: tr('panel.closeTitle'), onClick: () => safeDispatch('closePanel', {}) }, '✕')),
     tabs,
     h('div', { class: 'body' }, mix.el, music.el, sound.el),
     dockspace,
@@ -88,7 +89,7 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
     captions[d] = { role, t, detail };
     return h('div', { class: 'cap' }, role, t, detail);
   }));
-  const decksMount = h('div', { class: 'decks', 'aria-label': 'Decks' });
+  const decksMount = h('div', { class: 'decks', 'aria-label': tr('panel.decks') });
   const dock = h('div', { class: 'dock hidden', dataset: { mode: 'hidden' } }, capRow, decksMount);
   const hiddenMount = h('div', { class: 'hiddenmount', 'aria-hidden': 'true' });
 
@@ -129,8 +130,20 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
     dockspace.hidden = !(open && hasDecks);
   }
 
+  // The language the static texts were rendered in; the controller puts the chosen language in the state.
+  let renderedLang = getLang();
+  function relocalize() {
+    if (renderedLang === getLang()) return;
+    renderedLang = getLang();
+    b.relocalize();
+    launcher.update({ running: Boolean(lastState?.running), open });
+    for (const part of [mix, music, sound]) part.relocalize?.();
+  }
+
   function update(s) {
     lastState = s;
+    if (s.lang && s.lang !== getLang()) setLang(s.lang);
+    relocalize();
     if (Boolean(s.panelOpen) !== open) setOpen(s.panelOpen);
     if (s.tab && s.tab !== tab) setTab(s.tab);
     if (s.engine && s.engine !== 'idle' && !hasDecks) hasDecks = true;
@@ -138,15 +151,15 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
     placeDock();
     setClass(dot, 'on', Boolean(s.running) && !s.paused);
     setClass(dot, 'warn', s.statusLevel === 'error');
-    setText(status, s.status || '');
+    setText(status, localizeStatus(s.status || ''));
     setClass(status, 'error', s.statusLevel === 'error');
     for (const d of ['A', 'B']) {
       const ds = s.decks?.[d] || {};
       const cap = deckCaption(ds);
       const c = captions[d];
       setText(c.role, `${d} · ${cap.role}`);
-      setClass(c.role, 'live', cap.role === 'LIVE');
-      setClass(c.role, 'next', cap.role === 'NEXT');
+      setClass(c.role, 'live', cap.kind === 'live');
+      setClass(c.role, 'next', cap.kind === 'next');
       setClass(c.role, 'busy', Boolean(ds.analysing));
       setClass(c.role, 'warn', Boolean(ds.ad || ds.blocked));
       setText(c.t, cap.title);
@@ -189,6 +202,7 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
     host,
     shadow,
     update,
+    relocalize,
     setOpen,
     isOpen: () => open,
     setTab,

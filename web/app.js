@@ -19,6 +19,8 @@ import { journeyClockOffset } from './ui/journeyCurve.js';
 import { createTasteStore } from '../src/engine/taste.js'; // taste hook
 import { createTasteSaver } from './tasteSave.js'; // taste hook
 import { createOnboarding, mountWelcomeButton } from './ui/onboarding.js'; // onboarding hook
+import { L, applyDocumentLabels, initLanguage, lm, onLanguageChange, t, tFor } from './i18n/index.js'; // i18n
+import { createLanguageSwitch } from './ui/languageSwitch.js'; // i18n
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -49,6 +51,10 @@ async function fetchJson(path, init) {
 
 const fetchHostInfo = () => fetchJson('/api/host-token', { cache: 'no-store' });
 
+// i18n: the remembered language, else the browser's (hu* -> Hungarian). Runs before anything is shown.
+initLanguage({ storage, document });
+applyDocumentLabels(document);
+
 function showBootError(title, detail) {
   const boot = document.getElementById('boot');
   boot.replaceChildren(h('div.boot-card', { role: 'alert' }, h('div.wordmark', {}, 'SONARA'), h('h1', {}, title), h('p', {}, detail)));
@@ -62,8 +68,7 @@ async function boot() {
   try {
     hostInfo = await fetchHostInfo();
   } catch {
-    showBootError('Open SONARA on the computer that runs it',
-      'The DJ runs in the browser of the computer where you started `npm start` (http://localhost:4870). Phones connect with the SONARA Remote app.');
+    showBootError(t('boot.wrongComputer'), t('boot.wrongComputerDetail'));
     return;
   }
 
@@ -71,7 +76,7 @@ async function boot() {
   try {
     mods = await loadModules();
   } catch (err) {
-    showBootError('SONARA could not load', `A part of the app failed to load: ${err.message}`);
+    showBootError(t('boot.loadFailed'), t('boot.loadFailedDetail', { error: err.message }));
     return;
   }
 
@@ -232,7 +237,7 @@ async function boot() {
 
   async function setSource(next) {
     if (next === source || !SOURCES.includes(next)) return;
-    if (controller.getState().running) { toast('Stop the session to switch source', { error: true }); return; }
+    if (controller.getState().running) { toast(t('app.stopToSwitch'), { error: true }); return; }
     try {
       controller.attachSession(createSession(next));
       source = next;
@@ -241,7 +246,7 @@ async function boot() {
       if (source === 'local') library.start(); else library.stop();
       if (source === CAPTURE) setup.activate(); else setup.deactivate();
     } catch (err) {
-      toast(`Couldn't switch source: ${err.message}`, { error: true });
+      toast(t('app.switchFailed', { error: lm(err.message) }), { error: true });
     }
   }
 
@@ -301,6 +306,7 @@ async function boot() {
   const live = createLiveView({ controller, moodColor, journeyFor, onChangeMood: () => showView('start') });
   const sound = createSoundDrawer({ controller, bands: mods.profiles.GRAPHIC_BANDS, onClose: () => soundBtn.focus() });
   const settings = createSettingsPanel({
+    languageSwitch: createLanguageSwitch({ storage }).el, // i18n
     services: {
       health: () => fetchJson('/api/health', { cache: 'no-store' }),
       hostInfo: fetchHostInfo,
@@ -360,6 +366,8 @@ async function boot() {
   tabLive.addEventListener('click', () => showView('live'));
   soundBtn.addEventListener('click', () => (sound.isOpen() ? sound.close() : sound.open()));
   document.getElementById('btn-settings').addEventListener('click', () => settings.open());
+  // i18n: the small EN | HU switch in the top bar (the same choice as Settings → Language).
+  document.querySelector('.topbar-actions')?.prepend(createLanguageSwitch({ storage, compact: true }).el);
 
   let view = null;
   let wasRunning = null;
@@ -372,20 +380,26 @@ async function boot() {
   }
 
   // Shown when another SONARA tab took over the host role (the hub closes this tab's socket with code 4000).
-  const takeOverBtn = h('button.btn-secondary', { type: 'button', onclick: () => { replacedEl.hidden = true; socket.takeOver(); } }, 'Use this tab');
+  const takeOverBtn = h('button.btn-secondary', { type: 'button', onclick: () => { replacedEl.hidden = true; socket.takeOver(); } }, L('app.useThisTab'));
   const replacedEl = h('div.boot.replaced', { role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'replaced-title', hidden: true },
     h('div.boot-card', {},
       h('div.wordmark', {}, 'SONARA'),
-      h('h1#replaced-title', {}, 'SONARA is open in another tab'),
-      h('p', {}, 'Only one tab can be the DJ. This tab is paused, and phones now control the other tab.'),
+      h('h1#replaced-title', {}, L('app.replacedTitle')),
+      h('p', {}, L('app.replacedText')),
       takeOverBtn));
   document.body.append(replacedEl);
 
+  let linkState = null;
+  function paintLink(s) {
+    linkEl.textContent = s === 'connected' ? t('link.connected') : s === 'replaced' ? t('link.replaced') : t('link.reconnecting');
+    linkEl.title = s === 'connected' ? t('link.connectedTitle')
+      : s === 'replaced' ? t('link.replacedTitle') : t('link.reconnectingTitle');
+  }
+
   function setLinkStatus(s) {
     linkEl.dataset.state = s;
-    linkEl.textContent = s === 'connected' ? 'Remote ready' : s === 'replaced' ? 'Open in another tab' : 'Reconnecting…';
-    linkEl.title = s === 'connected' ? 'Phones can control this session'
-      : s === 'replaced' ? 'Another SONARA tab is the DJ now' : 'Lost the connection to the SONARA server; retrying';
+    linkState = s;
+    paintLink(s);
     if (s === 'replaced') {
       // Two tabs must not play at once: pause this tab's set (it can resume after "Use this tab").
       if (controller.getState().running && !controller.getState().paused) controller.dispatch('pause');
@@ -404,7 +418,8 @@ async function boot() {
       wasRunning = state.running;
     }
     tabLive.disabled = !state.running;
-    if (statusEl.textContent !== state.status) statusEl.textContent = state.status;
+    const status = lm(state.status); // i18n: engine / library status lines arrive in English
+    if (statusEl.textContent !== status) statusEl.textContent = status;
     document.body.classList.toggle('yt-mode', state.provider === 'youtube');
     document.body.classList.toggle('is-running', state.running);
     document.documentElement.style.setProperty('--mood-rgb', hexToRgbTriplet(moodColor(state.mood.id))); // ambient glow
@@ -425,6 +440,11 @@ async function boot() {
   }
 
   controller.subscribe(render);
+  // i18n: a language switch re-renders everything built from state (static labels follow by themselves).
+  onLanguageChange(() => {
+    if (linkState) paintLink(linkState);
+    render(controller.getState());
+  });
   installKeyboard({ controller, live, sound, isBlocked: () => socket.replaced });
   document.addEventListener('pointerdown', () => engine.resume?.(), { once: true }); // unlock audio on first gesture
 
@@ -514,10 +534,11 @@ function createLibraryWatcher({ api, analyzer, controller, isAnalysed, isActive,
 
   function report() {
     const { total, analysed } = progress();
+    // DJState.status is broadcast to phones: English here, the host page shows it in its language (lm in render).
     controller.setHostStatus(!isActive() ? null
-      : total === 0 ? 'Add a music folder in Settings to play your own music'
-        : analysed < total && analyzer.progress().active ? analysisStatus(analysed, total)
-          : `Ready · ${total} tracks`);
+      : total === 0 ? tFor('en', 'library.addFolder')
+        : analysed < total && analyzer.progress().active ? analysisStatus(analysed, total, 'en')
+          : tFor('en', 'library.ready', { count: total }));
   }
 
   function start() {

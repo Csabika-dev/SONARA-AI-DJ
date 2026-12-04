@@ -2,6 +2,7 @@
 // clears YouTube Music's player bar. A pulsing ring shows while SONARA is mixing.
 
 import { setAttr, setClass } from './h.js';
+import { t, tr } from '../i18n/index.js';
 
 /** Waveform glyph (five rounded bars), built with createElementNS. */
 export function waveGlyph(b) {
@@ -12,7 +13,7 @@ export function waveGlyph(b) {
 
 export function createLauncher(b, { onClick }) {
   const el = b.h('button', {
-    class: 'launcher', type: 'button', title: 'SONARA (Alt+Shift+D)', 'aria-label': 'Open SONARA', 'aria-expanded': 'false',
+    class: 'launcher', type: 'button', title: tr('launcher.title'), 'aria-label': t('launcher.open'), 'aria-expanded': 'false',
     onClick: (e) => { e.preventDefault(); onClick?.(); },
   }, waveGlyph(b));
 
@@ -20,7 +21,7 @@ export function createLauncher(b, { onClick }) {
     setClass(el, 'mixing', running);
     setClass(el, 'open', open);
     setAttr(el, 'aria-expanded', open ? 'true' : 'false');
-    setAttr(el, 'aria-label', open ? 'Close SONARA' : running ? 'Open SONARA (mixing)' : 'Open SONARA');
+    setAttr(el, 'aria-label', t(open ? 'launcher.close' : running ? 'launcher.openMixing' : 'launcher.open'));
   }
   return { el, update };
 }

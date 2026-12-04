@@ -16,6 +16,8 @@ import { loadSettings, saveSettings, clampSource, clampAi, clampTasteOptions, so
 import { isExcluded, bannedList, tasteCounts } from '../taste/taste.js';
 import { createLocalPlanner } from '../ai/planner.js';
 import { tempoPct, pctText } from '../ui/format.js';
+import { t, t as tx, setLang, getLang, resolveLang, LANG_PREFS, errorText, moodLabel } from '../i18n/index.js';
+import { HOST_BLOCKED_STATUS } from '../performer/hostPlayer.js';
 import { normalizeSetlist, toText, setTitle, youtubeVideoIds, ytmDescription, YTM_TITLE_MAX } from '../../../src/export/setlist.js';
 
 export const TASTE_KEY = 'sonara.ytm.taste';
@@ -37,9 +39,28 @@ const REQUIRED = [
 ];
 
 const other = (deck) => (deck === 'A' ? 'B' : 'A');
-const errText = (e) => (e && e.message) || String(e);
+const errText = (e) => (e && e.message) || String(e); // English, for the log
+const uiErr = (e) => errorText(e); // translated, for the panel
 const isDeck = (d) => d === 'A' || d === 'B';
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+
+/**
+ * The default playlist name in the panel language: "SONARA set · Club · 4 Dec 2026" (src/export/setlist.js) in English,
+ * "SONARA szett · Klub · 2026. dec. 4." in Hungarian (translated mood name, local date format). Pure but for the language.
+ */
+export function localSetTitle(setlist) {
+  const set = normalizeSetlist(setlist);
+  if (getLang() === 'en' || set.title) return setTitle(set);
+  const m = set.mood || {};
+  const clean = (s) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60) : '');
+  const mood = m.id === 'custom' ? clean(m.text) || clean(set.journey) || t('save.customMood')
+    : clean(m.id ? moodLabel(m) : '') || clean(m.label) || clean(set.journey);
+  let date = '';
+  if (finite(set.startedAt)) {
+    try { date = new Intl.DateTimeFormat(getLang(), { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(set.startedAt)); } catch { date = ''; }
+  }
+  return [t('save.setPrefix'), mood, date].filter(Boolean).join(' · ').slice(0, YTM_TITLE_MAX);
+}
 
 /** In-memory stand-in when the storage bridge never answers (the app still works, nothing is remembered). */
 export function memoryStorage() {
@@ -68,7 +89,7 @@ function idleSessionState(settings) {
   const mood = getMood(settings.mood);
   return {
     running: false, paused: false, provider: 'youtube-music', capabilities: { tempo: true, eq: true, fx: true },
-    mood: { id: settings.mood, label: settings.mood === 'custom' ? 'Custom' : mood?.label || settings.mood, ...(settings.text ? { text: settings.text } : {}) },
+    mood: { id: settings.mood, label: settings.mood === 'custom' ? t('mood.custom') : mood?.label || settings.mood, ...(settings.text ? { text: settings.text } : {}) },
     intensity: settings.intensity, energy: 0, track: null, upcoming: [], transition: null,
     session: { startedAt: null, elapsed: 0, tracksPlayed: 0 }, status: 'Ready', journey: null,
   };
@@ -113,7 +134,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   let panelOpen = false;
   let tab = 'mix';
   let starting = false;
-  let notice = null; // { text, level, until }
+  let notice = null; // { text, level, until, kind }
   let library = { items: [], loading: false, error: null, loaded: false };
   let savingSet = false; // a "Save set to YouTube Music" request is in flight (no double playlists)
   const listeners = new Set();
@@ -164,8 +185,8 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     } catch { /* console may be unavailable */ }
   }
 
-  function setNotice(text, level = 'info', ms = NOTICE_MS) {
-    notice = text ? { text: String(text), level, until: d.now() + ms } : null;
+  function setNotice(text, level = 'info', ms = NOTICE_MS, kind = null) {
+    notice = text ? { text: String(text), level, until: d.now() + ms, kind } : null;
     if (level === 'error') log('error', text);
     emitSoon();
   }
@@ -200,7 +221,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
   function saveNow() {
     if (saveTimer !== null) { d.clearTimeout(saveTimer); saveTimer = null; }
-    if (storage && settings) settings = saveSettings(storage, { ...settings, ui: { tab } });
+    if (storage && settings) settings = saveSettings(storage, { ...settings, ui: { ...settings.ui, tab } });
   }
 
   // ------------------------------------------------------------------------------------------------------
@@ -259,7 +280,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     const names = Array.isArray(track?.artists) && track.artists.length
       ? track.artists.map((a) => (typeof a === 'string' ? a : a?.name)).filter(Boolean).join(', ')
       : track?.artist || '';
-    return { id: track.videoId || track.id, title: track.title || 'this track', artist: names };
+    return { id: track.videoId || track.id, title: track.title || t('notice.this'), artist: names };
   }
 
   /**
@@ -268,18 +289,18 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
    * after a failure, or after turning the option on, tries once more.
    */
   async function likeOnYtm(track) {
-    if (!settings.taste.likeOnYtm) return '';
+    if (!settings.taste.likeOnYtm) return null;
     const videoId = track?.videoId || track?.id;
-    if (!signedIn()) return ' (sign in to YouTube Music to like it there too)';
-    if (typeof api?.likeSong !== 'function' || !VIDEO_ID.test(String(videoId || ''))) return '';
+    if (!signedIn()) return { key: 'notice.likedSignIn' };
+    if (typeof api?.likeSong !== 'function' || !VIDEO_ID.test(String(videoId || ''))) return null;
     ytmLikedIds.add(track.id); // in flight: a second press meanwhile sends nothing
     try {
       await api.likeSong(videoId);
-      return ' and on YouTube Music';
+      return { key: 'notice.likedYtm' };
     } catch (e) {
       ytmLikedIds.delete(track.id);
       log('warn', `Like on YouTube Music: ${errText(e)}`);
-      return `. YouTube Music did not take the like (${errText(e)})`;
+      return { key: 'notice.likedYtmFailed', error: uiErr(e) };
     }
   }
 
@@ -541,17 +562,17 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     sub('audio-blocked', (a, b) => {
       const { deck } = eventArgs(a, b);
       if (isDeck(deck)) blocked[deck] = true;
-      setNotice(`Click "Tap to connect" on deck ${isDeck(deck) ? deck : ''} to let SONARA play sound.`.replace('  ', ' '), 'error', 60000);
+      setNotice(isDeck(deck) ? t('notice.tapDeck', { deck }) : t('notice.tapDecks'), 'error', 60000, 'tap');
     });
     sub('audio-ok', (a, b) => {
       const { deck } = eventArgs(a, b);
       if (isDeck(deck)) blocked[deck] = false;
-      if (!blocked.A && !blocked.B && notice?.text?.includes('Tap to connect')) setNotice(null);
+      if (!blocked.A && !blocked.B && notice?.kind === 'tap') setNotice(null);
       emitSoon();
     });
     sub('graph-silent', (a, b) => {
       const { deck } = eventArgs(a, b);
-      setNotice(`Deck ${isDeck(deck) ? deck : ''} switched to safe mode: volume-only mixing, no EQ or effects.`.replace('  ', ' '), 'info');
+      setNotice(t('notice.safeMode', { deck: isDeck(deck) ? deck : '' }).replace('  ', ' ').trim(), 'info');
     });
 
     tickTimer = d.setInterval(() => tick(), TICK_MS);
@@ -564,7 +585,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
         emitSoon();
       }, (e) => {
         engineStatus = 'error';
-        setNotice(`The decks did not load (${errText(e)}). Press Start to try again.`, 'error', 30000);
+        setNotice(t('notice.decksFailed', { error: uiErr(e) }), 'error', 30000);
         throw e;
       });
     engine.ready.catch(() => {});
@@ -647,15 +668,15 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   function statusLine(base) {
     const now = d.now();
     if (notice && notice.until > now) return { status: notice.text, statusLevel: notice.level };
-    if (engineStatus === 'starting' && !base.running) return { status: 'Loading the decks', statusLevel: 'info' };
+    if (engineStatus === 'starting' && !base.running) return { status: t('status.loadingDecks'), statusLevel: 'info' };
     if (base.running && analysing) {
-      const name = analysing.track?.title ? `"${analysing.track.title}"` : 'the next track';
-      if (analysing.phase === 'analysing') return { status: `Working out the beat and key of ${name}`, statusLevel: 'info' };
-      return { status: `Analysing ${name} (${pctText(analysing.fraction)})`, statusLevel: 'info' };
+      const name = analysing.track?.title ? t('status.quoted', { title: analysing.track.title }) : t('status.theNext');
+      if (analysing.phase === 'analysing') return { status: t('status.workingOut', { name }), statusLevel: 'info' };
+      return { status: t('status.analysing', { name, pct: pctText(analysing.fraction) }), statusLevel: 'info' };
     }
-    if (ai.planning) return { status: ai.planning, statusLevel: 'info' };
+    if (ai.planning) return { status: t('ai.planning'), statusLevel: 'info' };
     if (!base.running && library.error && tab === 'music') return { status: library.error, statusLevel: 'info' };
-    return { status: base.status || 'Ready', statusLevel: 'info' };
+    return { status: base.status || t('status.ready'), statusLevel: 'info' };
   }
 
   function aiView() {
@@ -668,7 +689,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   }
 
   async function detectAi({ refresh = false } = {}) {
-    if (!aiPlanner || ai.detecting) return { ok: false, error: 'Already checking' };
+    if (!aiPlanner || ai.detecting) return { ok: false, error: t('err.alreadyChecking') };
     ai = { ...ai, detecting: true, error: null };
     emitSoon();
     const r = await aiPlanner.detect({ refresh });
@@ -699,6 +720,8 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       settings: { mood: settings.mood, text: settings.text, intensity: settings.intensity, source: settings.source },
       panelOpen,
       tab,
+      lang: getLang(),
+      langPref: settings.ui.lang,
       engine: engineStatus,
       starting,
       library: { ...library },
@@ -732,8 +755,8 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     const youtube = youtubeVideoIds(set).length;
     const missing = set.tracks.filter((t) => !t.videoId).length;
     return {
-      title: setTitle(set), count: set.tracks.length, youtube, repeats: set.tracks.length - missing - youtube, missing,
-      text: toText(set), running: Boolean(engine?.session?.running),
+      title: localSetTitle(set), count: set.tracks.length, youtube, repeats: set.tracks.length - missing - youtube, missing,
+      text: `${localSetTitle(set)}\n\n${toText(set, { header: false })}`, running: Boolean(engine?.session?.running),
     };
   }
 
@@ -754,7 +777,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     panelOpen = Boolean(open);
     ui?.setOpen?.(panelOpen);
     if (panelOpen && !engine) {
-      try { ensureEngine(); } catch (e) { engineStatus = 'error'; setNotice(`Couldn't set up the decks: ${errText(e)}`, 'error'); }
+      try { ensureEngine(); } catch (e) { engineStatus = 'error'; setNotice(t('notice.decksSetup', { error: uiErr(e) }), 'error'); }
     }
     // Show what local AI is available (cheap: two 1.5 s loopback probes in the background, none without permission).
     if (panelOpen && settings.ai.provider !== 'builtin' && !ai.detecting && d.now() - ai.detectedAt > AI_DETECT_STALE_MS) {
@@ -763,7 +786,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   }
 
   function requireTrack() {
-    if (!engine?.session?.running || !liveTrack) throw new Error('Nothing is playing yet');
+    if (!engine?.session?.running || !liveTrack) throw new Error(t('err.nothingPlayingYet'));
     return liveTrack;
   }
 
@@ -773,7 +796,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
   const handlers = {
     async start({ mood, text } = {}) {
-      if (starting) return { ok: false, error: 'Already starting' };
+      if (starting) return { ok: false, error: t('err.alreadyStarting') };
       if (engineStatus === 'error') teardownEngine();
       const eng = ensureEngine();
       // Inside the click: ask the decks to unlock audio before anything is awaited.
@@ -786,19 +809,19 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       try {
         const moodId = mood ?? settings.mood;
         const vibe = typeof text === 'string' ? text.trim() : moodId === 'custom' ? settings.text : '';
-        if (moodId === 'custom' && !vibe) throw new Error('Describe the vibe first, then press Start');
-        if (!getMood(moodId)) throw new Error(`Unknown mood "${moodId}"`);
+        if (moodId === 'custom' && !vibe) throw new Error(t('err.describeFirstStart'));
+        if (!getMood(moodId)) throw new Error(t('err.unknownMood', { mood: moodId }));
         settings = { ...settings, mood: moodId, text: moodId === 'custom' ? vibe : settings.text };
         saveNow();
         await eng.ready;
         if (!resume) resume = Promise.resolve(eng.decks.resumeAudio());
         const audio = await resume.catch((e) => { log('warn', `Audio unlock: ${errText(e)}`); return null; });
         for (const k of ['A', 'B']) if (audio && audio[k] !== undefined) blocked[k] = audio[k] === 'suspended';
-        if (blocked.A || blocked.B) setNotice('Click "Tap to connect" on the decks to let SONARA play sound.', 'error', 60000);
+        if (blocked.A || blocked.B) setNotice(t('notice.tapDecks'), 'error', 60000, 'tap');
         try { hostGuard?.engage?.(); } catch (e) { log('warn', `Host player: ${errText(e)}`); }
         try { taste.decay?.(); } catch (e) { log('warn', `Taste decay: ${errText(e)}`); }
         const ok = await eng.session.start({ moodId, text: moodId === 'custom' ? vibe : undefined, intensity: settings.intensity });
-        if (!ok && eng.session.running) setNotice('Still looking for playable music…', 'info');
+        if (!ok && eng.session.running) setNotice(t('notice.stillLooking'), 'info');
         return { ok: true, playing: Boolean(ok) };
       } finally {
         starting = false;
@@ -819,7 +842,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     async startStop() { return engine?.session?.running ? handlers.stop() : handlers.start({}); },
     async pauseResume() {
       const s = engine?.session;
-      if (!s?.running) return { ok: false, error: 'Nothing is playing' };
+      if (!s?.running) return { ok: false, error: t('err.nothingPlaying') };
       if (s.paused) s.resume(); else s.pause();
       return { ok: true };
     },
@@ -832,7 +855,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       // cached analysis or on estimates).
       abortPrelistens();
       const ok = await engine.session.skip();
-      if (!ok) setNotice('Already mixing into the next track', 'info', 3000);
+      if (!ok) setNotice(t('notice.alreadyMixing'), 'info', 3000);
       return { ok: true, skipped: Boolean(ok) };
     },
 
@@ -844,11 +867,11 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       if (!already) {
         likedIds.add(track.id);
         feedback('like', track, livePosition());
-        setNotice(`Got it: more like "${track.title || 'this'}"`, 'info', 3000);
+        setNotice(t('notice.moreLike', { title: track.title || t('notice.this') }), 'info', 3000);
       }
       if (settings.taste.likeOnYtm) {
         const note = await likeOnYtm(track);
-        if (note) setNotice(`Liked "${track.title || 'this'}" in SONARA${note}`, note.startsWith('. ') ? 'error' : 'info', 5000);
+        if (note) setNotice(t(note.key, { title: track.title || t('notice.this'), error: note.error }), note.error ? 'error' : 'info', 5000);
       }
       return already ? { ok: true, already: true } : { ok: true };
     },
@@ -861,7 +884,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       if (tasteEntry(track)?.banned !== true) feedback('ban', track, livePosition());
       feedbackDone.add(track.id);
       lastBanned = trackLabel(track);
-      setNotice(`"${track.title || 'This track'}" won't play again`, 'info', 4000);
+      setNotice(t('notice.banned', { title: track.title || t('notice.thisTrack') }), 'info', 4000);
       abortPrelistens();
       const ok = await engine.session.skip();
       return { ok: true, skipped: Boolean(ok) };
@@ -873,10 +896,10 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       if (id === undefined || id === null || id === '') target = lastBanned;
       else if (lastBanned?.id === id) target = lastBanned;
       else target = bannedList(tasteNow() || {}, Infinity).find((b) => b.id === id) || null;
-      if (!target) throw new Error('Nothing to undo');
+      if (!target) throw new Error(t('err.nothingToUndo'));
       feedback('unban', { videoId: target.id, title: target.title, artist: target.artist });
       if (lastBanned?.id === target.id) lastBanned = null;
-      setNotice(`"${target.title}" can play again`, 'info', 3000);
+      setNotice(t('notice.unbanned', { title: target.title }), 'info', 3000);
       return { ok: true };
     },
 
@@ -893,7 +916,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       // Pressed again while the track is still live (skip refused, or mid-crossfade): no second artist penalty.
       if (tasteEntry(track)?.disliked !== true) feedback('dislike', track, livePosition());
       feedbackDone.add(track.id);
-      setNotice(`Got it: less like "${track.title || 'this'}"`, 'info', 3000);
+      setNotice(t('notice.lessLike', { title: track.title || t('notice.this') }), 'info', 3000);
       abortPrelistens();
       const ok = await engine.session.skip();
       return { ok: true, skipped: Boolean(ok) };
@@ -901,8 +924,8 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
     async setMood({ mood, text } = {}) {
       const vibe = typeof text === 'string' ? text.trim().slice(0, 300) : '';
-      if (mood === 'custom' && !vibe) throw new Error('Describe the vibe first');
-      if (!getMood(mood)) throw new Error(`Unknown mood "${mood}"`);
+      if (mood === 'custom' && !vibe) throw new Error(t('err.describeFirst'));
+      if (!getMood(mood)) throw new Error(t('err.unknownMood', { mood }));
       settings = { ...settings, mood, text: mood === 'custom' ? vibe : settings.text };
       saveNow();
       emitSoon();
@@ -912,7 +935,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
     async setIntensity({ value } = {}) {
       const v = Number(value);
-      if (!finite(v)) throw new Error('Intensity must be a number');
+      if (!finite(v)) throw new Error(t('err.intensityNumber'));
       settings = { ...settings, intensity: Math.min(1, Math.max(0, v)) };
       saveSoon();
       engine?.session?.setIntensity(settings.intensity);
@@ -920,7 +943,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     },
 
     async setSource({ source } = {}) {
-      if (!source || typeof source !== 'object') throw new Error('No source given');
+      if (!source || typeof source !== 'object') throw new Error(t('err.noSource'));
       let wanted = { ...settings.source, ...source };
       if (wanted.kind === 'link' && source.link && !source.playlistId) {
         const res = sourceFromLink(source.link, d.parseSourceUrl, settings.source);
@@ -928,12 +951,12 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
         wanted = res.source;
       }
       if ((wanted.kind === 'playlist' || wanted.kind === 'liked') && !signedIn()) {
-        throw new Error('Sign in to YouTube Music to use your playlists and Liked songs');
+        throw new Error(t('err.signInSources'));
       }
       const next = clampSource(wanted);
       if (next.kind !== wanted.kind) {
-        throw new Error(wanted.kind === 'playlist' ? 'Choose a playlist first'
-          : wanted.kind === 'link' ? 'Paste a playlist link first' : wanted.kind === 'artists' ? 'Add at least one artist' : 'That source is not available');
+        throw new Error(wanted.kind === 'playlist' ? t('err.choosePlaylist')
+          : wanted.kind === 'link' ? t('err.pasteLink') : wanted.kind === 'artists' ? t('err.addArtist') : t('err.sourceUnavailable'));
       }
       const changed = JSON.stringify(next) !== JSON.stringify(settings.source);
       settings = { ...settings, source: next };
@@ -946,12 +969,13 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
         try {
           await engine.catalogRaw.refreshSource?.();
         } catch (e) {
-          setNotice(`Couldn't load that source: ${errText(e)}`, 'error');
-          return { ok: false, error: errText(e) };
+          log('warn', `Source: ${errText(e)}`);
+          setNotice(t('notice.sourceFailed', { error: uiErr(e) }), 'error');
+          return { ok: false, error: uiErr(e) };
         }
         const s = engine.session;
         if (s.running) {
-          setNotice('Switching music source: the current song keeps playing', 'info', 5000);
+          setNotice(t('notice.switchingSource'), 'info', 5000);
           await s.setMood({ moodId: s.moodId, text: s.text });
         }
       }
@@ -960,7 +984,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
     async loadLibrary({ force = false } = {}) {
       if (!signedIn()) {
-        library = { ...library, error: 'Sign in to YouTube Music to use your playlists.', loading: false };
+        library = { ...library, error: t('err.signInPlaylists'), loading: false };
         return { ok: false, error: library.error };
       }
       if (library.loading || (library.loaded && !force)) return { ok: true };
@@ -971,7 +995,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
         library = { items: Array.isArray(items) ? items.filter((p) => p && p.id) : [], loading: false, error: null, loaded: true };
         return { ok: true };
       } catch (e) {
-        const error = e?.code === 'AUTH' ? 'Sign in to YouTube Music to use your playlists.' : `Couldn't load your playlists: ${errText(e)}`;
+        const error = e?.code === 'AUTH' ? t('err.signInPlaylists') : t('err.playlistsFailed', { error: uiErr(e) });
         library = { ...library, loading: false, error, loaded: false };
         return { ok: false, error };
       }
@@ -991,7 +1015,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     },
 
     async setFx({ name, enabled, amount } = {}) {
-      if (!FX_NAMES.includes(name)) throw new Error(`Unknown effect "${name}"`);
+      if (!FX_NAMES.includes(name)) throw new Error(t('err.unknownEffect', { name }));
       const cur = { ...settings.sound.fx[name] };
       if (enabled !== undefined) cur.enabled = Boolean(enabled);
       if (finite(Number(amount)) && amount !== null && amount !== undefined) cur.amount = Number(amount);
@@ -1000,7 +1024,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
     async setVolume({ value } = {}) {
       const v = Number(value);
-      if (!finite(v)) throw new Error('Volume must be a number');
+      if (!finite(v)) throw new Error(t('err.volumeNumber'));
       settings = { ...settings, sound: clampSound({ ...settings.sound, volume: Math.min(1, Math.max(0, v)) }) };
       saveSoon();
       try { engine?.performerRaw?.setVolume?.(settings.sound.volume); } catch (e) { log('warn', `Volume: ${errText(e)}`); }
@@ -1022,7 +1046,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     async detectAi() { return detectAi({ refresh: true }); },
 
     async testAi({ text } = {}) {
-      if (ai.testing) return { ok: false, error: 'A test is already running' };
+      if (ai.testing) return { ok: false, error: t('err.testRunning') };
       ai = { ...ai, testing: true, test: null };
       emitSoon();
       try {
@@ -1042,7 +1066,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     /** Opens the extension page where the user allows SONARA to reach 127.0.0.1 / localhost. */
     async openAiSetup() {
       const r = await aiPlanner.openSetup();
-      if (!r?.ok) throw new Error('Could not open the SONARA setup page. Open it from the browser\'s extension menu.');
+      if (!r?.ok) throw new Error(t('err.openSetup'));
       return { ok: true };
     },
 
@@ -1057,20 +1081,20 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
      * track count the user saw (setlistInfo().count): tracks that started playing after that are not added.
      */
     async saveSetToYtm({ title, confirmed, upTo } = {}) {
-      if (confirmed !== true) throw new Error('Confirm the playlist name and track count first');
-      if (savingSet) return { ok: false, error: 'Already saving the set' };
-      if (!signedIn()) throw new Error('Sign in to YouTube Music to save the set as a playlist');
+      if (confirmed !== true) throw new Error(t('err.confirmFirst'));
+      if (savingSet) return { ok: false, error: t('err.alreadySaving') };
+      if (!signedIn()) throw new Error(t('err.signInSave'));
       const set = confirmedSetlist(upTo);
       const videoIds = youtubeVideoIds(set);
-      if (!videoIds.length) throw new Error('Nothing to save yet: play a few tracks first');
-      const name = (typeof title === 'string' && title.trim() ? title.trim() : setTitle(set)).slice(0, YTM_TITLE_MAX);
+      if (!videoIds.length) throw new Error(t('err.nothingToSave'));
+      const name = (typeof title === 'string' && title.trim() ? title.trim() : localSetTitle(set)).slice(0, YTM_TITLE_MAX);
       savingSet = true;
       emitSoon();
       try {
         const r = await api.createPlaylist({ title: name, description: ytmDescription(set), videoIds });
         setNotice(r.failed
-          ? `Saved "${name}" to your library with ${r.added} of ${videoIds.length} tracks`
-          : `Saved "${name}" to your library (${r.added} tracks, private)`, r.failed ? 'error' : 'info', 8000);
+          ? t('notice.savedPartial', { title: name, added: r.added, total: videoIds.length })
+          : t('notice.saved', { title: name, count: r.added }), r.failed ? 'error' : 'info', 8000);
         return { ok: true, playlistId: r.playlistId, url: r.url, added: r.added, failed: r.failed, title: name };
       } finally {
         savingSet = false;
@@ -1083,11 +1107,20 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     async closePanel() { setPanel(false); return { ok: true }; },
 
     async setTab({ tab: t } = {}) {
-      if (!TABS.includes(t)) throw new Error(`Unknown tab "${t}"`);
+      if (!TABS.includes(t)) throw new Error(tx('err.unknownTab', { tab: t }));
       tab = t;
       saveSoon();
       if (t === 'music' && signedIn() && !library.loaded && !library.loading) handlers.loadLibrary({}).then(() => emitSoon(), () => {});
       return { ok: true };
+    },
+
+    /** Panel language: 'en' | 'hu', or 'auto' to follow the browser language again. Remembered in the settings. */
+    async setLang({ lang } = {}) {
+      if (!LANG_PREFS.includes(lang)) throw new Error(t('err.unknownLang', { lang: String(lang) }));
+      settings = { ...settings, ui: { ...settings.ui, lang } };
+      saveNow();
+      applyLang();
+      return { ok: true, lang: getLang() };
     },
 
     async resetTaste() {
@@ -1100,10 +1133,17 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       }
       likedIds.clear();
       lastBanned = null;
-      setNotice('SONARA forgot your likes, dislikes, never-play list and skips', 'info', 4000);
+      setNotice(t('notice.forgot'), 'info', 4000);
       return { ok: true };
     },
   };
+
+  /** The saved language preference, or the browser language for 'auto' (only this page's navigator). */
+  function applyLang() {
+    let nav = null;
+    try { nav = win?.navigator ?? null; } catch { nav = null; }
+    setLang(resolveLang(settings?.ui?.lang, nav));
+  }
 
   function updateSound(next) {
     settings = { ...settings, sound: clampSound(next) };
@@ -1115,14 +1155,15 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   async function dispatch(cmd, args = {}) {
     const fn = Object.prototype.hasOwnProperty.call(handlers, cmd) ? handlers[cmd] : null;
     if (!fn) return { ok: false, error: `Unknown command "${cmd}"` };
-    if (!inited) return { ok: false, error: 'SONARA is still loading' };
+    if (!inited) return { ok: false, error: t('err.stillLoading') };
     try {
       const r = await fn(args && typeof args === 'object' ? args : {});
       emitSoon();
       return r || { ok: true };
     } catch (e) {
-      setNotice(errText(e), 'error');
-      return { ok: false, error: errText(e) };
+      if (e?.code || e?.i18nKey) log('warn', `${cmd}: ${errText(e)}`);
+      setNotice(uiErr(e), 'error');
+      return { ok: false, error: uiErr(e) };
     }
   }
 
@@ -1158,6 +1199,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     }
     settings = loadSettings(storage);
     tab = settings.ui.tab;
+    applyLang();
     const llmRequest = (msg, opts) => (typeof storage.llm === 'function'
       ? storage.llm(msg, opts)
       : Promise.resolve({ ok: false, code: 'no-bridge', error: 'The extension bridge is not connected' }));
@@ -1174,7 +1216,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
     api = d.createYtmApi({ innertube, log });
     tasteInner = d.createTasteStore({ storage });
     cache = d.createAnalysisCache({ storage });
-    hostGuard = d.createHostGuard({ doc, onStatus: (m) => setNotice(m, 'info') });
+    hostGuard = d.createHostGuard({ doc, onStatus: (m) => setNotice(m === HOST_BLOCKED_STATUS ? t('notice.hostBlocked') : m, 'info') });
 
     ui = d.mountUi({ doc, win, dispatch, parseSourceUrl: d.parseSourceUrl, clipboard: win?.navigator?.clipboard ?? null });
     if (typeof storage.on === 'function') {

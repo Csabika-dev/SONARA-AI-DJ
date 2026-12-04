@@ -2,6 +2,7 @@
 
 import { h, setText } from './dom.js';
 import { gradientArt, initials } from './format.js';
+import { getLanguage, t, trackText } from '../i18n/index.js';
 
 let resolveSrc = (src) => src;
 
@@ -31,11 +32,11 @@ export function createArtwork(className = 'art') {
   img.addEventListener('error', () => { failedSrc = img.getAttribute('src'); el.classList.remove('has-image'); });
 
   function update(track) {
-    const key = track ? `${track.title}|${track.artist}|${track.artwork}` : '';
+    const key = `${getLanguage()}|${track ? `${track.title}|${track.artist}|${track.artwork}` : ''}`;
     if (key === currentKey) return;
     currentKey = key;
     el.style.background = track ? gradientArt(track.title, track.artist) : '';
-    el.setAttribute('aria-label', track ? `Artwork for ${track.title} by ${track.artist}` : 'No track');
+    el.setAttribute('aria-label', track ? t('art.label', { title: trackText(track.title, 'title'), artist: trackText(track.artist, 'artist') }) : t('art.none'));
     setText(label, track ? initials(track.title) : '');
     el.classList.remove('has-image');
     const src = artworkSrc(track?.artwork);

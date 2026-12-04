@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { buildManifest, manifestFiles, ENTRIES, COPIES, MANIFEST_DIR, ICONS_DIR } from '../extension-ytm/build.mjs';
+import { buildManifest, manifestFiles, ENTRIES, COPIES, MANIFEST_DIR, ICONS_DIR, localeMessages, localeProblems, manifestMessageNames } from '../extension-ytm/build.mjs';
 import { renderIcon, renderSvg, barRects, SIZES } from '../extension-ytm/scripts/make-icons.mjs';
 import { MANIFEST_HOSTS } from './ytm-helpers.js';
 
@@ -17,10 +17,12 @@ const builtFiles = new Set([...ENTRIES.map((e) => e.out), ...COPIES.map((c) => c
 test('both: MV3 identity, version from base.json, same shared fields', () => {
   for (const m of [chrome, firefox]) {
     assert.equal(m.manifest_version, 3);
-    assert.equal(m.name, 'SONARA for YouTube Music');
+    assert.equal(m.name, '__MSG_extName__', 'name comes from _locales (English + Hungarian)');
+    assert.equal(m.description, '__MSG_extDescription__');
+    assert.equal(m.default_locale, 'en');
+    assert.deepEqual(localeProblems(m), []);
     assert.match(m.version, /^\d+\.\d+\.\d+$/);
     assert.equal(m.version, base.version);
-    assert.ok(m.description.length > 20 && m.description.length <= 132, 'store description length limit');
     assert.deepEqual(m.permissions.sort(), ['storage', 'unlimitedStorage']);
     assert.deepEqual(m.host_permissions, MANIFEST_HOSTS);
     assert.equal(m.action.default_title, 'SONARA');
@@ -28,6 +30,21 @@ test('both: MV3 identity, version from base.json, same shared fields', () => {
   }
   assert.deepEqual(chrome.content_scripts, firefox.content_scripts);
   assert.deepEqual(chrome.web_accessible_resources, firefox.web_accessible_resources);
+});
+
+test('locales: English and Hungarian name/description, store limits, English is the default', () => {
+  const msgs = localeMessages();
+  assert.deepEqual(Object.keys(msgs).sort(), ['en', 'hu']);
+  assert.equal(msgs.en.extName.message, 'SONARA for YouTube Music');
+  assert.equal(msgs.hu.extName.message, 'SONARA a YouTube Musichoz');
+  for (const [lang, m] of Object.entries(msgs)) {
+    assert.ok(m.extName.message.length <= 45, `${lang}: name fits the store limit`);
+    assert.ok(m.extDescription.message.length > 20 && m.extDescription.message.length <= 132, `${lang}: store description length limit`);
+    for (const name of Object.keys(m)) assert.match(name, /^[A-Za-z0-9_@]+$/, 'valid message name');
+  }
+  assert.deepEqual(manifestMessageNames(chrome).sort(), ['extDescription', 'extName']);
+  assert.deepEqual(localeProblems({ name: '__MSG_nope__', default_locale: 'en' }, msgs), ['_locales/en: missing message "nope"', '_locales/hu: missing message "nope"']);
+  assert.deepEqual(localeProblems({ name: '__MSG_extName__' }, msgs), ['manifest uses __MSG_*__ but has no default_locale']);
 });
 
 test('both: least privilege (no tabs, scripting, webRequest, <all_urls>, cookies)', () => {

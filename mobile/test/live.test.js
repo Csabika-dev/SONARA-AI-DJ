@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { CommandError } from '../src/client.js';
+import en from '../src/i18n/en.js';
 import {
   FEEDBACK_COMMANDS,
   isUnknownCommandError,
@@ -223,9 +224,13 @@ describe('screens wire the new features', () => {
     assert.doesNotMatch(extras, /client\.send\(cmd, \{\}\)/);
     assert.match(extras, /tasteCommand\(kind, state, localLiked\)/);
     assert.match(extras, /client\.send\(command\.cmd, command\.args\)/);
-    assert.match(extras, /Dislike and skip this song/);
-    assert.match(extras, /Remove like/);
-    assert.match(extras, /Remove dislike/);
+    // Labels live in src/i18n (English shown here, Hungarian in hu.js).
+    assert.match(extras, /t\('feedback\.dislikeA11y'\)/);
+    assert.match(extras, /t\('feedback\.removeLikeA11y'\)/);
+    assert.match(extras, /t\('feedback\.removeDislikeA11y'\)/);
+    assert.equal(en['feedback.dislikeA11y'], 'Dislike and skip this song');
+    assert.equal(en['feedback.removeLikeA11y'], 'Remove like');
+    assert.equal(en['feedback.removeDislikeA11y'], 'Remove dislike');
     assert.match(extras, /send\('like'\)/);
     assert.match(extras, /send\('dislike'\)/);
     assert.match(extras, /isUnknownCommandError/);
@@ -233,7 +238,8 @@ describe('screens wire the new features', () => {
 
   test('Mood screen has the "Describe a vibe" box sending setMood/start with mood custom + text', () => {
     const mood = read('../src/screens/MoodScreen.js');
-    assert.match(mood, /Describe a vibe/);
+    assert.match(mood, /t\('mood\.describeTitle'\)/);
+    assert.equal(en['mood.describeTitle'], 'Describe a vibe');
     assert.match(mood, /choose\('custom', custom\.trim\(\)\)/);
     assert.match(mood, /running \? 'setMood' : 'start'/);
   });

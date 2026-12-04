@@ -11,12 +11,12 @@
   <script type="module" src="/web/app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#views">Skip to content</a>
+  <a class="skip-link" href="#views" data-i18n="app.skip">Skip to content</a>
 
   <div id="boot" class="boot" aria-live="polite">
     <div class="boot-card">
       <div class="wordmark" aria-label="SONARA">SONARA</div>
-      <p class="boot-line">Warming up the decks…</p>
+      <p class="boot-line" data-i18n="boot.warming">Warming up the decks…</p>
     </div>
   </div>
 
@@ -26,15 +26,15 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <span class="wordmark">SONARA</span>
       </div>
-      <nav class="tabs" role="tablist" aria-label="Views">
-        <button id="tab-start" class="tab" type="button" role="tab" aria-selected="true" aria-controls="views">Moods</button>
-        <button id="tab-live" class="tab" type="button" role="tab" aria-selected="false" aria-controls="views" disabled>Live</button>
+      <nav class="tabs" role="tablist" aria-label="Views" data-i18n-attr="aria-label:app.views">
+        <button id="tab-start" class="tab" type="button" role="tab" aria-selected="true" aria-controls="views" data-i18n="app.tabMoods">Moods</button>
+        <button id="tab-live" class="tab" type="button" role="tab" aria-selected="false" aria-controls="views" disabled data-i18n="app.tabLive">Live</button>
       </nav>
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <div class="topbar-actions">
         <span id="link" class="link-state" data-state="reconnecting">Connecting…</span>
-        <button id="btn-sound" class="btn-pill" type="button" aria-controls="sound-drawer">Sound</button>
-        <button id="btn-settings" class="btn-pill" type="button">Settings</button>
+        <button id="btn-sound" class="btn-pill" type="button" aria-controls="sound-drawer" data-i18n="sound.title">Sound</button>
+        <button id="btn-settings" class="btn-pill" type="button" data-i18n="settings.title">Settings</button>
       </div>
     </header>
 
@@ -43,7 +43,7 @@
   </div>
 
   <!-- YouTube mode: the official IFrame players live here (shown as a small panel while YouTube plays). -->
-  <div id="yt-players" class="yt-players" aria-label="YouTube player"></div>
+  <div id="yt-players" class="yt-players" aria-label="YouTube player" data-i18n-attr="aria-label:app.ytPlayer"></div>
   <div id="toasts" class="toasts" aria-live="polite"></div>
 </body>
 </html>

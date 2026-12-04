@@ -3,6 +3,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildExports, fetchLocalPaths, linkLabel, showLastSet, mountLastSetOnStart } from '../web/ui/saveSetDialog.js';
+import { setLanguage } from '../web/i18n/index.js';
 import { DJSession } from '../src/engine/session.js';
 import { createFakeDocument, FakeElement } from './ytm-helpers.js';
 
@@ -68,6 +69,23 @@ describe('save set dialog: exports', () => {
     assert.equal(x.links.length, 1);
     assert.equal(x.links[0].url, 'https://www.youtube.com/watch_videos?video_ids=dQw4w9WgXcQ');
     assert.deepEqual(x.localIds, ['aaaaaaaaaaaaaaaa']);
+  });
+
+  test('the dialog title follows the UI language; the exported files keep the English title', () => {
+    const late = { ...set, mood: { id: 'late-night', label: 'Late night' } };
+    assert.equal(buildExports(late).displayTitle, 'SONARA set · Late Night · 4 Dec 2026');
+    setLanguage('hu', { doc: null });
+    try {
+      const x = buildExports(late);
+      assert.equal(x.title, 'SONARA set · Late night · 4 Dec 2026', 'files stay English');
+      assert.match(x.displayTitle, /^SONARA szett · Késő este · 2026\. dec\.? 4\.$/);
+      assert.doesNotMatch(x.displayTitle, /Late night|Late Night|Dec 2026/i);
+      assert.equal(buildExports({ ...late, startedAt: null }).displayTitle, 'SONARA szett · Késő este');
+      assert.equal(buildExports({ ...late, mood: { id: 'custom', label: 'Custom' } }).displayTitle.split(' · ')[1], 'Egyéni');
+      assert.equal(buildExports({ ...late, title: 'My set' }).displayTitle, 'My set', 'a title of its own is kept');
+    } finally {
+      setLanguage('en', { doc: null });
+    }
   });
 
   test('nothing played yet', () => {

@@ -15,6 +15,7 @@ import {
 } from '../live';
 import { useRemote } from '../remote';
 import { colors, gradient, radius, space } from '../theme';
+import { useT } from '../i18n/react';
 
 function Pill({ title, active, disabled, busy, onPress, label }) {
   const body = (
@@ -51,6 +52,7 @@ function Pill({ title, active, disabled, busy, onPress, label }) {
  */
 export function FeedbackButtons({ state }) {
   const { client, notify, pairing } = useRemote();
+  const t = useT();
   const host = pairing?.host || null;
   const [unsupported, setUnsupported] = useState(false);
   const [busy, setBusy] = useState(null);
@@ -78,10 +80,10 @@ export function FeedbackButtons({ state }) {
     } catch (err) {
       if (isUnknownCommandError(err)) {
         setUnsupported(true);
-        notify('Update SONARA on your computer to use Like and Dislike.', 'info');
+        notify(t('feedback.updateToast'), 'info');
       } else {
         const stillWorking = err && err.kind === 'timeout' && kind === 'dislike';
-        notify(err && err.message ? err.message : 'Something went wrong.', stillWorking ? 'info' : 'error');
+        notify(err && err.message ? err.message : t('common.error'), stillWorking ? 'info' : 'error');
       }
     } finally {
       setBusy(null);
@@ -92,8 +94,8 @@ export function FeedbackButtons({ state }) {
     <View>
       <View style={styles.feedbackRow}>
         <Pill
-          title={liked === true ? 'Liked' : 'Like'}
-          label={liked === true ? 'Remove like' : 'Like this song'}
+          title={liked === true ? t('feedback.liked') : t('feedback.like')}
+          label={liked === true ? t('feedback.removeLikeA11y') : t('feedback.likeA11y')}
           active={liked === true}
           disabled={!canUse || unsupported || (!!busy && busy !== 'like')}
           busy={busy === 'like'}
@@ -101,28 +103,29 @@ export function FeedbackButtons({ state }) {
         />
         <View style={{ width: space(3) }} />
         <Pill
-          title={liked === false ? 'Disliked' : 'Dislike'}
-          label={liked === false ? 'Remove dislike' : 'Dislike and skip this song'}
+          title={liked === false ? t('feedback.disliked') : t('feedback.dislike')}
+          label={liked === false ? t('feedback.removeDislikeA11y') : t('feedback.dislikeA11y')}
           active={liked === false}
           disabled={!canUse || unsupported || (!!busy && busy !== 'dislike')}
           busy={busy === 'dislike'}
           onPress={() => send('dislike')}
         />
       </View>
-      {unsupported ? <Text style={styles.note}>Like and Dislike need a newer SONARA on your computer.</Text> : null}
+      {unsupported ? <Text style={styles.note}>{t('feedback.unsupported')}</Text> : null}
     </View>
   );
 }
 
 /** "Listening ahead" row for DJState.next; renders nothing when the computer does not send it. */
 export function ListeningAhead({ state }) {
+  const t = useT();
   const view = listeningAhead(state);
   if (!view) return null;
   const tone = view.status === 'failed' ? colors.danger : view.status === 'ready' ? colors.accentLight : colors.muted;
   return (
-    <View style={styles.ahead} accessibilityLabel={`Listening ahead: ${view.title}. ${view.label}`}>
+    <View style={styles.ahead} accessibilityLabel={t('ahead.a11y', { title: view.title, label: view.label })}>
       <View style={styles.aheadHead}>
-        <Text style={styles.aheadLabel}>LISTENING AHEAD</Text>
+        <Text style={styles.aheadLabel}>{t('ahead.title')}</Text>
         {view.busy ? <ActivityIndicator size="small" color={colors.primary} /> : null}
       </View>
       <Text style={styles.aheadTitle} numberOfLines={1}>
@@ -154,11 +157,12 @@ export function ListeningAhead({ state }) {
  * send that field yet, so this renders nothing today (see live.js plannerLabel).
  */
 export function PlannerTag({ state }) {
+  const t = useT();
   const label = plannerLabel(state);
   if (!label) return null;
   return (
-    <Text style={styles.planner} numberOfLines={1} accessibilityLabel={`Set planned by ${label}`}>
-      Planned by <Text style={styles.plannerName}>{label}</Text>
+    <Text style={styles.planner} numberOfLines={1} accessibilityLabel={t('planner.a11y', { name: label })}>
+      {t('planner.by')} <Text style={styles.plannerName}>{label}</Text>
     </Text>
   );
 }

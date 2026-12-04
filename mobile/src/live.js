@@ -1,7 +1,8 @@
 // Pure JavaScript (no React Native imports) so it can be tested with node:test.
 // Reads the newer, optional DJState fields the Play screen shows: like/dislike state, "listening ahead"
 // (DJState.next, docs/ARCHITECTURE.md §4) and which AI planned the set. Every field is optional: an older
-// computer simply does not send it and the phone hides the matching UI.
+// computer simply does not send it and the phone hides the matching UI. Text comes from src/i18n.
+import { t } from './i18n/index.js';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -69,12 +70,12 @@ export function tasteToast(kind, undo, ack) {
   const r = isObj(ack) && isObj(ack.result) ? ack.result : null;
   const rating = ratingAfter(kind, undo, ack);
   if (kind === 'like') {
-    return rating === true ? 'Liked. The DJ will play more like this.' : 'Like removed.';
+    return rating === true ? t('taste.liked') : t('taste.likeRemoved');
   }
-  if (rating !== false) return 'Dislike removed.';
-  if (r && r.skipped === true) return 'Disliked and skipped. The DJ will play less like this.';
-  if (r && r.skipped === false) return 'Disliked. The DJ will play less like this. Tap Disliked to undo.';
-  return 'Disliked. The DJ will play less like this.';
+  if (rating !== false) return t('taste.dislikeRemoved');
+  if (r && r.skipped === true) return t('taste.dislikedSkipped');
+  if (r && r.skipped === false) return t('taste.dislikedKept');
+  return t('taste.disliked');
 }
 
 /** True when an ack error means the computer does not know the command (an older SONARA). */
@@ -84,7 +85,7 @@ export function isUnknownCommandError(err) {
   return typeof msg === 'string' && /unknown command/i.test(msg);
 }
 
-const PHASE_WORDS = { loading: 'Loading', listening: 'Listening', analysing: 'Analysing' };
+const PHASES = new Set(['loading', 'listening', 'analysing']);
 
 function bpmKey(a) {
   const parts = [];
@@ -105,31 +106,31 @@ export function listeningAhead(state) {
   if (!ANALYSIS_STATUSES.includes(a.status)) return null;
   const progress = isNum(a.progress) ? Math.min(1, Math.max(0, a.progress)) : null;
   const pct = progress == null ? '' : ` · ${Math.round(progress * 100)}%`;
-  const phase = typeof a.phase === 'string' && PHASE_WORDS[a.phase] ? PHASE_WORDS[a.phase] : null;
+  const phase = typeof a.phase === 'string' && PHASES.has(a.phase) ? t(`ahead.phase.${a.phase}`) : null;
   const measured = bpmKey(a);
   let label;
   let detail = '';
   switch (a.status) {
     case 'pending':
-      label = 'Waiting to listen ahead';
+      label = t('ahead.pending');
       break;
     case 'running':
-      label = `${phase || 'Listening ahead'}${pct}`;
+      label = `${phase || t('ahead.running')}${pct}`;
       break;
     case 'ready':
-      label = a.partial === true ? 'Ready · quick listen' : 'Ready to mix';
+      label = a.partial === true ? t('ahead.readyQuick') : t('ahead.ready');
       detail = measured;
       break;
     case 'estimated':
-      label = 'Estimated from genre';
+      label = t('ahead.estimated');
       detail = measured ? `~${measured}` : '';
       break;
     default:
-      label = "Couldn't prepare it · picking another";
+      label = t('ahead.failed');
       break;
   }
   return {
-    title: typeof next.title === 'string' && next.title ? next.title : 'Unknown title',
+    title: typeof next.title === 'string' && next.title ? next.title : t('play.unknownTitle'),
     artist: typeof next.artist === 'string' ? next.artist : '',
     status: a.status,
     label,
@@ -139,13 +140,13 @@ export function listeningAhead(state) {
   };
 }
 
-const PLANNER_LABELS = {
-  claude: 'Claude',
-  local: 'Local AI',
-  ollama: 'Local AI',
-  lmstudio: 'Local AI',
-  builtin: 'Built-in planner',
-  'built-in': 'Built-in planner',
+const PLANNER_KEYS = {
+  claude: 'planner.claude',
+  local: 'planner.local',
+  ollama: 'planner.local',
+  lmstudio: 'planner.local',
+  builtin: 'planner.builtin',
+  'built-in': 'planner.builtin',
 };
 
 /**
@@ -160,5 +161,6 @@ export function plannerLabel(state) {
   if (!isObj(state) || state.running !== true) return null;
   const source = isObj(state.journey) ? state.journey.source : null;
   if (typeof source !== 'string' || !source) return null;
-  return PLANNER_LABELS[source.toLowerCase()] || null;
+  const key = source.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(PLANNER_KEYS, key) ? t(PLANNER_KEYS[key]) : null;
 }

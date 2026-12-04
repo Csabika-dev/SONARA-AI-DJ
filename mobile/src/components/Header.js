@@ -3,15 +3,17 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { describeConnection } from '../client';
 import { useRemote } from '../remote';
 import { colors, radius, space } from '../theme';
+import { useT } from '../i18n/react';
 
 /** Output level: green when fine, amber when loud, red when clipping. */
 export function LevelDot({ meters }) {
+  const t = useT();
   if (!meters || typeof meters.peakDb !== 'number') return null;
   const clipping = !!meters.clipping;
   const c = clipping ? colors.danger : meters.peakDb > -3 ? colors.warn : colors.ok;
-  const label = clipping ? 'Too loud' : 'Output';
+  const label = clipping ? t('header.tooLoud') : t('header.output');
   return (
-    <View style={styles.level} accessibilityLabel={`Output level ${Math.round(meters.peakDb)} dB${clipping ? ', too loud' : ''}`}>
+    <View style={styles.level} accessibilityLabel={t(clipping ? 'header.levelA11yClipping' : 'header.levelA11y', { db: Math.round(meters.peakDb) })}>
       <View style={[styles.dot, { backgroundColor: c }]} />
       <Text style={[styles.levelText, clipping && { color: colors.danger }]}>{label}</Text>
     </View>
@@ -21,6 +23,7 @@ export function LevelDot({ meters }) {
 export function Header() {
   const { snapshot, forget, pairing } = useRemote();
   const [, setTick] = useState(0);
+  const t = useT();
 
   // Refresh the "trying again in Ns" countdown.
   useEffect(() => {
@@ -33,9 +36,9 @@ export function Header() {
   const dotColor = ok ? colors.ok : snapshot.status === 'connected' ? colors.warn : colors.danger;
 
   const onForget = () =>
-    Alert.alert('Forget this computer?', 'You will need a new pairing code to connect again.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Forget', style: 'destructive', onPress: () => forget() },
+    Alert.alert(t('header.forgetTitle'), t('header.forgetBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('header.forget'), style: 'destructive', onPress: () => forget() },
     ]);
 
   return (
@@ -52,7 +55,7 @@ export function Header() {
       </View>
       <LevelDot meters={snapshot.state?.meters} />
       <Pressable onPress={onForget} hitSlop={10} style={styles.forget} accessibilityRole="button">
-        <Text style={styles.forgetText}>Forget</Text>
+        <Text style={styles.forgetText}>{t('header.forget')}</Text>
       </Pressable>
     </View>
   );

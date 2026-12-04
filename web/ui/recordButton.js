@@ -11,12 +11,14 @@ import {
   createMixRecorder, createCueTracker, recordingSupport, recordingFilename, cueSheetFilename, buildCueSheet,
   formatBytes, formatDuration, MAX_MIX_SECONDS,
 } from '../../src/audio/mixRecorder.js';
+import { L, lm, onLanguageChange, t } from '../i18n/index.js';
 
+/** Why a recording stopped on its own (dictionary keys; the text follows the UI language). */
 const STOP_REASONS = {
-  limit: `Recording stopped at the ${MAX_MIX_SECONDS / 3600}-hour limit and was saved.`,
-  'size-limit': 'Recording stopped at the WAV size limit (4 GB) and was saved.',
-  'set-ended': 'The set ended: recording saved.',
-  error: 'The recorder hit an error: what was recorded so far was saved.',
+  limit: () => t('rec.stop.limit', { hours: MAX_MIX_SECONDS / 3600 }),
+  'size-limit': () => t('rec.stop.size'),
+  'set-ended': () => t('rec.stop.setEnded'),
+  error: () => t('rec.stop.error'),
 };
 
 /** Saves a Blob through a temporary <a download> (local only: an object URL never leaves the page). */
@@ -97,16 +99,16 @@ export function createRecordFlow({
         cue = null;
         meta = null;
         await r.stop('set-ended').catch(() => null);
-        notify('The set ended before the recording started, so nothing was recorded.');
+        notify(t('rec.endedBeforeStart'));
         return false;
       }
       cue.observe({ setlist: readSetlist(), paused: !!lastState?.paused, recSeconds: 0 });
-      notify(format === 'wav' ? 'Recording the mix (WAV: this browser has no MediaRecorder)' : 'Recording the mix');
+      notify(format === 'wav' ? t('rec.startedWav') : t('rec.started'));
       return true;
     } catch (err) {
       recorder = null;
       cue = null;
-      notify(`Couldn't start recording: ${err?.message || err}`, { error: true });
+      notify(t('rec.startFailed', { error: lm(String(err?.message || err)) }), { error: true });
       return false;
     } finally {
       busy = false;
@@ -138,12 +140,12 @@ export function createRecordFlow({
         // The cue sheet is NOT downloaded here: a second automatic download (after an await, or with no click at all
         // on an auto-stop) trips the browser's multiple-downloads block. It waits for a click on "Save tracklist".
         pendingCue = { blob: new BlobImpl([text], { type: 'text/plain;charset=utf-8' }), filename: cueSheetFilename(filename) };
-        const note = STOP_REASONS[result.reason || reason];
-        notify(`${note ? `${note} ` : ''}Saved ${filename} (${formatBytes(result.bytes)}). Press "Save tracklist" for its cue sheet.`,
+        const note = STOP_REASONS[result.reason || reason]?.();
+        notify(`${note ? `${note} ` : ''}${t('rec.saved', { filename, size: formatBytes(result.bytes) })}`,
           { error: result.reason === 'error' });
         return { ...result, filename, cueSheet: text };
       } catch (err) {
-        notify(`Couldn't save the recording: ${err?.message || err}`, { error: true });
+        notify(t('rec.saveFailed', { error: lm(String(err?.message || err)) }), { error: true });
         return null;
       } finally {
         recorder = null;
@@ -178,9 +180,9 @@ export function createRecordFlow({
         recording: rec,
         saving: !!saving,
         disabled: !!saving || busy || (!rec && !s.ok),
-        reason: rec ? '' : s.reason,
+        reason: rec ? '' : lm(s.reason),
         permanent: !rec && s.permanent,
-        label: saving ? 'Saving…' : rec ? 'Stop recording' : 'Record',
+        label: saving ? t('rec.saving') : rec ? t('rec.stopLabel') : t('rec.record'),
         status: rec && st ? `${formatDuration(st.seconds)} · ${formatBytes(st.bytes)}` : '',
         format: st?.format ?? null,
         cueSheet: !rec && !saving && pendingCue ? pendingCue.filename : null,
@@ -196,14 +198,14 @@ export function createRecordFlow({
 export function createRecordButton({ controller, ...options } = {}) {
   const flow = createRecordFlow({ controller, ...options });
   const dot = h('span.rec-dot', { 'aria-hidden': 'true' });
-  const label = h('span.rec-label', {}, 'Record');
+  const label = h('span.rec-label', {}, t('rec.record'));
   const button = h('button.btn-ghost.rec-btn', { type: 'button', 'aria-pressed': 'false', onclick: () => { flow.toggle().finally(render); render(); } }, dot, label);
   const status = h('span.rec-status', { 'aria-hidden': 'true' });
   const note = h('span.rec-note', { hidden: true });
   const cueButton = h('button.btn-ghost.rec-cue', {
-    type: 'button', hidden: true, title: 'Save the tracklist (.txt) of the last recording',
+    type: 'button', hidden: true, title: L('rec.cueTitle'),
     onclick: () => { flow.saveCueSheet(); },
-  }, 'Save tracklist');
+  }, L('rec.saveTracklist'));
   const el = h('div.rec', { dataset: { state: 'idle' } }, button, status, cueButton, note);
 
   function render() {
@@ -211,8 +213,8 @@ export function createRecordButton({ controller, ...options } = {}) {
     setText(label, v.label);
     button.disabled = v.disabled;
     button.setAttribute('aria-pressed', String(v.recording));
-    button.setAttribute('aria-label', v.recording ? `Stop recording and save the file (${v.status})` : 'Record this mix');
-    button.title = v.recording ? 'Stop and save the recording' : (v.reason || 'Record this mix to a file on this computer');
+    button.setAttribute('aria-label', v.recording ? t('rec.stopAria', { status: v.status }) : t('rec.recordAria'));
+    button.title = v.recording ? t('rec.stopTitle') : (v.reason || t('rec.recordTitle'));
     el.dataset.state = v.saving ? 'saving' : v.recording ? 'recording' : v.disabled ? 'disabled' : 'idle';
     setText(status, v.status ? `REC ${v.status}` : '');
     setFlag(status, 'hidden', !v.status);
@@ -220,7 +222,7 @@ export function createRecordButton({ controller, ...options } = {}) {
     setText(note, v.permanent ? v.reason : '');
     setFlag(note, 'hidden', !v.permanent);
     setFlag(cueButton, 'hidden', !v.cueSheet);
-    cueButton.setAttribute('aria-label', v.cueSheet ? `Save the tracklist ${v.cueSheet}` : 'Save tracklist');
+    cueButton.setAttribute('aria-label', v.cueSheet ? t('rec.cueAria', { filename: v.cueSheet }) : t('rec.saveTracklist'));
   }
 
   function update(state) {
@@ -229,6 +231,7 @@ export function createRecordButton({ controller, ...options } = {}) {
   }
 
   const unsubscribe = typeof controller?.subscribe === 'function' ? controller.subscribe(update) : null;
+  const offLang = onLanguageChange(() => render());
   try { update(controller?.getState?.() ?? null); } catch { render(); }
 
   const onBeforeUnload = (e) => {
@@ -242,6 +245,7 @@ export function createRecordButton({ controller, ...options } = {}) {
     el, update, flow,
     dispose() {
       unsubscribe?.();
+      offLang();
       globalThis.window?.removeEventListener?.('beforeunload', onBeforeUnload);
     },
   };

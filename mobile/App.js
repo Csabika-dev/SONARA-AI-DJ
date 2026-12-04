@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -12,27 +12,25 @@ import { Header } from './src/components/Header';
 import { Toast } from './src/components/Toast';
 import { Banner } from './src/components/ui';
 import { colors, space } from './src/theme';
+import { initLocale, useT } from './src/i18n/react';
 
-const TABS = [
-  { id: 'play', label: 'Play' },
-  { id: 'mood', label: 'Mood' },
-  { id: 'sound', label: 'Sound' },
-];
+const TABS = ['play', 'mood', 'sound'];
 
 function TabBar({ tab, onChange }) {
+  const t = useT();
   return (
     <View style={styles.tabBar}>
-      {TABS.map((t) => {
-        const active = t.id === tab;
+      {TABS.map((id) => {
+        const active = id === tab;
         return (
           <Pressable
-            key={t.id}
-            onPress={() => onChange(t.id)}
+            key={id}
+            onPress={() => onChange(id)}
             style={styles.tab}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
           >
-            <Text style={[styles.tabText, active && styles.tabTextActive]}>{t.label}</Text>
+            <Text style={[styles.tabText, active && styles.tabTextActive]}>{t(`tab.${id}`)}</Text>
             <View style={[styles.tabLine, active && styles.tabLineActive]} />
           </Pressable>
         );
@@ -43,19 +41,20 @@ function TabBar({ tab, onChange }) {
 
 function ConnectionBanners() {
   const { snapshot } = useRemote();
+  const t = useT();
   if (snapshot.status === 'connected' && snapshot.hostConnected === false) {
     return (
-      <Banner text="SONARA isn't open on your computer. Open it in the browser there and this connects by itself." />
+      <Banner text={t('banner.hostClosed')} />
     );
   }
   if (snapshot.status === 'reconnecting' && snapshot.lastCloseCode === TOO_MANY_REMOTES_CLOSE_CODE) {
-    return <Banner text="Too many phones are connected to SONARA. Close it on another device; this connects by itself." />;
+    return <Banner text={t('banner.tooMany')} />;
   }
   if (snapshot.status === 'reconnecting') {
     return (
       <Banner
         tone="error"
-        text="Can't reach your computer. Check that it's on, SONARA is running, and you're on the same Wi-Fi."
+        text={t('banner.unreachable')}
       />
     );
   }
@@ -82,7 +81,18 @@ function Main() {
 
 function Root() {
   const { ready, pairing, snapshot } = useRemote();
-  if (!ready) {
+  const [langReady, setLangReady] = useState(false);
+  useT(); // re-render the whole tree when the language changes
+  useEffect(() => {
+    let alive = true;
+    initLocale().finally(() => {
+      if (alive) setLangReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!ready || !langReady) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.primary} />
