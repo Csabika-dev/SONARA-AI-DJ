@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SONARA for YouTube Music</title>
+<link rel="icon" href="../icons/icon-32.png">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #000000; --surface: #0b0b10; --surface-2: #12121a; --border: #1f1f2b;
+    --text: #f5f3ff; --muted: #a1a1b5;
+    --a1: #c4b5fd; --a2: #a78bfa; --a3: #8b5cf6; --a4: #7c3aed; --a5: #6d28d9;
+    --grad: linear-gradient(135deg, #a855f7, #6d28d9);
+    --glow: 0 0 40px rgba(139, 92, 246, .35);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: flex; justify-content: center; padding: 48px 20px; }
+  main { width: 100%; max-width: 640px; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 28px; }
+  header img { width: 56px; height: 56px; border-radius: 50%; box-shadow: var(--glow); }
+  .wordmark { font-weight: 800; letter-spacing: .42em; font-size: 26px; margin: 0; }
+  .sub { color: var(--muted); margin: 2px 0 0; letter-spacing: .04em; }
+  p.lead { font-size: 17px; margin: 0 0 24px; }
+  ul.points { margin: 0 0 28px; padding-left: 20px; color: var(--muted); }
+  ul.points li { margin: 4px 0; }
+  ul.points b { color: var(--text); font-weight: 600; }
+  section.step { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; margin: 0 0 14px; }
+  section.step h2 { font-size: 15px; margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); color: var(--a1); font-size: 13px; }
+  section.step p { margin: 0 0 14px; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 10px 20px; cursor: pointer; color: #fff; background: var(--grad); box-shadow: var(--glow); }
+  button.secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); box-shadow: none; }
+  button:disabled { opacity: .5; cursor: default; box-shadow: none; }
+  button:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
+  .status { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .status[data-state="granted"] { color: var(--a1); border-color: var(--a4); }
+  .status[data-state="missing"] { color: var(--text); border-color: var(--a3); }
+  footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
+  footer p { margin: 6px 0; }
+  code { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="../icons/icon-128.png" alt="">
+    <div>
+      <h1 class="wordmark">SONARA</h1>
+      <p class="sub">for YouTube Music</p>
+    </div>
+  </header>
+
+  <p class="lead">SONARA turns YouTube Music into a DJ that mixes for you, the way a real DJ would.</p>
+  <ul class="points">
+    <li><b>Two decks</b>, matched in tempo without changing pitch, with the beats locked together.</li>
+    <li><b>Transitions on the phrase</b>: bass swaps, filter sweeps, echo outs and harmonic key choices.</li>
+    <li><b>Your taste</b>: mix from a mood, one of your playlists, your Liked songs, a pasted playlist link or artists you like. Skips and likes teach it.</li>
+  </ul>
+
+  <section class="step" id="step-access">
+    <h2><span class="num">1</span> Allow SONARA on YouTube Music</h2>
+    <p>SONARA needs access to <code>music.youtube.com</code> and to YouTube's embedded players, which it uses as its two decks. It does not read any other site.</p>
+    <div class="row">
+      <button id="grant" type="button">Grant access</button>
+      <span class="status" id="access-status" data-state="checking" role="status" aria-live="polite">Checking…</span>
+    </div>
+  </section>
+
+  <section class="step" id="step-open">
+    <h2><span class="num">2</span> Start mixing</h2>
+    <p>Open YouTube Music, then press the purple SONARA button at the bottom right (or the SONARA icon in the toolbar). Pick a mood or a playlist and press Start.</p>
+    <div class="row">
+      <button id="open-ytm" type="button" class="secondary">Open YouTube Music</button>
+    </div>
+  </section>
+
+  <footer>
+    <p id="browser-tip">Tip: pin SONARA to your toolbar so the panel is one click away.</p>
+    <p>Sign in to YouTube Music to use your playlists and Liked songs.</p>
+  </footer>
+</main>
+<script src="welcome.js"></script>
+</body>
+</html>

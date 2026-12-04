@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "SONARA for YouTube Music",
+  "short_name": "SONARA",
+  "version": "0.1.0",
+  "description": "An autonomous DJ for YouTube Music: beatmatched, tempo-matched, phrase-aligned mixes.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["storage", "unlimitedStorage"],
+  "host_permissions": [
+    "https://music.youtube.com/*",
+    "https://www.youtube.com/embed/*",
+    "https://www.youtube-nocookie.com/embed/*"
+  ],
+  "action": {
+    "default_title": "SONARA",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://music.youtube.com/*"],
+      "js": ["content/ytm-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://music.youtube.com/*"],
+      "js": ["content/ytm-main.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.youtube.com/embed/*", "https://www.youtube-nocookie.com/embed/*"],
+      "js": ["content/deck-agent.js"],
+      "world": "MAIN",
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["analyzer/*"],
+      "matches": ["https://music.youtube.com/*"]
+    }
+  ]
+}

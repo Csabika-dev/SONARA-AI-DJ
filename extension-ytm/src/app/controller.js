@@ -1,0 +1,919 @@
+// App controller (YouTube Music MAIN world). createApp() builds everything, owns ONE dispatch(cmd, args) for the UI
+// and keyboard shortcuts, merges DJSession state with deck/source/sound state, and drives session.tick() from a
+// 250 ms timer plus deck heartbeats (heartbeats come from the decks' audio callbacks, so hidden tabs stay on time).
+//
+// Every factory from the other modules is injected through `deps` (main.js passes the real ones; tests pass fakes),
+// so this file only imports the engine (read-only) and this builder's own modules.
+
+import { DJSession } from '../../../src/engine/session.js';
+import { getMood } from '../../../src/engine/moods.js';
+import { isAnalysed } from '../../../src/engine/transitions.js';
+import { mergeAnalysis } from '../../../src/providers/common.js';
+import { withGrid } from '../catalog/pool.js';
+import { isExtensionBase } from '../storage/client.js';
+import { clampSettings as clampSound, FX_NAMES } from '../../../src/audio/profiles.js';
+import { loadSettings, saveSettings, clampSource, sourceFromLink, TABS } from './settings.js';
+import { tempoPct, pctText } from '../ui/format.js';
+
+export const TASTE_KEY = 'sonara.ytm.taste';
+export const TICK_MS = 250;
+export const HEARTBEAT_TICK_MS = 200;
+export const EMIT_MIN_MS = 100;       // state is re-broadcast at most 10×/s
+export const SAVE_DEBOUNCE_MS = 400;
+export const NOTICE_MS = 8000;
+export const COMPLETE_FRACTION = 0.8;
+
+const REQUIRED = [
+  'createStorageClient', 'makeSecret', 'mountUi', 'createInnertube', 'createYtmApi', 'createTasteStore',
+  'createAnalysisCache', 'createYtmCatalog', 'createPrelistener', 'createDeckController', 'createYtmPerformer',
+  'createHostGuard', 'createAnalyzerClient',
+];
+
+const other = (deck) => (deck === 'A' ? 'B' : 'A');
+const errText = (e) => (e && e.message) || String(e);
+const isDeck = (d) => d === 'A' || d === 'B';
+const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+
+/** In-memory stand-in when the storage bridge never answers (the app still works, nothing is remembered). */
+export function memoryStorage() {
+  const map = new Map();
+  return {
+    ready: async () => ({ extBase: null, version: null }),
+    get: (k) => (map.has(k) ? map.get(k) : null),
+    set: (k, v) => { map.set(k, v); },
+    getAsync: async (k) => (map.has(k) ? map.get(k) : null),
+    setAsync: async (k, v) => { map.set(k, v); },
+    remove: async (keys) => { for (const k of [].concat(keys)) map.delete(k); },
+    memory: true,
+  };
+}
+
+/** Deck-controller event callbacks may be (payload, deck), (deck, payload) or ({ deck, ...payload }). */
+export function eventArgs(a, b) {
+  if (typeof a === 'string') return { deck: a, payload: b && typeof b === 'object' ? b : {} };
+  if (typeof b === 'string') return { deck: b, payload: a && typeof a === 'object' ? a : {} };
+  const obj = a && typeof a === 'object' ? a : {};
+  const payload = obj.payload && typeof obj.payload === 'object' ? { ...obj, ...obj.payload } : obj;
+  return { deck: obj.deck, payload };
+}
+
+function idleSessionState(settings) {
+  const mood = getMood(settings.mood);
+  return {
+    running: false, paused: false, provider: 'youtube-music', capabilities: { tempo: true, eq: true, fx: true },
+    mood: { id: settings.mood, label: settings.mood === 'custom' ? 'Custom' : mood?.label || settings.mood, ...(settings.text ? { text: settings.text } : {}) },
+    intensity: settings.intensity, energy: 0, track: null, upcoming: [], transition: null,
+    session: { startedAt: null, elapsed: 0, tracksPlayed: 0 }, status: 'Ready', journey: null,
+  };
+}
+
+export function createApp({ win = globalThis.window, doc = globalThis.document, deps = {} } = {}) {
+  const d = {
+    DJSession,
+    setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
+    clearInterval: (id) => globalThis.clearInterval(id),
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (id) => globalThis.clearTimeout(id),
+    now: () => Date.now(),
+    console: globalThis.console,
+    ...deps,
+  };
+
+  // ---- long-lived parts (built in init)
+  let storage = null;
+  let settings = null;
+  let secret = null;
+  let extBase = null;
+  let ui = null;
+  let api = null;
+  let tasteInner = null;
+  let cache = null;
+  let hostGuard = null;
+  let inited = false;
+  let offToggle = null;
+  let disposed = false;
+
+  // ---- engine (built on the first panel open or Start)
+  let engine = null;
+  let engineStatus = 'idle'; // 'idle' | 'starting' | 'ready' | 'error'
+  let tickTimer = null;
+  let lastTick = 0;
+
+  // ---- UI and runtime state
+  let panelOpen = false;
+  let tab = 'mix';
+  let starting = false;
+  let notice = null; // { text, level, until }
+  let library = { items: [], loading: false, error: null, loaded: false };
+  const listeners = new Set();
+  const logs = [];
+  let emitTimer = null;
+  let lastEmit = 0;
+  let saveTimer = null;
+
+  // ---- deck tracking (what the session put on which deck)
+  let live = null;
+  let liveTrack = null;
+  let transitioning = false;
+  const deckTracks = { A: null, B: null };
+  const blocked = { A: false, B: false };
+  let analysing = null; // { deck, track, fraction }
+  const likedIds = new Set();
+  const feedbackDone = new Set(); // track ids that already got skip/dislike feedback this play (no 'complete')
+  let sourceGen = 0;
+  const srcOf = new Map();
+  const liveAnalysed = new Set(); // live tracks whose analysis was already attempted
+
+  // A taste store whose target can be swapped (reset) while the catalog keeps its reference.
+  const taste = new Proxy({}, {
+    get(_, key) {
+      const v = tasteInner?.[key];
+      return typeof v === 'function' ? v.bind(tasteInner) : v;
+    },
+    has(_, key) { return Boolean(tasteInner) && key in tasteInner; },
+  });
+
+  // ------------------------------------------------------------------------------------------------------
+  // Logging, notices, state broadcast
+
+  function log(a, b) {
+    let level = 'info';
+    let message;
+    if (typeof a === 'string' && b !== undefined) { level = a; message = String(b); }
+    else if (a && typeof a === 'object') { level = a.level || 'info'; message = String(a.message ?? ''); }
+    else message = String(a);
+    logs.push({ at: d.now(), level, message });
+    if (logs.length > 100) logs.splice(0, logs.length - 100);
+    try {
+      if (level === 'error') d.console?.warn?.(`[SONARA] ${message}`);
+      else d.console?.debug?.(`[SONARA] ${message}`);
+    } catch { /* console may be unavailable */ }
+  }
+
+  function setNotice(text, level = 'info', ms = NOTICE_MS) {
+    notice = text ? { text: String(text), level, until: d.now() + ms } : null;
+    if (level === 'error') log('error', text);
+    emitSoon();
+  }
+
+  function on(event, fn) {
+    if (event !== 'state' || typeof fn !== 'function') return () => {};
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  function emitNow() {
+    if (emitTimer !== null) { d.clearTimeout(emitTimer); emitTimer = null; }
+    if (disposed) return;
+    lastEmit = d.now();
+    let state;
+    try { state = getState(); } catch (e) { log('error', `state: ${errText(e)}`); return; }
+    try { ui?.update(state); } catch (e) { log('error', `UI update failed: ${errText(e)}`); }
+    for (const fn of listeners) { try { fn(state); } catch { /* listener bug */ } }
+  }
+
+  function emitSoon() {
+    if (disposed || emitTimer !== null) return;
+    const wait = Math.max(0, EMIT_MIN_MS - (d.now() - lastEmit));
+    if (wait === 0) { emitNow(); return; }
+    emitTimer = d.setTimeout(() => { emitTimer = null; emitNow(); }, wait);
+  }
+
+  function saveSoon() {
+    if (saveTimer !== null) d.clearTimeout(saveTimer);
+    saveTimer = d.setTimeout(() => { saveTimer = null; saveNow(); }, SAVE_DEBOUNCE_MS);
+  }
+
+  function saveNow() {
+    if (saveTimer !== null) { d.clearTimeout(saveTimer); saveTimer = null; }
+    if (storage && settings) settings = saveSettings(storage, { ...settings, ui: { tab } });
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // Feedback
+
+  function feedback(type, track, playedSec) {
+    if (!track || !tasteInner) return;
+    try { taste.feedback({ type, track, ...(finite(playedSec) ? { playedSec } : {}) }); } catch (e) { log('warn', `Taste: ${errText(e)}`); }
+  }
+
+  function goLive(deck) {
+    live = deck;
+    const track = deckTracks[deck];
+    if (track && track.id !== liveTrack?.id) {
+      liveTrack = track;
+      feedbackDone.delete(track.id);
+      feedback('play', track, 0);
+    } else if (track) {
+      liveTrack = track;
+    }
+    emitSoon();
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // Wrappers around the performer, prelistener and catalog (tracking only; behaviour passes through)
+
+  function wrapPerformer(p) {
+    return {
+      get capabilities() { return p.capabilities; },
+      async load(deck, track, opts) {
+        if (deck !== live) deckTracks[deck] = null;
+        await p.load(deck, track, opts);
+        deckTracks[deck] = track;
+        emitSoon();
+      },
+      play(deck) {
+        const r = p.play(deck);
+        if (!transitioning) goLive(deck);
+        return r;
+      },
+      pause() { return p.pause(); },
+      resume() { return p.resume(); },
+      stop(deck) {
+        const r = p.stop(deck);
+        if (!transitioning) {
+          deckTracks[deck] = null;
+          if (deck === live) { live = null; liveTrack = null; }
+        }
+        emitSoon();
+        return r;
+      },
+      position: (deck) => p.position(deck),
+      duration: (deck) => p.duration(deck),
+      isPlaying: (deck) => p.isPlaying(deck),
+      async runTransition(plan, decks) {
+        const { from, to } = decks;
+        const out = deckTracks[from];
+        if (out && !feedbackDone.has(out.id)) {
+          let pos = NaN;
+          let dur = NaN;
+          try { pos = p.position(from); dur = p.duration(from); } catch { /* deck gone */ }
+          if (!(dur > 0)) dur = out.duration;
+          if (dur > 0 && finite(pos) && pos / dur >= COMPLETE_FRACTION) feedback('complete', out, pos);
+        }
+        transitioning = true;
+        emitSoon();
+        try {
+          await p.runTransition(plan, decks);
+        } finally {
+          transitioning = false;
+        }
+        if (from !== to) deckTracks[from] = null;
+        goLive(to);
+      },
+      automate: (deck, events, at) => p.automate(deck, events, at),
+      onError: (fn) => p.onError(fn),
+      onEnded: (fn) => p.onEnded(fn),
+    };
+  }
+
+  function getIdleDeck() {
+    if (!engine?.session?.running || !live || transitioning) return null;
+    return other(live);
+  }
+
+  function getLiveTimeLeft() {
+    const p = engine?.performerRaw;
+    if (!p || !live) return 0;
+    try {
+      const dur = p.duration(live);
+      const pos = p.position(live);
+      const rate = p.deckInfo?.(live)?.rate;
+      const r = finite(rate) && rate > 0 ? rate : 1;
+      return finite(dur) && finite(pos) ? Math.max(0, (dur - pos) / r) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** createPrelistener's onState: { deck, videoId, phase: 'listening'|'analysing'|'done'|'failed', mode }. */
+  function onPrelistenState(st) {
+    if (!analysing || !st) return;
+    if (isDeck(st.deck)) analysing.deck = st.deck;
+    if (st.phase === 'analysing') { analysing.fraction = 1; analysing.phase = 'analysing'; }
+    else if (st.phase) analysing.phase = st.phase;
+    emitSoon();
+  }
+
+  /** Every pre-listen gets an AbortController, so Skip/Dislike can stop them (abortPrelistens). */
+  const prelistenJobs = new Set();
+  function abortPrelistens(reason = 'skipped') {
+    for (const ac of [...prelistenJobs]) {
+      try { ac.abort(reason); } catch { /* already */ }
+    }
+    prelistenJobs.clear();
+  }
+
+  function wrapPrelistener(raw) {
+    return {
+      async analyze(track, opts = {}) {
+        const deck = getIdleDeck();
+        const job = { deck, track, fraction: 0 };
+        const AC = win?.AbortController || globalThis.AbortController;
+        const ac = AC ? new AC() : null;
+        const outer = opts?.signal;
+        const relay = () => ac?.abort();
+        if (outer?.aborted) relay();
+        else outer?.addEventListener?.('abort', relay, { once: true });
+        if (ac) prelistenJobs.add(ac);
+        analysing = job;
+        emitSoon();
+        try {
+          return await raw.analyze(track, ac ? { ...opts, signal: ac.signal } : opts);
+        } finally {
+          if (ac) prelistenJobs.delete(ac);
+          outer?.removeEventListener?.('abort', relay);
+          if (analysing === job) analysing = null;
+          emitSoon();
+        }
+      },
+    };
+  }
+
+  /**
+   * The live track started on estimates (first track of a mix, or analysis was skipped): pre-listen its last
+   * 75 s on the idle deck (≈ 40 s at 2x) and merge the result INTO the track object the session and performer
+   * hold, so the next transition is planned and beat-matched with a real tempo, key, beat grid and outro.
+   * Cached analyses (an earlier full pre-listen) are used directly.
+   */
+  async function analyseLiveTrack() {
+    const lt = liveTrack;
+    if (!lt || !engine || liveAnalysed.has(lt.id) || isAnalysed(lt)) return false;
+    liveAnalysed.add(lt.id);
+    const videoId = lt.videoId || lt.id;
+    let a = null;
+    try { a = cache ? await cache.get(videoId) : null; } catch { a = null; }
+    if (!a && engine.analyzer) {
+      try {
+        a = await engine.prelistener.analyze({ ...lt, videoId }, { mode: 'tail' });
+      } catch (e) {
+        log('warn', `Could not analyse the playing track (${errText(e)})`);
+        a = null;
+      }
+    }
+    if (!a || !(a.bpm > 0) || liveTrack !== lt) return false;
+    const merged = withGrid(mergeAnalysis(lt, a), a);
+    if (a.partial || a.structure?.partial) merged.analysisPartial = true;
+    Object.assign(lt, merged);
+    log('info', `Analysed the playing track: ${Math.round(lt.bpm * 10) / 10} BPM${lt.key ? `, key ${lt.key}` : ''}`);
+    emitSoon();
+    return true;
+  }
+
+  /** Make the session re-plan the next transition (it re-reads the playing track). */
+  function forceReplan() {
+    const s = engine?.session;
+    if (!s?.running || typeof s.setIntensity !== 'function') return false;
+    const v = Number(s.intensity);
+    if (!finite(v)) return false;
+    s.setIntensity(v >= 0.5 ? v - 1e-6 : v + 1e-6);
+    return true;
+  }
+
+  function wrapCatalog(raw) {
+    return {
+      get id() { return raw.id ?? 'youtube-music'; },
+      get capabilities() { return raw.capabilities ?? { tempo: true, eq: true, fx: true }; },
+      async discover(target, opts) {
+        const gen = sourceGen;
+        const list = await raw.discover(target, opts);
+        for (const t of Array.isArray(list) ? list : []) if (t && t.id !== undefined) srcOf.set(t.id, gen);
+        return list;
+      },
+      async prepare(track) {
+        const gen = srcOf.get(track?.id);
+        if (gen !== undefined && gen !== sourceGen) {
+          throw Object.assign(new Error('from the previous music source'), { code: 'STALE_SOURCE' });
+        }
+        // The session plans the transition right after this returns: make sure the playing track is analysed
+        // too (the first track of a mix starts on estimates), or there is no tempo/beat matching.
+        if (await analyseLiveTrack()) {
+          // DJSession snapshots the playing track when it starts planning, so this plan would still use the
+          // estimates: invalidate it (a no-op intensity change is the engine's public "plan again") and return
+          // the candidate unprepared. The session drops this result and plans again with the analysed track.
+          if (forceReplan()) return { ...track };
+        }
+        return raw.prepare(track);
+      },
+    };
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // Engine
+
+  function ensureEngine() {
+    if (engine) return engine;
+    engineStatus = 'starting';
+    ui?.showDock?.(true);
+    const decks = d.createDeckController({ mount: ui.deckMount(), secret, win, doc, log });
+    const analyzer = extBase && isExtensionBase(extBase) && !storage?.isTampered?.()
+      ? d.createAnalyzerClient({ frameUrl: `${extBase.replace(/\/?$/, '/')}analyzer/analyzer.html`, secret, mount: ui.hiddenMount(), win, doc, log })
+      : null;
+    const performerRaw = d.createYtmPerformer({ decks, log });
+    const performer = wrapPerformer(performerRaw);
+    const prelistenerRaw = analyzer
+      ? d.createPrelistener({ decks, analyzer, getIdleDeck, getLiveTimeLeft, log, onState: onPrelistenState })
+      : { analyze: async () => null }; // no extension base URL: play on estimates
+    if (!analyzer) log('warn', 'Analyzer unavailable (no extension URL from the bridge): tracks play on estimates');
+    const prelistener = wrapPrelistener(prelistenerRaw);
+    const catalogRaw = d.createYtmCatalog({
+      api, taste, cache, prelistener, getSource: () => settings.source, log, now: d.now,
+      // The first track (nothing live yet) and transitions start on estimates; later tracks are pre-listened.
+      canPrelisten: () => getIdleDeck() !== null,
+    });
+    const catalog = wrapCatalog(catalogRaw);
+    const session = new d.DJSession({ catalog, performer, planner: null, storage, clock: { now: () => d.now() }, log: (e) => log(e) });
+    session.on('state', () => emitSoon());
+
+    const offs = [];
+    const sub = (event, fn) => {
+      try {
+        const off = decks.on(event, fn);
+        if (typeof off === 'function') offs.push(off);
+      } catch (e) { log('warn', `Deck event ${event}: ${errText(e)}`); }
+    };
+    sub('heartbeat', () => { if (d.now() - lastTick > HEARTBEAT_TICK_MS) tick(); });
+    sub('state', () => emitSoon());
+    sub('prelisten-progress', (a, b) => {
+      const { deck, payload } = eventArgs(a, b);
+      if (analysing && (!isDeck(deck) || analysing.deck === null || analysing.deck === deck)) {
+        const f = Number(payload.fraction);
+        if (finite(f)) analysing.fraction = Math.min(1, Math.max(0, f));
+        emitSoon();
+      }
+    });
+    sub('audio-blocked', (a, b) => {
+      const { deck } = eventArgs(a, b);
+      if (isDeck(deck)) blocked[deck] = true;
+      setNotice(`Click "Tap to connect" on deck ${isDeck(deck) ? deck : ''} to let SONARA play sound.`.replace('  ', ' '), 'error', 60000);
+    });
+    sub('audio-ok', (a, b) => {
+      const { deck } = eventArgs(a, b);
+      if (isDeck(deck)) blocked[deck] = false;
+      if (!blocked.A && !blocked.B && notice?.text?.includes('Tap to connect')) setNotice(null);
+      emitSoon();
+    });
+    sub('graph-silent', (a, b) => {
+      const { deck } = eventArgs(a, b);
+      setNotice(`Deck ${isDeck(deck) ? deck : ''} switched to safe mode: volume-only mixing, no EQ or effects.`.replace('  ', ' '), 'info');
+    });
+
+    tickTimer = d.setInterval(() => tick(), TICK_MS);
+    engine = { decks, analyzer, performerRaw, performer, prelistener, catalogRaw, catalog, session, offs };
+    engine.ready = Promise.resolve()
+      .then(() => decks.init())
+      .then(() => {
+        engineStatus = 'ready';
+        applySound();
+        emitSoon();
+      }, (e) => {
+        engineStatus = 'error';
+        setNotice(`The decks did not load (${errText(e)}). Press Start to try again.`, 'error', 30000);
+        throw e;
+      });
+    engine.ready.catch(() => {});
+    emitSoon();
+    return engine;
+  }
+
+  function teardownEngine() {
+    if (!engine) return;
+    const e = engine;
+    engine = null;
+    engineStatus = 'idle';
+    if (tickTimer !== null) { d.clearInterval(tickTimer); tickTimer = null; }
+    for (const off of e.offs) { try { off(); } catch { /* ignore */ } }
+    try { if (e.session.running) e.session.stop(); } catch { /* ignore */ }
+    try { e.analyzer?.dispose?.(); } catch { /* ignore */ }
+    try { e.decks.dispose?.(); } catch { /* ignore */ }
+    live = null; liveTrack = null; transitioning = false; analysing = null;
+    deckTracks.A = deckTracks.B = null;
+  }
+
+  function tick() {
+    lastTick = d.now();
+    if (notice && notice.until <= lastTick) { notice = null; emitSoon(); }
+    const s = engine?.session;
+    if (!s) return;
+    try { s.tick(); } catch (e) { log('error', `tick: ${errText(e)}`); }
+    if (s.running) emitSoon();
+  }
+
+  function applySound() {
+    const p = engine?.performerRaw;
+    if (!p) return;
+    try { p.setSound?.(settings.sound); } catch (e) { log('warn', `Sound: ${errText(e)}`); }
+    try { p.setVolume?.(settings.sound.volume); } catch (e) { log('warn', `Volume: ${errText(e)}`); }
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // State
+
+  function signedIn() {
+    try { return Boolean(api?.signedIn?.()); } catch { return false; }
+  }
+
+  function sourceInfo() {
+    let info = null;
+    try { info = engine?.catalogRaw?.sourceInfo?.() ?? null; } catch { info = null; }
+    if (info) return info;
+    const src = settings.source;
+    return { kind: src.kind, title: src.playlistTitle || null, count: null, loading: false, error: null };
+  }
+
+  function deckView(deck) {
+    let info = {};
+    try { info = engine?.performerRaw?.deckInfo?.(deck) || engine?.decks?.state?.(deck) || {}; } catch { info = {}; }
+    const running = Boolean(engine?.session?.running);
+    const an = analysing && analysing.deck === deck ? analysing : null;
+    const track = an ? an.track : deckTracks[deck];
+    const rate = an ? 1 : finite(info.rate) ? info.rate : 1;
+    return {
+      title: track?.title || '',
+      artist: track?.artist || '',
+      bpm: track?.bpm ?? null,
+      key: track?.key ?? null,
+      estimated: Boolean(track?.estimated),
+      rate,
+      tempoPct: track && !an ? tempoPct(rate) : '',
+      playing: Boolean(info.playing),
+      live: running && deck === live,
+      next: running && Boolean(track) && deck !== live && !an,
+      ad: Boolean(info.ad),
+      analysing: Boolean(an),
+      progress: an ? an.fraction : 0,
+      blocked: blocked[deck],
+      nofx: Boolean(info.nofx),
+      videoId: info.videoId || track?.videoId || null,
+    };
+  }
+
+  function statusLine(base) {
+    const now = d.now();
+    if (notice && notice.until > now) return { status: notice.text, statusLevel: notice.level };
+    if (engineStatus === 'starting' && !base.running) return { status: 'Loading the decks', statusLevel: 'info' };
+    if (base.running && analysing) {
+      const name = analysing.track?.title ? `"${analysing.track.title}"` : 'the next track';
+      if (analysing.phase === 'analysing') return { status: `Working out the beat and key of ${name}`, statusLevel: 'info' };
+      return { status: `Analysing ${name} (${pctText(analysing.fraction)})`, statusLevel: 'info' };
+    }
+    if (!base.running && library.error && tab === 'music') return { status: library.error, statusLevel: 'info' };
+    return { status: base.status || 'Ready', statusLevel: 'info' };
+  }
+
+  function getState() {
+    const base = engine?.session ? engine.session.getState() : idleSessionState(settings);
+    const st = statusLine(base);
+    return {
+      ...base,
+      ...st,
+      decks: { A: deckView('A'), B: deckView('B') },
+      liveDeck: base.running ? live : null,
+      source: sourceInfo(),
+      signedIn: signedIn(),
+      sound: settings.sound,
+      settings: { mood: settings.mood, text: settings.text, intensity: settings.intensity, source: settings.source },
+      panelOpen,
+      tab,
+      engine: engineStatus,
+      starting,
+      library: { ...library },
+      liked: Boolean(liveTrack && likedIds.has(liveTrack.id)),
+      log: logs.slice(-20),
+    };
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // Commands
+
+  function setPanel(open) {
+    panelOpen = Boolean(open);
+    ui?.setOpen?.(panelOpen);
+    if (panelOpen && !engine) {
+      try { ensureEngine(); } catch (e) { engineStatus = 'error'; setNotice(`Couldn't set up the decks: ${errText(e)}`, 'error'); }
+    }
+  }
+
+  function requireTrack() {
+    if (!engine?.session?.running || !liveTrack) throw new Error('Nothing is playing yet');
+    return liveTrack;
+  }
+
+  function livePosition() {
+    try { return live ? engine.performerRaw.position(live) : 0; } catch { return 0; }
+  }
+
+  const handlers = {
+    async start({ mood, text } = {}) {
+      if (starting) return { ok: false, error: 'Already starting' };
+      if (engineStatus === 'error') teardownEngine();
+      const eng = ensureEngine();
+      // Inside the click: ask the decks to unlock audio before anything is awaited.
+      let resume = null;
+      if (engineStatus === 'ready') {
+        try { resume = Promise.resolve(eng.decks.resumeAudio()); } catch (e) { resume = Promise.reject(e); }
+      }
+      starting = true;
+      emitSoon();
+      try {
+        const moodId = mood ?? settings.mood;
+        const vibe = typeof text === 'string' ? text.trim() : moodId === 'custom' ? settings.text : '';
+        if (moodId === 'custom' && !vibe) throw new Error('Describe the vibe first, then press Start');
+        if (!getMood(moodId)) throw new Error(`Unknown mood "${moodId}"`);
+        settings = { ...settings, mood: moodId, text: moodId === 'custom' ? vibe : settings.text };
+        saveNow();
+        await eng.ready;
+        if (!resume) resume = Promise.resolve(eng.decks.resumeAudio());
+        const audio = await resume.catch((e) => { log('warn', `Audio unlock: ${errText(e)}`); return null; });
+        for (const k of ['A', 'B']) if (audio && audio[k] !== undefined) blocked[k] = audio[k] === 'suspended';
+        if (blocked.A || blocked.B) setNotice('Click "Tap to connect" on the decks to let SONARA play sound.', 'error', 60000);
+        try { hostGuard?.engage?.(); } catch (e) { log('warn', `Host player: ${errText(e)}`); }
+        try { taste.decay?.(); } catch (e) { log('warn', `Taste decay: ${errText(e)}`); }
+        const ok = await eng.session.start({ moodId, text: moodId === 'custom' ? vibe : undefined, intensity: settings.intensity });
+        if (!ok && eng.session.running) setNotice('Still looking for playable music…', 'info');
+        return { ok: true, playing: Boolean(ok) };
+      } finally {
+        starting = false;
+        emitSoon();
+      }
+    },
+
+    async stop() {
+      engine?.session?.stop();
+      try { hostGuard?.release?.(); } catch (e) { log('warn', `Host player: ${errText(e)}`); }
+      try { await taste.flush?.(); } catch { /* best effort */ }
+      live = null; liveTrack = null; analysing = null;
+      return { ok: true };
+    },
+
+    async pause() { engine?.session?.pause(); return { ok: true }; },
+    async resume() { engine?.session?.resume(); return { ok: true }; },
+    async startStop() { return engine?.session?.running ? handlers.stop() : handlers.start({}); },
+    async pauseResume() {
+      const s = engine?.session;
+      if (!s?.running) return { ok: false, error: 'Nothing is playing' };
+      if (s.paused) s.resume(); else s.pause();
+      return { ok: true };
+    },
+
+    async skip() {
+      const track = requireTrack();
+      if (!feedbackDone.has(track.id)) feedback('skip', track, livePosition());
+      feedbackDone.add(track.id);
+      // Skip means now: don't wait minutes for a running pre-listen (the next track then plays on its
+      // cached analysis or on estimates).
+      abortPrelistens();
+      const ok = await engine.session.skip();
+      if (!ok) setNotice('Already mixing into the next track', 'info', 3000);
+      return { ok: true, skipped: Boolean(ok) };
+    },
+
+    async like() {
+      const track = requireTrack();
+      if (likedIds.has(track.id)) return { ok: true, already: true };
+      likedIds.add(track.id);
+      feedback('like', track, livePosition());
+      setNotice(`Got it: more like "${track.title || 'this'}"`, 'info', 3000);
+      return { ok: true };
+    },
+
+    async dislike() {
+      const track = requireTrack();
+      likedIds.delete(track.id);
+      feedback('dislike', track, livePosition());
+      feedbackDone.add(track.id);
+      setNotice(`Got it: less like "${track.title || 'this'}"`, 'info', 3000);
+      abortPrelistens();
+      const ok = await engine.session.skip();
+      return { ok: true, skipped: Boolean(ok) };
+    },
+
+    async setMood({ mood, text } = {}) {
+      const vibe = typeof text === 'string' ? text.trim().slice(0, 300) : '';
+      if (mood === 'custom' && !vibe) throw new Error('Describe the vibe first');
+      if (!getMood(mood)) throw new Error(`Unknown mood "${mood}"`);
+      settings = { ...settings, mood, text: mood === 'custom' ? vibe : settings.text };
+      saveNow();
+      emitSoon();
+      if (engine?.session?.running) await engine.session.setMood({ moodId: mood, text: mood === 'custom' ? vibe : undefined });
+      return { ok: true };
+    },
+
+    async setIntensity({ value } = {}) {
+      const v = Number(value);
+      if (!finite(v)) throw new Error('Intensity must be a number');
+      settings = { ...settings, intensity: Math.min(1, Math.max(0, v)) };
+      saveSoon();
+      engine?.session?.setIntensity(settings.intensity);
+      return { ok: true };
+    },
+
+    async setSource({ source } = {}) {
+      if (!source || typeof source !== 'object') throw new Error('No source given');
+      let wanted = { ...settings.source, ...source };
+      if (wanted.kind === 'link' && source.link && !source.playlistId) {
+        const res = sourceFromLink(source.link, d.parseSourceUrl, settings.source);
+        if (res.error) throw new Error(res.error);
+        wanted = res.source;
+      }
+      if ((wanted.kind === 'playlist' || wanted.kind === 'liked') && !signedIn()) {
+        throw new Error('Sign in to YouTube Music to use your playlists and Liked songs');
+      }
+      const next = clampSource(wanted);
+      if (next.kind !== wanted.kind) {
+        throw new Error(wanted.kind === 'playlist' ? 'Choose a playlist first'
+          : wanted.kind === 'link' ? 'Paste a playlist link first' : wanted.kind === 'artists' ? 'Add at least one artist' : 'That source is not available');
+      }
+      const changed = JSON.stringify(next) !== JSON.stringify(settings.source);
+      settings = { ...settings, source: next };
+      saveNow();
+      if (!changed) return { ok: true, changed: false };
+      try { taste.setSeeds?.({ artists: next.artists, playlists: next.playlistId ? [next.playlistId] : [] }); } catch (e) { log('warn', `Seeds: ${errText(e)}`); }
+      sourceGen++;
+      emitSoon();
+      if (engine) {
+        try {
+          await engine.catalogRaw.refreshSource?.();
+        } catch (e) {
+          setNotice(`Couldn't load that source: ${errText(e)}`, 'error');
+          return { ok: false, error: errText(e) };
+        }
+        const s = engine.session;
+        if (s.running) {
+          setNotice('Switching music source: the current song keeps playing', 'info', 5000);
+          await s.setMood({ moodId: s.moodId, text: s.text });
+        }
+      }
+      return { ok: true, changed: true };
+    },
+
+    async loadLibrary({ force = false } = {}) {
+      if (!signedIn()) {
+        library = { ...library, error: 'Sign in to YouTube Music to use your playlists.', loading: false };
+        return { ok: false, error: library.error };
+      }
+      if (library.loading || (library.loaded && !force)) return { ok: true };
+      library = { ...library, loading: true, error: null };
+      emitSoon();
+      try {
+        const items = await api.libraryPlaylists();
+        library = { items: Array.isArray(items) ? items.filter((p) => p && p.id) : [], loading: false, error: null, loaded: true };
+        return { ok: true };
+      } catch (e) {
+        const error = e?.code === 'AUTH' ? 'Sign in to YouTube Music to use your playlists.' : `Couldn't load your playlists: ${errText(e)}`;
+        library = { ...library, loading: false, error, loaded: false };
+        return { ok: false, error };
+      }
+    },
+
+    async setEq({ bass, mid, treble } = {}) {
+      const eq = { ...settings.sound.eq };
+      for (const [k, v] of Object.entries({ bass, mid, treble })) if (finite(Number(v)) && v !== undefined && v !== null) eq[k] = Number(v);
+      return updateSound({ ...settings.sound, eq });
+    },
+
+    async setBassBoost({ enabled, amount } = {}) {
+      const bb = { ...settings.sound.bassBoost };
+      if (enabled !== undefined) bb.enabled = Boolean(enabled);
+      if (finite(Number(amount)) && amount !== null && amount !== undefined) bb.amount = Number(amount);
+      return updateSound({ ...settings.sound, bassBoost: bb });
+    },
+
+    async setFx({ name, enabled, amount } = {}) {
+      if (!FX_NAMES.includes(name)) throw new Error(`Unknown effect "${name}"`);
+      const cur = { ...settings.sound.fx[name] };
+      if (enabled !== undefined) cur.enabled = Boolean(enabled);
+      if (finite(Number(amount)) && amount !== null && amount !== undefined) cur.amount = Number(amount);
+      return updateSound({ ...settings.sound, fx: { ...settings.sound.fx, [name]: cur } });
+    },
+
+    async setVolume({ value } = {}) {
+      const v = Number(value);
+      if (!finite(v)) throw new Error('Volume must be a number');
+      settings = { ...settings, sound: clampSound({ ...settings.sound, volume: Math.min(1, Math.max(0, v)) }) };
+      saveSoon();
+      try { engine?.performerRaw?.setVolume?.(settings.sound.volume); } catch (e) { log('warn', `Volume: ${errText(e)}`); }
+      return { ok: true };
+    },
+
+    async togglePanel() { setPanel(!panelOpen); return { ok: true }; },
+    async openPanel() { setPanel(true); return { ok: true }; },
+    async closePanel() { setPanel(false); return { ok: true }; },
+
+    async setTab({ tab: t } = {}) {
+      if (!TABS.includes(t)) throw new Error(`Unknown tab "${t}"`);
+      tab = t;
+      saveSoon();
+      if (t === 'music' && signedIn() && !library.loaded && !library.loading) handlers.loadLibrary({}).then(() => emitSoon(), () => {});
+      return { ok: true };
+    },
+
+    async resetTaste() {
+      try { await taste.flush?.(); } catch { /* best effort */ }
+      if (typeof tasteInner?.reset === 'function') {
+        await tasteInner.reset();
+      } else {
+        await storage.remove?.([TASTE_KEY]);
+        tasteInner = d.createTasteStore({ storage });
+      }
+      likedIds.clear();
+      setNotice('SONARA forgot your likes, dislikes and skips', 'info', 4000);
+      return { ok: true };
+    },
+  };
+
+  function updateSound(next) {
+    settings = { ...settings, sound: clampSound(next) };
+    saveSoon();
+    applySound();
+    return { ok: true };
+  }
+
+  async function dispatch(cmd, args = {}) {
+    const fn = Object.prototype.hasOwnProperty.call(handlers, cmd) ? handlers[cmd] : null;
+    if (!fn) return { ok: false, error: `Unknown command "${cmd}"` };
+    if (!inited) return { ok: false, error: 'SONARA is still loading' };
+    try {
+      const r = await fn(args && typeof args === 'object' ? args : {});
+      emitSoon();
+      return r || { ok: true };
+    } catch (e) {
+      setNotice(errText(e), 'error');
+      return { ok: false, error: errText(e) };
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // Init
+
+  function onWindowMessage(e) {
+    // The storage bridge (ISOLATED world, same window) forwards the toolbar click as evt 'toggle-panel'.
+    if (e.source !== win) return;
+    const m = e.data;
+    if (!m || m.sonara !== 1 || m.kind !== 'evt' || m.type !== 'toggle-panel') return;
+    dispatch('togglePanel', {});
+  }
+
+  function onPageHide() {
+    try { taste.flush?.(); } catch { /* best effort */ }
+    saveNow();
+  }
+
+  async function init() {
+    if (inited) return;
+    const missing = REQUIRED.filter((k) => typeof d[k] !== 'function');
+    if (missing.length) throw new Error(`SONARA: missing dependencies: ${missing.join(', ')}`);
+
+    storage = d.createStorageClient({ win });
+    try {
+      const info = await storage.ready();
+      // The analyzer frame is loaded from this URL and receives recorded audio: only the extension's own origin.
+      extBase = isExtensionBase(info?.extBase) ? info.extBase : null;
+    } catch (e) {
+      log('warn', `Storage bridge unavailable (${errText(e)}): settings won't be remembered`);
+      storage = memoryStorage();
+    }
+    settings = loadSettings(storage);
+    tab = settings.ui.tab;
+    secret = d.makeSecret();
+
+    const innertube = d.createInnertube({ win });
+    api = d.createYtmApi({ innertube, log });
+    tasteInner = d.createTasteStore({ storage });
+    cache = d.createAnalysisCache({ storage });
+    hostGuard = d.createHostGuard({ doc, onStatus: (m) => setNotice(m, 'info') });
+
+    ui = d.mountUi({ doc, win, dispatch, parseSourceUrl: d.parseSourceUrl });
+    if (typeof storage.on === 'function') {
+      // The storage client validates the bridge secret on every forwarded event.
+      offToggle = storage.on('toggle-panel', () => dispatch('togglePanel', {}));
+    } else {
+      win.addEventListener?.('message', onWindowMessage);
+    }
+    win.addEventListener?.('pagehide', onPageHide);
+    inited = true;
+    emitNow();
+  }
+
+  function dispose() {
+    disposed = true;
+    teardownEngine();
+    if (emitTimer !== null) d.clearTimeout(emitTimer);
+    if (saveTimer !== null) saveNow();
+    win.removeEventListener?.('message', onWindowMessage);
+    try { offToggle?.(); } catch { /* ignore */ }
+    win.removeEventListener?.('pagehide', onPageHide);
+    try { ui?.destroy?.(); } catch { /* ignore */ }
+    listeners.clear();
+  }
+
+  return {
+    init,
+    dispatch,
+    getState: () => (settings ? getState() : null),
+    on,
+    dispose,
+    /** For tests and debugging: the internals (never exposed on window). */
+    _internals: () => ({ engine, settings, storage, deckTracks, live, liveTrack, sourceGen, tick, ensureEngine }),
+  };
+}

@@ -1,0 +1,803 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp, eventArgs, memoryStorage, TASTE_KEY } from '../extension-ytm/src/app/controller.js';
+import { SETTINGS_KEY } from '../extension-ytm/src/app/settings.js';
+import { STORAGE_KEY as SESSION_KEY } from '../src/engine/session.js';
+
+// ---------------------------------------------------------------------------------------------------------
+// Fakes for every injected factory (B1/B2 interfaces from DESIGN.md §5–§7)
+
+const flush = async (rounds = 40) => { for (let i = 0; i < rounds; i++) await new Promise((r) => setImmediate(r)); };
+
+class FakeTimers {
+  t = 1_000_000;
+  seq = 0;
+  jobs = new Map();
+  now = () => this.t;
+  setTimeout = (fn, ms) => { const id = ++this.seq; this.jobs.set(id, { fn, at: this.t + ms, every: 0 }); return id; };
+  clearTimeout = (id) => { this.jobs.delete(id); };
+  setInterval = (fn, ms) => { const id = ++this.seq; this.jobs.set(id, { fn, at: this.t + ms, every: ms }); return id; };
+  clearInterval = (id) => { this.jobs.delete(id); };
+  advance(ms) {
+    const end = this.t + ms;
+    for (;;) {
+      let next = null;
+      for (const [id, j] of this.jobs) if (j.at <= end && (!next || j.at < next[1].at)) next = [id, j];
+      if (!next) break;
+      const [id, j] = next;
+      this.t = j.at;
+      if (j.every) j.at += j.every; else this.jobs.delete(id);
+      j.fn();
+    }
+    this.t = end;
+  }
+}
+
+class FakeStorage {
+  map = new Map();
+  removed = [];
+  constructor({ fail = false, extBase = 'chrome-extension://abcdef/' } = {}) { this.fail = fail; this.extBase = extBase; }
+  async ready() { if (this.fail) throw new Error('no bridge'); return { extBase: this.extBase, version: '0.1.0' }; }
+  get(k) { return this.map.has(k) ? this.map.get(k) : null; }
+  set(k, v) { this.map.set(k, v); }
+  async getAsync(k) { return this.get(k); }
+  async setAsync(k, v) { this.set(k, v); }
+  async remove(keys) { for (const k of keys) { this.map.delete(k); this.removed.push(k); } }
+}
+
+function makeTrack(id, o = {}) {
+  return {
+    id, videoId: id, provider: 'youtube', title: `Song ${id}`, artist: `Artist ${id}`, artists: [{ name: `Artist ${id}` }],
+    duration: 300, artwork: `https://i.ytimg.com/${id}.jpg`, genres: ['house'], bpm: 124, key: '8A', energy: 0.6,
+    danceability: 0.7, popularity: 0.5, estimated: false,
+    structure: { beatOffset: 0, introEnd: 16, outroStart: 240, drops: [], breakdowns: [], phraseBeats: 32 },
+    ...o,
+  };
+}
+
+class FakeCatalog {
+  id = 'youtube-music';
+  capabilities = { tempo: true, eq: true, fx: true };
+  discoverCalls = 0;
+  prepareCalls = [];
+  refreshCalls = 0;
+  failRefresh = null;
+  constructor(opts) {
+    this.opts = opts;
+    this.pools = { mood: Array.from({ length: 12 }, (_, i) => makeTrack(`m${i}`)), playlist: Array.from({ length: 12 }, (_, i) => makeTrack(`p${i}`)) };
+  }
+  pool() { const k = this.opts.getSource().kind; return this.pools[k] || this.pools.mood; }
+  async discover(target, { exclude, limit = 40 }) {
+    this.discoverCalls++;
+    return this.pool().filter((t) => !exclude.has(t.id)).slice(0, limit).map((t) => ({ ...t }));
+  }
+  async prepare(track) {
+    this.prepareCalls.push(track.id);
+    // A real catalog pre-listens through the prelistener; exercise that path.
+    await this.opts.prelistener.analyze(track, {});
+    return { ...track };
+  }
+  async refreshSource() { this.refreshCalls++; if (this.failRefresh) throw this.failRefresh; }
+  sourceInfo() { const s = this.opts.getSource(); return { kind: s.kind, title: s.playlistTitle || null, count: this.pool().length, loading: false, error: null }; }
+}
+
+class FakeDecks {
+  listeners = new Map();
+  initCalls = 0;
+  resumeCalls = 0;
+  failInit = null;
+  resumeResult = { A: 'running', B: 'running' };
+  disposed = false;
+  constructor(opts) { this.opts = opts; }
+  async init() { this.initCalls++; if (this.failInit) throw this.failInit; }
+  async resumeAudio() { this.resumeCalls++; return this.resumeResult; }
+  on(event, fn) {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event).add(fn);
+    return () => this.listeners.get(event).delete(fn);
+  }
+  emit(event, ...args) { for (const fn of this.listeners.get(event) || []) fn(...args); }
+  state() { return {}; }
+  dispose() { this.disposed = true; }
+}
+
+class FakePerformer {
+  capabilities = { tempo: true, eq: true, fx: true };
+  decks = { A: { track: null, pos: 0, playing: false, rate: 1 }, B: { track: null, pos: 0, playing: false, rate: 1 } };
+  log = [];
+  transitions = [];
+  sounds = [];
+  volumes = [];
+  holdTransitions = false;
+  pending = [];
+  constructor(opts) { this.opts = opts; }
+  async load(deck, track, { cue = 0, rate = 1 } = {}) { this.log.push(['load', deck, track.id]); this.decks[deck] = { track, pos: cue, playing: false, rate }; }
+  play(deck) { this.log.push(['play', deck]); this.decks[deck].playing = true; }
+  pause() { this.log.push(['pause']); }
+  resume() { this.log.push(['resume']); }
+  stop(deck) { this.log.push(['stop', deck]); this.decks[deck].playing = false; }
+  position(deck) { return this.decks[deck].pos; }
+  duration(deck) { return this.decks[deck].track?.duration ?? 0; }
+  isPlaying(deck) { return this.decks[deck].playing; }
+  runTransition(plan, { from, to }) {
+    this.transitions.push({ plan, from, to });
+    const finish = () => { this.decks[to].playing = true; this.decks[to].pos = plan.inCue; this.decks[from].playing = false; };
+    if (!this.holdTransitions) { finish(); return Promise.resolve(); }
+    return new Promise((resolve) => this.pending.push(() => { finish(); resolve(); }));
+  }
+  release() { for (const f of this.pending.splice(0)) f(); }
+  automate() {}
+  onError(fn) { this.errorFn = fn; }
+  onEnded(fn) { this.endedFn = fn; }
+  setSound(s) { this.sounds.push(s); }
+  setVolume(v) { this.volumes.push(v); }
+  deckInfo(deck) { const d = this.decks[deck]; return { videoId: d.track?.videoId ?? null, rate: d.rate, playing: d.playing, ad: false, nofx: false }; }
+}
+
+class FakeTaste {
+  events = [];
+  seeds = [];
+  flushes = 0;
+  decays = 0;
+  constructor(opts) { this.opts = opts; }
+  get() { return {}; }
+  feedback(e) { this.events.push({ type: e.type, id: e.track?.id, playedSec: e.playedSec }); }
+  setSeeds(s) { this.seeds.push(s); }
+  learnGenres() {}
+  decay() { this.decays++; }
+  async flush() { this.flushes++; }
+}
+
+function makeEnv({ signedIn = true, storage = new FakeStorage(), parseSourceUrl, library = [{ id: 'PLrun', title: 'Running Mix', count: 12 }], libraryError = null } = {}) {
+  const timers = new FakeTimers();
+  const made = { decks: [], performers: [], catalogs: [], tastes: [], analyzers: [], prelisteners: [], uis: [], guards: [] };
+  const winListeners = new Map();
+  const win = {
+    addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, new Set()); winListeners.get(t).add(fn); },
+    removeEventListener: (t, fn) => winListeners.get(t)?.delete(fn),
+    post(data, source) { for (const fn of winListeners.get('message') || []) fn({ data, source: source ?? win, origin: 'https://music.youtube.com' }); },
+  };
+  const doc = {};
+  const env = { timers, made, win, doc, storage, signedIn };
+  const deps = {
+    setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+    now: timers.now,
+    console: { debug() {}, warn() {} },
+    createStorageClient: () => storage,
+    makeSecret: () => '0123456789abcdef0123456789abcdef',
+    mountUi: (opts) => {
+      const ui = {
+        opts, states: [], open: false, dock: false, mount: { kind: 'deck-mount' }, hidden: { kind: 'hidden-mount' }, destroyed: false,
+        update(s) { this.states.push(s); },
+        setOpen(v) { this.open = v; },
+        showDock(v) { this.dock = v; },
+        deckMount() { return this.mount; },
+        hiddenMount() { return this.hidden; },
+        destroy() { this.destroyed = true; },
+      };
+      made.uis.push(ui);
+      return ui;
+    },
+    createInnertube: (o) => ({ o }),
+    createYtmApi: () => ({
+      signedIn: () => env.signedIn,
+      libraryPlaylists: async () => { if (libraryError) throw libraryError; return library; },
+    }),
+    createTasteStore: (o) => { const t = new FakeTaste(o); made.tastes.push(t); return t; },
+    createAnalysisCache: (o) => ({ o }),
+    createYtmCatalog: (o) => { const c = new FakeCatalog(o); made.catalogs.push(c); return c; },
+    createPrelistener: (o) => {
+      const p = { o, calls: [], async analyze(track) { this.calls.push({ track: track.id, deck: o.getIdleDeck(), left: o.getLiveTimeLeft() }); return null; } };
+      made.prelisteners.push(p);
+      return p;
+    },
+    createDeckController: (o) => { const d = new FakeDecks(o); made.decks.push(d); return d; },
+    createYtmPerformer: (o) => { const p = new FakePerformer(o); made.performers.push(p); return p; },
+    createHostGuard: (o) => { const g = { o, engaged: 0, released: 0, engage() { this.engaged++; }, release() { this.released++; } }; made.guards.push(g); return g; },
+    createAnalyzerClient: (o) => { const a = { o }; made.analyzers.push(a); return a; },
+    parseSourceUrl: parseSourceUrl || ((t) => { const m = /list=([A-Za-z0-9_-]+)/.exec(t); return m ? { kind: 'playlist', id: m[1] } : null; }),
+  };
+  env.deps = deps;
+  env.app = createApp({ win, doc, deps });
+  env.ui = () => made.uis.at(-1);
+  env.state = () => env.app.getState();
+  env.perf = () => made.performers.at(-1);
+  env.decks = () => made.decks.at(-1);
+  env.taste = () => made.tastes.at(-1);
+  env.catalog = () => made.catalogs.at(-1);
+  return env;
+}
+
+async function started(opts = {}, startArgs = { mood: 'house' }) {
+  const env = makeEnv(opts);
+  await env.app.init();
+  await env.app.dispatch('openPanel');
+  await flush();
+  const r = await env.app.dispatch('start', startArgs);
+  await flush();
+  env.startResult = r;
+  return env;
+}
+
+const liveDeck = (env) => ['A', 'B'].find((d) => env.perf().decks[d].playing);
+
+// ---------------------------------------------------------------------------------------------------------
+
+describe('ytm controller: helpers', () => {
+  test('eventArgs accepts (payload, deck), (deck, payload) and ({ deck, payload })', () => {
+    assert.deepEqual(eventArgs({ fraction: 0.5 }, 'B'), { deck: 'B', payload: { fraction: 0.5 } });
+    assert.deepEqual(eventArgs('A', { fraction: 0.2 }), { deck: 'A', payload: { fraction: 0.2 } });
+    assert.equal(eventArgs({ deck: 'A', payload: { fraction: 0.3 } }).payload.fraction, 0.3);
+    assert.equal(eventArgs({ deck: 'A', fraction: 0.4 }).payload.fraction, 0.4);
+    assert.deepEqual(eventArgs(undefined), { deck: undefined, payload: {} });
+  });
+
+  test('memoryStorage behaves like the storage client', async () => {
+    const m = memoryStorage();
+    m.set('a', '1');
+    assert.equal(m.get('a'), '1');
+    await m.remove(['a']);
+    assert.equal(m.get('a'), null);
+    assert.deepEqual(await m.ready(), { extBase: null, version: null });
+  });
+});
+
+describe('ytm controller: init and panel', () => {
+  test('init fails clearly when a dependency is missing', async () => {
+    const env = makeEnv();
+    delete env.deps.createYtmPerformer;
+    const app = createApp({ win: env.win, doc: env.doc, deps: env.deps });
+    await assert.rejects(app.init(), /missing dependencies: createYtmPerformer/);
+  });
+
+  test('init mounts the UI closed and renders the idle state; decks wait for the first open', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    const ui = env.ui();
+    assert.ok(ui, 'UI mounted');
+    assert.equal(typeof ui.opts.dispatch, 'function');
+    assert.equal(typeof ui.opts.parseSourceUrl, 'function');
+    assert.equal(env.made.decks.length, 0, 'no decks before the panel opens');
+    const s = ui.states.at(-1);
+    assert.equal(s.running, false);
+    assert.equal(s.panelOpen, false);
+    assert.equal(s.engine, 'idle');
+    assert.equal(s.mood.id, 'club');
+    assert.equal(s.settings.source.kind, 'mood');
+    assert.equal(s.status, 'Ready');
+    assert.equal(s.signedIn, true);
+    assert.deepEqual(Object.keys(s.decks), ['A', 'B']);
+    assert.equal(env.made.guards[0].o.doc, env.doc);
+    await env.app.init(); // idempotent
+    assert.equal(env.made.uis.length, 1);
+  });
+
+  test('settings saved earlier are loaded', async () => {
+    const storage = new FakeStorage();
+    storage.set(SETTINGS_KEY, JSON.stringify({ mood: 'techno', intensity: 0.8, ui: { tab: 'sound' } }));
+    const env = makeEnv({ storage });
+    await env.app.init();
+    const s = env.state();
+    assert.equal(s.mood.id, 'techno');
+    assert.equal(s.intensity, 0.8);
+    assert.equal(s.tab, 'sound');
+  });
+
+  test('a missing storage bridge falls back to memory and play on estimates', async () => {
+    const env = makeEnv({ storage: new FakeStorage({ fail: true }) });
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    assert.equal(env.made.analyzers.length, 0, 'no analyzer frame without an extension base URL');
+    assert.equal(env.made.prelisteners.length, 0);
+    assert.equal(env.state().engine, 'ready');
+  });
+
+  test('first open builds the engine once: deck controller in the dock, analyzer frame, performer, catalog', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('togglePanel');
+    await flush();
+    const ui = env.ui();
+    assert.equal(ui.open, true);
+    assert.equal(ui.dock, true);
+    const decks = env.decks();
+    assert.equal(decks.opts.mount, ui.mount);
+    assert.equal(decks.opts.secret, '0123456789abcdef0123456789abcdef');
+    assert.equal(decks.initCalls, 1);
+    assert.equal(env.made.analyzers[0].o.frameUrl, 'chrome-extension://abcdef/analyzer/analyzer.html');
+    assert.equal(env.made.analyzers[0].o.secret, '0123456789abcdef0123456789abcdef');
+    assert.equal(env.made.analyzers[0].o.mount, ui.hidden);
+    assert.equal(env.made.prelisteners[0].o.decks, decks);
+    assert.equal(env.made.prelisteners[0].o.analyzer, env.made.analyzers[0]);
+    assert.equal(env.catalog().opts.getSource().kind, 'mood');
+    assert.equal(env.state().engine, 'ready');
+    assert.equal(env.perf().sounds.length, 1, 'sound applied once the decks are ready');
+    assert.equal(env.perf().volumes[0], env.state().sound.volume);
+    await env.app.dispatch('togglePanel');
+    await env.app.dispatch('togglePanel');
+    assert.equal(env.made.decks.length, 1, 'built only once');
+    assert.equal(env.ui().open, true);
+    await env.app.dispatch('closePanel');
+    assert.equal(env.ui().open, false);
+    assert.equal(env.state().panelOpen, false);
+  });
+
+  test('the toolbar toggle arrives as a bridge evt and toggles the panel; other messages are ignored', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    env.win.post({ sonara: 1, kind: 'evt', type: 'toggle-panel' });
+    await flush();
+    assert.equal(env.ui().open, true);
+    env.win.post({ sonara: 1, kind: 'evt', type: 'toggle-panel' }, { other: true });
+    env.win.post({ sonara: 2, kind: 'evt', type: 'toggle-panel' });
+    env.win.post('toggle-panel');
+    await flush();
+    assert.equal(env.ui().open, true, 'foreign source / bad envelope ignored');
+  });
+
+  test('with a storage client that has on(), toggle-panel comes from its validated event only', async () => {
+    const storage = new FakeStorage();
+    const subs = new Map();
+    storage.on = (type, fn) => { subs.set(type, fn); return () => subs.delete(type); };
+    const env = makeEnv({ storage });
+    await env.app.init();
+    assert.ok(subs.has('toggle-panel'));
+    subs.get('toggle-panel')({});
+    await flush();
+    assert.equal(env.ui().open, true);
+    env.win.post({ sonara: 1, kind: 'evt', type: 'toggle-panel' }); // unvalidated raw message: ignored
+    await flush();
+    assert.equal(env.ui().open, true);
+    env.app.dispose();
+    assert.equal(subs.has('toggle-panel'), false, 'unsubscribed on dispose');
+  });
+
+  test('the catalog may pre-listen only when an idle deck exists; deck controller gets doc and log', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    const can = env.catalog().opts.canPrelisten;
+    assert.equal(can(), false, 'nothing live yet');
+    assert.equal(env.decks().opts.doc, env.doc);
+    assert.equal(typeof env.decks().opts.log, 'function');
+    await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    assert.equal(can(), true, 'deck B idle while A plays');
+  });
+
+  test('prelistener onState moves the analysing caption to the real deck and phase', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const pre = env.made.prelisteners[0];
+    pre.analyze = async function () { if (this.o.getIdleDeck()) { this.o.onState({ deck: 'B', videoId: 'x', phase: 'analysing', mode: 'full' }); await gate; } return null; };
+    await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    const s = env.state();
+    assert.equal(s.decks.B.analysing, true);
+    assert.match(s.status, /Working out the beat and key/);
+    release();
+    await flush();
+  });
+
+  test('deck init failure is reported and Start rebuilds the decks', async () => {
+    const env = makeEnv();
+    const orig = env.deps.createDeckController;
+    let first = true;
+    env.deps.createDeckController = (o) => { const d = orig(o); if (first) { d.failInit = new Error('timeout waiting for ready'); first = false; } return d; };
+    env.app = createApp({ win: env.win, doc: env.doc, deps: env.deps });
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    assert.equal(env.state().engine, 'error');
+    assert.equal(env.state().statusLevel, 'error');
+    assert.match(env.state().status, /did not load/);
+    const r = await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    assert.equal(r.ok, true);
+    assert.equal(env.made.decks.length, 2);
+    assert.equal(env.made.decks[0].disposed, true);
+    assert.equal(env.state().running, true);
+  });
+
+  test('unknown commands and calls before init are refused', async () => {
+    const env = makeEnv();
+    assert.equal((await env.app.dispatch('start')).ok, false);
+    await env.app.init();
+    const r = await env.app.dispatch('format-disk');
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Unknown command/);
+    assert.equal((await env.app.dispatch('toString')).ok, false);
+  });
+});
+
+describe('ytm controller: start, stop, transport', () => {
+  test('start: unlocks audio, pauses the host player, decays taste and plays the first track on deck A', async () => {
+    const env = await started();
+    assert.deepEqual(env.startResult, { ok: true, playing: true });
+    assert.equal(env.decks().resumeCalls, 1);
+    assert.equal(env.made.guards[0].engaged, 1);
+    assert.equal(env.taste().decays, 1);
+    const s = env.state();
+    assert.equal(s.running, true);
+    assert.equal(s.mood.id, 'house');
+    assert.equal(s.provider, 'youtube-music');
+    assert.ok(s.track.title.startsWith('Song m'));
+    assert.equal(s.liveDeck, 'A');
+    assert.equal(s.decks.A.live, true);
+    assert.equal(s.decks.A.title, s.track.title);
+    assert.equal(s.decks.A.tempoPct, '0.0 %');
+    assert.ok(env.taste().events.some((e) => e.type === 'play'), 'play recorded for novelty');
+    assert.equal(JSON.parse(env.storage.get(SETTINGS_KEY)).mood, 'house', 'mood remembered');
+    assert.ok(env.storage.get(SESSION_KEY), 'DJSession memory goes to the storage client');
+  });
+
+  test('the next track is prepared on the idle deck: prelistener sees deck B and the live time left', async () => {
+    const env = await started();
+    const pre = env.made.prelisteners[0];
+    const later = pre.calls.filter((c) => c.deck === 'B');
+    assert.ok(later.length >= 1, 'pre-listen on the idle deck');
+    assert.equal(later[0].left, 300, 'time left on the live deck');
+    assert.equal(pre.calls[0].deck, null, 'first track: no idle deck (play on estimates)');
+    const s = env.state();
+    assert.equal(s.decks.B.next, true);
+    assert.ok(s.transition, 'transition planned');
+  });
+
+  test('analysing progress shows on the deck and in the status line', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    env.made.prelisteners[0].analyze = async function (track) { if (this.o.getIdleDeck()) await gate; return null; };
+    await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    env.decks().emit('prelisten-progress', { fraction: 0.62 }, 'B');
+    const s = env.state();
+    assert.equal(s.decks.B.analysing, true);
+    assert.equal(s.decks.B.progress, 0.62);
+    assert.match(s.status, /^Analysing "Song m\d+" \(62 %\)$/);
+    release();
+    await flush();
+    assert.equal(env.state().decks.B.analysing, false);
+  });
+
+  test('custom mood without text is refused; with text it starts a custom journey', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    const bad = await env.app.dispatch('start', { mood: 'custom' });
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /Describe the vibe/);
+    assert.equal(env.state().statusLevel, 'error');
+    const ok = await env.app.dispatch('start', { mood: 'custom', text: 'warm deep house into techno' });
+    await flush();
+    assert.equal(ok.ok, true);
+    assert.equal(env.state().mood.id, 'custom');
+    assert.equal(env.state().mood.text, 'warm deep house into techno');
+    assert.equal(env.state().settings.text, 'warm deep house into techno');
+  });
+
+  test('audio blocked on start → plain-words notice and blocked deck flag; audio-ok clears it', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    env.decks().resumeResult = { A: 'suspended', B: 'running' };
+    await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    assert.equal(env.state().decks.A.blocked, true);
+    assert.match(env.state().status, /Tap to connect/);
+    env.decks().emit('audio-ok', {}, 'A');
+    assert.equal(env.state().decks.A.blocked, false);
+    assert.doesNotMatch(env.state().status, /Tap to connect/);
+    env.decks().emit('audio-blocked', 'B', {});
+    assert.equal(env.state().decks.B.blocked, true);
+    assert.match(env.state().status, /deck B/);
+  });
+
+  test('stop releases the host player, flushes taste and stops both decks', async () => {
+    const env = await started();
+    const r = await env.app.dispatch('stop');
+    assert.equal(r.ok, true);
+    assert.equal(env.made.guards[0].released, 1);
+    assert.ok(env.taste().flushes >= 1);
+    assert.equal(env.state().running, false);
+    assert.equal(env.state().liveDeck, null);
+    assert.ok(env.perf().log.some((l) => l[0] === 'stop' && l[1] === 'A'));
+    assert.ok(env.perf().log.some((l) => l[0] === 'stop' && l[1] === 'B'));
+  });
+
+  test('pause/resume and the shortcut commands startStop / pauseResume', async () => {
+    const env = await started();
+    await env.app.dispatch('pauseResume');
+    assert.equal(env.state().paused, true);
+    await env.app.dispatch('pauseResume');
+    assert.equal(env.state().paused, false);
+    await env.app.dispatch('pause');
+    assert.equal(env.state().paused, true);
+    await env.app.dispatch('resume');
+    assert.equal(env.state().paused, false);
+    await env.app.dispatch('startStop');
+    assert.equal(env.state().running, false);
+    assert.equal((await env.app.dispatch('pauseResume')).ok, false);
+    await env.app.dispatch('startStop');
+    await flush();
+    assert.equal(env.state().running, true);
+  });
+
+  test('the 250 ms timer ticks the session; transitions fire at outStart and swap the live deck', async () => {
+    const env = await started();
+    const perf = env.perf();
+    const plan = env.state().transition;
+    assert.ok(plan);
+    perf.decks.A.pos = 260;
+    env.timers.advance(250);
+    await flush();
+    assert.equal(perf.transitions.length, 1);
+    assert.equal(perf.transitions[0].from, 'A');
+    assert.equal(perf.transitions[0].to, 'B');
+    const s = env.state();
+    assert.equal(s.liveDeck, 'B');
+    assert.equal(s.decks.B.live, true);
+    assert.equal(s.decks.A.live, false);
+    assert.ok(env.taste().events.some((e) => e.type === 'complete'), 'played ≥ 80 % → complete');
+  });
+
+  test('deck heartbeats tick the session when the timer is throttled (hidden tab)', async () => {
+    const env = await started();
+    const perf = env.perf();
+    perf.decks.A.pos = 260;
+    env.timers.t += 1000; // the clock moves but no timer fires (throttled)
+    env.decks().emit('heartbeat', { epochMs: env.timers.t }, 'A');
+    await flush();
+    assert.equal(perf.transitions.length, 1);
+    const n = perf.transitions.length;
+    env.decks().emit('heartbeat', { epochMs: env.timers.t }, 'B'); // within 200 ms of the last tick: no extra tick
+    await flush();
+    assert.equal(perf.transitions.length, n);
+  });
+
+  test('state broadcasts are throttled to 10 per second', async () => {
+    const env = await started();
+    const ui = env.ui();
+    env.timers.advance(1000);
+    const before = ui.states.length;
+    for (let i = 0; i < 50; i++) env.decks().emit('state', { pos: i }, 'A');
+    const burst = ui.states.length - before;
+    assert.ok(burst <= 1, `burst emitted ${burst}`);
+    env.timers.advance(100);
+    assert.ok(ui.states.length - before <= 2);
+  });
+});
+
+describe('ytm controller: feedback', () => {
+  test('skip records skip feedback with the played seconds and mixes on (no complete for that track)', async () => {
+    const env = await started();
+    const perf = env.perf();
+    perf.decks.A.pos = 20;
+    const id = perf.decks.A.track.id;
+    const r = await env.app.dispatch('skip');
+    await flush();
+    assert.equal(r.ok, true);
+    const ev = env.taste().events.find((e) => e.type === 'skip');
+    assert.deepEqual(ev, { type: 'skip', id, playedSec: 20 });
+    perf.decks.A.pos = 290; // the quick transition fires later
+    env.timers.advance(250);
+    await flush();
+    assert.ok(perf.transitions.length >= 1);
+    assert.ok(!env.taste().events.some((e) => e.type === 'complete' && e.id === id), 'no complete after a skip');
+  });
+
+  test('like is recorded once per track and shows as liked; dislike records and skips', async () => {
+    const env = await started();
+    const id = env.perf().decks.A.track.id;
+    await env.app.dispatch('like');
+    const again = await env.app.dispatch('like');
+    assert.equal(again.already, true);
+    assert.equal(env.taste().events.filter((e) => e.type === 'like').length, 1);
+    assert.equal(env.state().liked, true);
+    const d = await env.app.dispatch('dislike');
+    await flush();
+    assert.equal(d.ok, true);
+    assert.deepEqual(env.taste().events.filter((e) => e.type === 'dislike').map((e) => e.id), [id]);
+    assert.equal(env.state().liked, false);
+  });
+
+  test('skip/like with nothing playing is refused in plain words', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    for (const cmd of ['skip', 'like', 'dislike']) {
+      const r = await env.app.dispatch(cmd);
+      assert.equal(r.ok, false);
+      assert.match(r.error, /Nothing is playing/);
+    }
+  });
+
+  test('resetTaste flushes, removes the stored taste and starts a fresh store the catalog keeps using', async () => {
+    const env = await started();
+    const catalogTaste = env.catalog().opts.taste;
+    const firstStore = env.taste();
+    await env.app.dispatch('resetTaste');
+    assert.ok(firstStore.flushes >= 1);
+    assert.ok(env.storage.removed.includes(TASTE_KEY));
+    assert.equal(env.made.tastes.length, 2);
+    assert.match(env.state().status, /forgot/);
+    await env.app.dispatch('like');
+    assert.equal(env.made.tastes[1].events.filter((e) => e.type === 'like').length, 1, 'new store gets feedback');
+    catalogTaste.feedback({ type: 'like', track: { id: 'x' } });
+    assert.equal(env.made.tastes[1].events.at(-1).id, 'x', 'the catalog reference follows the swap');
+  });
+});
+
+describe('ytm controller: mood, intensity, source', () => {
+  test('setMood while stopped only remembers; while running it replans', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('setMood', { mood: 'techno' });
+    assert.equal(env.state().settings.mood, 'techno');
+    assert.equal(env.state().mood.id, 'techno');
+    assert.equal((await env.app.dispatch('setMood', { mood: 'nope' })).ok, false);
+    assert.equal((await env.app.dispatch('setMood', { mood: 'custom', text: ' ' })).ok, false);
+    await env.app.dispatch('openPanel');
+    await flush();
+    await env.app.dispatch('start', {});
+    await flush();
+    assert.equal(env.state().mood.id, 'techno', 'Start uses the remembered mood');
+    await env.app.dispatch('setMood', { mood: 'chill' });
+    await flush();
+    assert.equal(env.state().mood.id, 'chill');
+    assert.equal(env.state().running, true);
+  });
+
+  test('setIntensity clamps, reaches the session and is saved (debounced)', async () => {
+    const env = await started();
+    await env.app.dispatch('setIntensity', { value: 1.7 });
+    assert.equal(env.state().intensity, 1);
+    assert.equal((await env.app.dispatch('setIntensity', { value: 'x' })).ok, false);
+    env.timers.advance(500);
+    assert.equal(JSON.parse(env.storage.get(SETTINGS_KEY)).intensity, 1);
+  });
+
+  test('setSource: playlist needs sign-in and an id; refreshes the catalog and saves seeds', async () => {
+    const env = makeEnv({ signedIn: false });
+    await env.app.init();
+    let r = await env.app.dispatch('setSource', { source: { kind: 'playlist', playlistId: 'PLrun', playlistTitle: 'Running Mix' } });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Sign in/);
+    env.signedIn = true;
+    r = await env.app.dispatch('setSource', { source: { kind: 'playlist' } });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Choose a playlist/);
+    r = await env.app.dispatch('setSource', { source: { kind: 'artists', artists: [] } });
+    assert.match(r.error, /at least one artist/);
+    await env.app.dispatch('openPanel');
+    await flush();
+    r = await env.app.dispatch('setSource', { source: { kind: 'playlist', playlistId: 'PLrun', playlistTitle: 'Running Mix', mode: 'stick' } });
+    assert.deepEqual(r, { ok: true, changed: true });
+    assert.equal(env.catalog().refreshCalls, 1);
+    assert.deepEqual(env.taste().seeds.at(-1), { artists: [], playlists: ['PLrun'] });
+    const saved = JSON.parse(env.storage.get(SETTINGS_KEY));
+    assert.equal(saved.source.kind, 'playlist');
+    assert.equal(saved.source.mode, 'stick');
+    assert.equal(env.state().source.title, 'Running Mix');
+    r = await env.app.dispatch('setSource', { source: { kind: 'playlist', playlistId: 'PLrun', playlistTitle: 'Running Mix', mode: 'stick' } });
+    assert.equal(r.changed, false);
+    assert.equal(env.catalog().refreshCalls, 1, 'no refresh when nothing changed');
+  });
+
+  test('setSource link is validated with parseSourceUrl', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    let r = await env.app.dispatch('setSource', { source: { kind: 'link', link: 'not a link' } });
+    assert.equal(r.ok, false);
+    r = await env.app.dispatch('setSource', { source: { kind: 'link', link: 'https://music.youtube.com/playlist?list=PLxyz' } });
+    assert.equal(r.ok, true);
+    assert.equal(env.state().settings.source.playlistId, 'PLxyz');
+    assert.equal(env.state().settings.source.kind, 'link');
+  });
+
+  test('switching source while mixing keeps the song and only plays tracks from the new source', async () => {
+    const env = await started();
+    const perf = env.perf();
+    const liveBefore = perf.decks.A.track.id;
+    const r = await env.app.dispatch('setSource', { source: { kind: 'playlist', playlistId: 'PLrun', playlistTitle: 'Running Mix' } });
+    await flush();
+    assert.equal(r.ok, true);
+    assert.equal(perf.decks.A.track.id, liveBefore, 'current song keeps playing');
+    assert.equal(perf.decks.A.playing, true);
+    for (let i = 0; i < 40 && !perf.decks.B.track?.id?.startsWith('p'); i++) { env.timers.advance(250); await flush(5); }
+    assert.ok(perf.decks.B.track.id.startsWith('p'), `next track from the playlist, got ${perf.decks.B.track?.id}`);
+    const preparedAfter = env.catalog().prepareCalls.filter((id) => id.startsWith('m')).length;
+    perf.decks.A.pos = 290;
+    env.timers.advance(250);
+    await flush();
+    assert.ok(env.catalog().prepareCalls.filter((id) => id.startsWith('m')).length === preparedAfter, 'old-source tracks are never prepared again');
+  });
+
+  test('a failing source refresh is reported', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    env.catalog().failRefresh = new Error('playlist not found');
+    const r = await env.app.dispatch('setSource', { source: { kind: 'link', link: 'https://x?list=PLnope' } });
+    assert.equal(r.ok, false);
+    assert.match(env.state().status, /playlist not found/);
+  });
+
+  test('loadLibrary fills the dropdown; AUTH errors become a sign-in hint; setTab music loads it', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('setTab', { tab: 'music' });
+    await flush();
+    assert.deepEqual(env.state().library.items.map((p) => p.id), ['PLrun']);
+    assert.equal(env.state().library.loaded, true);
+    assert.equal(env.state().tab, 'music');
+    assert.equal((await env.app.dispatch('setTab', { tab: 'x' })).ok, false);
+
+    const env2 = makeEnv({ libraryError: Object.assign(new Error('401'), { code: 'AUTH' }) });
+    await env2.app.init();
+    const r = await env2.app.dispatch('loadLibrary');
+    assert.equal(r.ok, false);
+    assert.equal(env2.state().library.error, 'Sign in to YouTube Music to use your playlists.');
+
+    const env3 = makeEnv({ signedIn: false });
+    await env3.app.init();
+    assert.equal((await env3.app.dispatch('loadLibrary')).ok, false);
+  });
+});
+
+describe('ytm controller: sound', () => {
+  test('EQ, bass boost, effects and volume are clamped, applied to the performer and saved', async () => {
+    const env = await started();
+    const perf = env.perf();
+    await env.app.dispatch('setEq', { bass: 30, mid: -3 });
+    let s = env.state().sound;
+    assert.equal(s.eq.bass, 12);
+    assert.equal(s.eq.mid, -3);
+    assert.equal(s.eq.treble, 0);
+    assert.equal(perf.sounds.at(-1).eq.bass, 12);
+    await env.app.dispatch('setBassBoost', { enabled: true, amount: 0.9 });
+    assert.equal(env.state().sound.bassBoost.enabled, true);
+    assert.equal(env.state().sound.bassBoost.amount, 0.9);
+    await env.app.dispatch('setFx', { name: 'reverb', enabled: true, amount: 0.4 });
+    assert.deepEqual(env.state().sound.fx.reverb, { enabled: true, amount: 0.4 });
+    const bad = await env.app.dispatch('setFx', { name: 'flanger', enabled: true });
+    assert.equal(bad.ok, false);
+    await env.app.dispatch('setVolume', { value: 0.3 });
+    assert.equal(perf.volumes.at(-1), 0.3);
+    assert.equal(env.state().sound.volume, 0.3);
+    assert.equal((await env.app.dispatch('setVolume', { value: 'loud' })).ok, false);
+    env.timers.advance(500);
+    s = JSON.parse(env.storage.get(SETTINGS_KEY)).sound;
+    assert.equal(s.eq.bass, 12);
+    assert.equal(s.volume, 0.3);
+    assert.equal(s.fx.reverb.enabled, true);
+  });
+
+  test('sound changes before the decks exist are kept and applied when they load', async () => {
+    const env = makeEnv();
+    await env.app.init();
+    await env.app.dispatch('setEq', { treble: 5 });
+    await env.app.dispatch('openPanel');
+    await flush();
+    assert.equal(env.perf().sounds.at(-1).eq.treble, 5);
+  });
+});
+
+describe('ytm controller: dispose', () => {
+  test('dispose stops timers, the session and the UI', async () => {
+    const env = await started();
+    env.app.dispose();
+    assert.equal(env.ui().destroyed, true);
+    assert.equal(env.timers.jobs.size, 0);
+    assert.equal(env.decks().disposed, true);
+  });
+});

@@ -1,0 +1,149 @@
+# SONARA for YouTube Music
+
+A browser extension for **Chrome 121+** and **Firefox 140+** that turns [music.youtube.com](https://music.youtube.com)
+into a DJ that mixes for you:
+
+- **Two decks** with tempo matching that keeps the pitch, and beats locked together.
+- **Transitions on the phrase**: bass swaps, EQ blends, filter sweeps, echo outs and harmonic key choices, picked to
+  fit the mood and its energy curve.
+- **Your taste**: mix from a mood, one of your playlists, your Liked songs, a pasted playlist link or artists you like.
+  Choose "Stick to the source" or "Source + similar". Skips, likes and dislikes teach it.
+- **No server, no account**: everything runs in the browser. Track analysis (BPM, key, phrases) happens while the
+  current song plays and is kept in the extension's storage.
+
+How it works, in one paragraph: SONARA adds a panel to YouTube Music with two small YouTube players (the decks). Each
+deck has its own audio chain (EQ, filters, echo, limiter) and runs at its own tempo. While one song plays, the next one
+is "pre-listened" at double speed on the idle deck with its volume at zero, so SONARA knows its beats and phrases
+before the mix starts. The full design is in [DESIGN.md](DESIGN.md).
+
+---
+
+## Build
+
+From the project root (needs Node 22 or newer):
+
+```sh
+npm install
+npm run build:ytm        # → extension-ytm/dist/chrome and extension-ytm/dist/firefox
+```
+
+Other commands:
+
+| Command | What it does |
+|---|---|
+| `npm run build:ytm` | Development build (readable code with source maps) for both browsers. |
+| `npm run package:ytm` | Production build (minified) plus `dist/sonara-ytm-chrome.zip` and `dist/sonara-ytm-firefox.zip`. |
+| `npm run export:ytm` | Production build, then copies everything to `Desktop\SONARA for YouTube Music\` (see below). |
+| `npm run lint:ytm` | Runs Mozilla's `web-ext lint` on the Firefox build (expect 0 errors). |
+| `npm run test:ytm` | Runs the extension's tests (`test/ytm-*.test.js`). |
+| `npm run run:ytm:firefox` | Starts a clean Firefox with the extension loaded and YouTube Music open. |
+| `npm run icons:ytm` | Regenerates the icons in `icons/`. |
+
+## Install in Chrome (or Edge, Brave)
+
+1. Run `npm run build:ytm` (or `npm run export:ytm`).
+2. Open `chrome://extensions` and turn on **Developer mode** (top right).
+3. Click **Load unpacked** and pick the folder `extension-ytm/dist/chrome`
+   (or `Desktop\SONARA for YouTube Music\chrome` if you used `export:ytm`).
+4. Open [music.youtube.com](https://music.youtube.com). Click the purple round **SONARA** button at the bottom right,
+   or the SONARA icon in the toolbar (pin it from the puzzle-piece menu).
+
+## Install in Firefox
+
+Firefox 140 or newer (current release or ESR 140).
+
+**Quick test (temporary, removed when Firefox restarts):**
+
+1. Run `npm run build:ytm`.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and pick `extension-ytm/dist/firefox/manifest.json`.
+4. Firefox may open the SONARA welcome tab: press **Grant access**, then **Open YouTube Music**.
+   Firefox lets you hold back site access for an add-on. SONARA needs three sites: `music.youtube.com` and YouTube's
+   embedded players on `www.youtube.com` and `www.youtube-nocookie.com` (the two decks). **Grant access** asks for
+   all three at once. To allow them later, open `about:addons` → SONARA → **Permissions** and turn on all three
+   sites. The Extensions menu's *Always allow on music.youtube.com* grants only the first one: the panel then opens
+   but the decks never start.
+
+Or run `npm run run:ytm:firefox`, which starts a separate Firefox profile with SONARA loaded.
+
+**Permanent install:** release Firefox only installs signed add-ons. Sign it once as an *unlisted* add-on (free, it is
+not published on the store):
+
+1. Create API credentials at <https://addons.mozilla.org/developers/addon/api/key/>.
+2. Run
+   ```sh
+   npm run package:ytm
+   npx web-ext sign -s extension-ytm/dist/firefox --channel=unlisted --api-key=<JWT issuer> --api-secret=<JWT secret>
+   ```
+3. Open the downloaded `.xpi` file in Firefox and confirm.
+
+Alternatively, Firefox Developer Edition or Nightly can install the unsigned `dist/sonara-ytm-firefox.zip` after you set
+`xpinstall.signatures.required` to `false` in `about:config`.
+
+## The Desktop folder (`npm run export:ytm`)
+
+`npm run export:ytm` makes a production build and copies it to:
+
+```
+%USERPROFILE%\Desktop\SONARA for YouTube Music\
+  chrome\                    load this folder in chrome://extensions
+  firefox\                   load firefox\manifest.json in about:debugging
+  sonara-ytm-firefox.zip     for signing (see above)
+  sonara-ytm-chrome.zip
+  HOW TO INSTALL.txt
+```
+
+The Desktop is the one Windows shows you (asked from Windows, so a OneDrive Desktop is found even when an empty
+`%USERPROFILE%\Desktop` also exists). Set `SONARA_EXPORT_DIR` to pick another folder, or pass `--dest=<folder>`.
+If your Desktop also has the folders `YT Music Auto DJ` (Chrome) or `SONARA for YouTube Music (Firefox)` from an
+earlier hand-made install, the export refreshes them too, so the copy your browser loaded stays current.
+The folder paths stay the same every time, so after you export again:
+
+- **Chrome:** press the reload icon on the SONARA card in `chrome://extensions`, then reload the YouTube Music tab.
+- **Firefox:** press **Reload** next to SONARA in `about:debugging`, then reload the YouTube Music tab.
+
+## Using it
+
+1. Open YouTube Music and the SONARA panel.
+2. **Mix** tab: pick a mood tile (or describe a vibe) and press **Start**. The first song starts right away; every song
+   after it is analysed while the current one plays.
+3. **Music** tab: choose where the songs come from: *Mood search*, *My playlist*, *Liked songs*, *Paste playlist link*
+   or *Artists I like*, and whether SONARA should stick to that source or add similar songs.
+4. **Sound** tab: bass, mid and treble, bass boost, effects and volume.
+5. **Skip**, **Like** and **Dislike** teach SONARA what you like. *Reset what SONARA learned* (Music tab) clears it.
+
+While SONARA plays, the normal YouTube Music player is paused. Press **Stop** in SONARA to use it again.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| A deck says **Tap to connect** | The browser blocked sound until you interact with that player. Click the deck once. |
+| "Can't be embedded", a track is skipped | Some labels block their videos outside youtube.com. SONARA skips them and moves on. |
+| Ads in a deck | Happens when you're signed out. Sign in to YouTube Music (Premium has none). If an ad starts on the playing deck, SONARA mixes to the next song early. |
+| My playlists / Liked songs are greyed out | Sign in to YouTube Music, then reload the page. |
+| Clicking the toolbar icon reloads the YouTube Music tab | Happens once after installing or reloading the extension, so the page gets the SONARA scripts. |
+| Firefox: nothing happens on music.youtube.com, or "Deck A did not start" | SONARA is missing site access. Click the SONARA toolbar icon to open the welcome page and press **Grant access** (it asks for music.youtube.com, www.youtube.com and www.youtube-nocookie.com), or allow all three in `about:addons` → SONARA → **Permissions**. *Always allow on music.youtube.com* alone is not enough. |
+| Effects and EQ are disabled with a note | The browser didn't let SONARA process the deck audio ("no-FX mode"). Mixing still works with crossfades. Reload the page to try again. |
+| Mixes sometimes start a bar late in a background tab | Browsers slow down background tabs. SONARA keeps time from the audio itself, and if a transition starts late it moves to the next bar line. Keeping the tab visible gives the tightest mixes. |
+
+## Privacy
+
+SONARA talks only to YouTube Music and YouTube (using your existing sign-in). Your taste profile, settings and track
+analyses stay in the extension's local storage on your computer. Nothing is sent anywhere else.
+
+## Layout
+
+```
+extension-ytm/
+  build.mjs                 esbuild bundling (IIFE), manifest merge, safety scan, zips
+  manifest/                 base.json + chrome.json / firefox.json overrides
+  icons/                    generated by scripts/make-icons.mjs
+  scripts/                  export-desktop.mjs, make-icons.mjs
+  src/                      extension sources (see DESIGN.md §3)
+  dist/                     build output (git-ignored)
+```
+
+The build refuses to produce code that would break YouTube Music's Trusted Types policy (`innerHTML` assignment,
+`eval`, `new Function`, string timers) or that still contains module syntax, and checks that every file the manifest
+mentions exists.

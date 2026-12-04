@@ -115,6 +115,19 @@ notes. In short: phone and computer on the same Wi-Fi, enter the address shown i
 The server is meant for your home network. For access from outside, use a VPN such as Tailscale; don't expose the
 port to the internet.
 
+## SONARA for YouTube Music (Chrome and Firefox extension)
+
+[`extension-ytm/`](extension-ytm/README.md) is a standalone extension that turns YouTube Music itself into a two-deck
+DJ: real tempo matching (pitch-preserving), beat-locked blends, bass swaps and EQ, track picks from your likes, your
+playlists or a mood. Build it with `npm run build:ytm`, then:
+
+- **Chrome / Edge:** `chrome://extensions` → Developer mode → Load unpacked → `extension-ytm/dist/chrome`
+- **Firefox:** `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `extension-ytm/dist/firefox/manifest.json`
+  (grant access to music.youtube.com, www.youtube.com and www.youtube-nocookie.com when asked)
+
+Open music.youtube.com and use the SONARA button. `npm run test:ytm` runs its tests and `npm run lint:ytm` checks the
+Firefox build.
+
 ## Chrome extensions
 
 [`extension/`](extension/README.md) holds the SONARA Capture extension used by "YouTube Music (full mixing)" (install

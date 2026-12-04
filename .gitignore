@@ -9,3 +9,5 @@ mobile/.expo/
 *.log
 .DS_Store
 Thumbs.db
+extension-ytm/dist/
+extension-ytm/node_modules/

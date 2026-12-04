@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>SONARA</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#6d28d9"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#g)"/>
+  <circle cx="64" cy="64" r="62.85" fill="none" stroke="#c4b5fd" stroke-opacity=".5" stroke-width="2.3"/>
+  <rect x="28.16" y="52.02" width="9.22" height="23.96" rx="4.61" fill="#f5f3ff"/>
+  <rect x="43.78" y="40.7" width="9.22" height="46.59" rx="4.61" fill="#f5f3ff"/>
+  <rect x="59.39" y="30.72" width="9.22" height="66.56" rx="4.61" fill="#f5f3ff"/>
+  <rect x="75.01" y="40.7" width="9.22" height="46.59" rx="4.61" fill="#f5f3ff"/>
+  <rect x="90.62" y="52.02" width="9.22" height="23.96" rx="4.61" fill="#f5f3ff"/>
+</svg>
