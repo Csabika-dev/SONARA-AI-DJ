@@ -244,6 +244,30 @@ describe('session: start and the normal flow', () => {
     assert.ok(again.session.getState().track, 'playing a replay');
   });
 
+  test('a track heard in a restored session comes back once the rest is heard (no ping-pong between pool tracks)', async () => {
+    const storage = new FakeStorage();
+    const first = setup({ tracks: library(4), storage });
+    await first.session.start({ moodId: 'techno' });
+    await flush();
+    const heardBefore = first.session.getState().track.title; // only this one was heard before the reload
+    first.session.stop();
+    const again = setup({ tracks: library(4), storage });
+    again.clock.t = first.clock.t + 60_000;
+    await again.session.start({ moodId: 'techno' });
+    await flush();
+    const played = [again.session.getState().track.title];
+    for (let i = 0; i < 6; i++) {
+      again.clock.advance(EMPTY_DISCOVERY_WAIT_MS + 1000);
+      playTo(again, 120); // mid-track tick, like the real 250 ms loop
+      await flush();
+      playTo(again, 240);
+      await flush();
+      played.push(again.session.getState().track.title);
+    }
+    assert.ok(!played.slice(0, 3).includes(heardBefore), 'unheard tracks first');
+    assert.ok(played.slice(3, 5).includes(heardBefore), `the earlier heard track returns before any replay of this run: ${played.join(', ')}`);
+  });
+
   test('skip: quick transition on the next bar line', async () => {
     const env = setup();
     await env.session.start({ moodId: 'techno' });

@@ -70,13 +70,53 @@ export function frameThrottle(fn) {
   };
 }
 
+/** The open modal <dialog>, if any (everything outside it is inert and drawn under its backdrop). */
+function openModalDialog(doc) {
+  for (const d of doc.querySelectorAll?.('dialog[open]') ?? []) {
+    try {
+      if (d.matches(':modal')) return d;
+    } catch {
+      return d; // no :modal support: an open dialog is the best guess
+    }
+  }
+  return null;
+}
+
+/**
+ * Where a toast goes: the page's #toasts region, or, while a modal dialog is open (Save this set, Settings), a
+ * region inside that dialog. A toast outside the modal would sit blurred under its backdrop, inert and hidden from
+ * screen readers, so "Tracklist copied" and download errors would never be seen.
+ */
+export function toastRegion(doc = document) {
+  const page = doc.getElementById('toasts');
+  const modal = openModalDialog(doc);
+  if (!modal) return page;
+  let region = [...modal.children].find((c) => c.classList?.contains('dialog-toasts'));
+  if (!region) {
+    region = doc.createElement('div');
+    region.className = 'toasts dialog-toasts';
+    region.setAttribute('aria-live', 'polite');
+    modal.append(region);
+  }
+  return region;
+}
+
 /** Shows a short message in the toast region (also announced to screen readers). */
-export function toast(message, { error = false } = {}) {
-  const region = document.getElementById('toasts');
+export function toast(message, { error = false, action = null } = {}) {
+  const region = toastRegion(document);
   if (!region || !message) return;
   const el = h(`div.toast${error ? '.error' : ''}`, { role: error ? 'alert' : 'status' }, message);
+  const leave = () => { el.classList.add('leaving'); setTimeout(() => el.remove(), 300); };
+  // Optional action button (e.g. "Undo"): the toast stays longer and goes away once the action is used.
+  if (action && typeof action.onClick === 'function') {
+    el.classList.add('has-action');
+    el.append(h('button.toast-action', {
+      type: 'button',
+      onclick: () => { leave(); try { action.onClick(); } catch { /* the action reports its own errors */ } },
+    }, action.label || 'Undo'));
+  }
   region.append(el);
-  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 300); }, error ? 5000 : 2800);
+  setTimeout(leave, action ? 8000 : error ? 5000 : 2800);
 }
 
 /** Runs a controller command and surfaces a failed ack as a toast. Returns the result. */

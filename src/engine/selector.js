@@ -20,6 +20,12 @@ const ARTIST_PENALTY = 0.35;    // score multiplier for an artist heard in the l
 const MAX_JITTER = 0.03;
 const POPULAR = 0.7;            // popularity from which a track counts as "recognisable"
 const MAX_ENERGY_STEP = 0.15;   // biggest energy change a single mix should make
+/**
+ * Listener taste (src/engine/taste.js, ctx.taste): at most ±TASTE_WEIGHT added to the 0..1 score. A positive boost
+ * is scaled by the mix's safety (the lower of the tempo and harmonic parts), so a liked track never wins a clashing
+ * mix; the artist penalty and the repeat exclusion still apply afterwards (variety is kept).
+ */
+export const TASTE_WEIGHT = 0.08;
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const artistKey = (t) => norm(t?.artist);
@@ -121,12 +127,28 @@ export function scoreCandidate(track, ctx) {
 
   const excluded = isRepeat(track, c);
   let score = Object.entries(WEIGHTS).reduce((s, [k, w]) => s + w * parts[k], 0);
+  const taste = tasteTerm(track, c, parts);
+  score += taste;
   if (parts.diversity === 0) score *= ARTIST_PENALTY;
   score += (c.rng() - 0.5) * 2 * MAX_JITTER;
   score = excluded ? 0 : clamp01(score);
 
   for (const k of Object.keys(parts)) parts[k] = Math.round(parts[k] * 1000) / 1000;
-  return { score, parts, reasons: reasonsFor(track, c, parts, excluded), excluded };
+  const reasons = reasonsFor(track, c, parts, excluded, taste);
+  return { score, parts, reasons, excluded, taste: Math.round(taste * 1000) / 1000 };
+}
+
+/** The bounded taste term (−TASTE_WEIGHT..+TASTE_WEIGHT); 0 without ctx.taste. */
+function tasteTerm(track, ctx, parts) {
+  const fn = typeof ctx.taste === 'function' ? ctx.taste : typeof ctx.taste?.score === 'function' ? (t) => ctx.taste.score(t) : null;
+  if (!fn) return 0;
+  let v;
+  try { v = Number(fn(track)); } catch { return 0; }
+  if (!Number.isFinite(v) || v === 0) return 0;
+  v = Math.max(-1, Math.min(1, v));
+  // A boost only counts as far as the mix is safe (tempo and key); a penalty always counts in full.
+  const safety = v > 0 ? clamp01(Math.min(parts.tempo, parts.harmonic)) : 1;
+  return TASTE_WEIGHT * v * safety;
 }
 
 /** Same recording (by id) or same song (artist + title, e.g. a duplicate upload) heard recently. */
@@ -136,9 +158,10 @@ function isRepeat(track, ctx) {
   return same(ctx.current) || ctx.history.slice(-REPEAT_WINDOW).some(same);
 }
 
-function reasonsFor(track, ctx, parts, excluded) {
+function reasonsFor(track, ctx, parts, excluded, taste = 0) {
   if (excluded) return ['Already played'];
   const reasons = [];
+  if (taste >= TASTE_WEIGHT * 0.4) reasons.push('You liked this kind of track');
   if (ctx.current && known(track.bpm) && parts.tempo >= 0.8) reasons.push(`Tempo match (${Math.round(track.bpm)} BPM)`);
   if (ctx.current && parts.harmonic >= 0.85) reasons.push(harmonicLabel(ctx.current.key, track.key));
   if (parts.energy >= 0.8) reasons.push('Right energy');

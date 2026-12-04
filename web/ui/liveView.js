@@ -1,10 +1,11 @@
 // Live view: what's playing, where the set is going, and the big transport controls.
 
-import { h, run, setFlag, setSlider, setText, trackDragging, frameThrottle, cssVar } from './dom.js';
+import { h, run, setFlag, setSlider, setText, trackDragging, frameThrottle, cssVar, toast } from './dom.js';
 import { createArtwork } from './artwork.js';
 import { formatTime, sessionSeconds, trackMeta, transitionSentence, hexToRgbTriplet, analysisLabel } from './format.js';
 import { sampleJourney, drawJourney, playedOnJourney } from './journeyCurve.js';
 import { createSaveSetButton } from './saveSetDialog.js'; // save-set hook
+import { createRecordButton } from './recordButton.js'; // record hook
 
 const STYLE_NAMES = {
   blend: 'Blend', bassSwap: 'Bass swap', filter: 'Filter sweep', echoOut: 'Echo out', cut: 'Cut', crossfade: 'Crossfade',
@@ -54,6 +55,19 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   }));
   const changeMood = h('button.btn-ghost', { type: 'button', onclick: onChangeMood }, 'Change mood');
 
+  // Taste: Like (L) / Dislike (D, also skips) / Never play (removes the track for good and skips). The pressed state
+  // follows DJState.current.liked; pressing a pressed Like/Dislike again clears the rating (undo).
+  const likeBtn = h('button.btn-round.btn-taste.btn-like', {
+    type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'L', 'aria-label': 'Like this track', title: 'Like (L)', onclick: like,
+  }, icon('like'));
+  const dislikeBtn = h('button.btn-round.btn-taste.btn-dislike', {
+    type: 'button', 'aria-pressed': 'false', 'aria-keyshortcuts': 'D', 'aria-label': 'Dislike and skip this track', title: 'Dislike and skip (D)', onclick: dislike,
+  }, icon('dislike'));
+  const banBtn = h('button.btn-round.btn-taste.btn-ban', {
+    type: 'button', 'aria-label': 'Never play this track again', title: 'Never play this again', onclick: () => ban(),
+  }, icon('ban'));
+  const tasteBtns = h('div.taste-btns', { role: 'group', 'aria-label': 'Your taste' }, likeBtn, dislikeBtn, banBtn);
+
   const el = h('section.view.view-live', { 'aria-label': 'Now playing' },
     h('div.live-hero', {},
       art.el,
@@ -62,7 +76,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
         title, artist, meta,
         h('div.progress-row', {}, posNow, progress, posEnd),
         h('div.transport', {},
-          stopBtn, pauseBtn, skipBtn,
+          stopBtn, pauseBtn, skipBtn, tasteBtns,
           h('label.volume-wrap', {}, icon('volume'), volume)))),
     h('div.live-grid', {},
       h('div.card.journey-card', {},
@@ -75,6 +89,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
       h('div.live-side', {}, nextCard, h('div.card.upcoming-card', {}, h('span.eyebrow', {}, 'Coming up'), upcomingList))));
 
   el.querySelector('.live-tags')?.append(createSaveSetButton({ controller }).el); // save-set hook
+  el.querySelector('.live-tags')?.append(createRecordButton({ controller }).el); // record hook
 
   let lastState = null;
   let upcomingKey = '';
@@ -83,6 +98,39 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   function togglePause() {
     if (!lastState?.running) return;
     run(controller, lastState.paused ? 'resume' : 'pause');
+  }
+
+  /** Like the playing track; a second press removes the like. */
+  function like() {
+    const cmd = tasteCommand('like', lastState);
+    if (cmd) run(controller, cmd.cmd, cmd.args);
+  }
+
+  /** Dislike (and skip) the playing track; on an already disliked track it clears the dislike. */
+  function dislike() {
+    rateWithUndo('dislike');
+  }
+
+  /** Never play the playing track again (and skip it). A toast offers Undo, since the track is gone at once. */
+  function ban() {
+    rateWithUndo('ban');
+  }
+
+  /** Dislike / Ban pinned to the playing track; once it took effect, a toast with "Undo" can take it back. */
+  async function rateWithUndo(kind) {
+    const cmd = tasteCommand(kind, lastState);
+    if (!cmd) return;
+    const result = await run(controller, cmd.cmd, cmd.args);
+    const undo = undoCommand(cmd.cmd, cmd.args, result);
+    if (undo) toast(undo.message, { action: { label: 'Undo', onClick: () => run(controller, undo.cmd, undo.args) } });
+  }
+
+  function renderTaste(state) {
+    const liked = state.running ? state.current?.liked ?? null : null;
+    const enabled = state.running && !!state.track;
+    setPressed(likeBtn, liked === true, 'Like this track', 'Remove like');
+    setPressed(dislikeBtn, liked === false, 'Dislike and skip this track', 'Remove dislike');
+    for (const b of [likeBtn, dislikeBtn, banBtn]) b.disabled = !enabled;
   }
 
   function update(state) {
@@ -126,6 +174,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
       pauseBtn.title = state.paused ? 'Resume (Space)' : 'Pause (Space)';
     }
     for (const b of [pauseBtn, skipBtn, stopBtn]) b.disabled = !state.running;
+    renderTaste(state);
     setSlider(volume, state.volume);
     setFlag(el, '.is-paused', state.paused);
     queueDraw();
@@ -197,7 +246,48 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   }
 
   window.addEventListener('resize', queueDraw);
-  return { el, update, togglePause };
+  return { el, update, togglePause, like, dislike, ban };
+}
+
+/**
+ * The command a Like / Dislike press sends for DJState `state` (pure; exported for tests): the rating for the playing
+ * track (`trackId` from DJState.current, so a press that races a track change can't rate the next track), or the
+ * undo when that rating is already set. null when nothing is playing.
+ */
+export function tasteCommand(kind, state) {
+  if (!state?.running || !state.track) return null;
+  const trackId = typeof state.current?.trackId === 'string' ? state.current.trackId : undefined;
+  const liked = state.current?.liked ?? null;
+  // Ban has no pressed state (a banned track is skipped at once); its undo is the toast's "Undo" (undoCommand).
+  const pressed = kind === 'ban' ? false : kind === 'like' ? liked === true : liked === false;
+  const args = {};
+  if (trackId) args.trackId = trackId;
+  if (pressed) args.undo = true;
+  return { cmd: kind, args };
+}
+
+/**
+ * The "Undo" a toast offers after a Dislike or Ban that took effect (pure; exported for tests): the same command with
+ * `undo: true`, pinned to the rated track (it has usually been skipped by then, so DJState.current is another one).
+ * null for anything else (likes undo with a second press; an undo needs no undo).
+ */
+export function undoCommand(cmd, args, result) {
+  if ((cmd !== 'dislike' && cmd !== 'ban') || args?.undo || !result?.ok) return null;
+  const trackId = typeof result.result?.trackId === 'string' && result.result.trackId ? result.result.trackId : args?.trackId;
+  if (!trackId) return null;
+  const title = typeof result.result?.title === 'string' ? result.result.title : '';
+  const what = title ? `“${title}”` : 'Track';
+  return {
+    message: cmd === 'ban' ? `${what} will never play again` : `${what} disliked and skipped`,
+    cmd, args: { trackId, undo: true },
+  };
+}
+
+function setPressed(btn, pressed, label, pressedLabel) {
+  const value = String(pressed);
+  if (btn.getAttribute('aria-pressed') === value) return;
+  btn.setAttribute('aria-pressed', value);
+  btn.setAttribute('aria-label', pressed ? pressedLabel : label);
 }
 
 function truncate(text, n) {
@@ -210,6 +300,10 @@ const ICONS = {
   skip: 'M6 5.5v13l9-6.5zM16 5h2.5v14H16z',
   stop: 'M6.5 6.5h11v11h-11z',
   volume: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15 8.5a5 5 0 0 1 0 7M17.5 6a8.5 8.5 0 0 1 0 12',
+  // Taste (stroked, see .btn-taste .icon)
+  like: 'M12 19.5s-7.5-4.4-7.5-10A4 4 0 0 1 12 7.3a4 4 0 0 1 7.5 2.2c0 5.6-7.5 10-7.5 10z',
+  dislike: 'M7.5 4.5v9.5M7.5 14l3.4 5.3a1.6 1.6 0 0 0 2.9-1.2l-.7-3.6h4.5a2 2 0 0 0 2-2.4l-1.2-5.6a2 2 0 0 0-2-1.5H7.5zM4 4.5h3.5V14H4z',
+  ban: 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17zM6 6l12 12',
 };
 
 /** Inline SVG icon (decorative; the button carries the accessible name). */

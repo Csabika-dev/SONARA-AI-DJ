@@ -143,7 +143,13 @@ to your computer work in Expo Go.
   ("Smooth blend into … in 0:42"), how long the session has run, current energy, volume, DJ intensity,
   bass boost, quick EQ and the songs coming up. The small dot at the top shows the output level and turns red when
   the sound is too loud.
-- **Mood:** 15 ready-made moods, or describe your own in plain words.
+  - **Like / Dislike** under the current song teach the DJ what you want more or less of. They always rate the
+    song the phone shows, even if the computer has just moved on. **Dislike also skips the song.** "Liked" (or
+    "Disliked", when the song could not be skipped) stays lit while that song plays; tap it again to remove the
+    rating. With an older SONARA on the computer the buttons are greyed out with a short note.
+  - **Listening ahead** (in "Coming up") shows the DJ preparing the next song: waiting, listening/analysing with
+    a progress bar, "Ready to mix" with its BPM and key, "Estimated from genre", or that it picks another song.
+- **Mood:** 15 ready-made moods, or **Describe a vibe** in plain words.
 - **Sound:** sound profiles (pick one or save your current sound), equalizer and effects.
   Whether they work follows what your computer reports: with your own music files and with "YouTube Music · full
   mixing" they work; with plain YouTube Music they are shown greyed out with a short explanation.
@@ -166,6 +172,7 @@ cd mobile && npx expo export --platform android
 |---|---|
 | `src/client.js` | Pure JS protocol client (no React Native imports): pairing, WebSocket connect, reconnect with backoff, commands with ack timeout, state snapshots, throttle, artwork URL resolution. WebSocket/fetch/timers are injected so it runs in Node tests. |
 | `src/remote.js` | React glue: shared client, context, `useCommand`, `useControl` (optimistic, throttled controls). |
+| `src/live.js` | Pure JS readers for optional DJState fields: liked state, "listening ahead" (`next.analysis`), planner label, "unknown command" detection. Tested in `test/live.test.js`. |
 | `src/storage.js` | Saves address + token with AsyncStorage. |
 | `src/screens/*` | Connect, Play, Mood, Sound screens. |
 | `src/components/*` | UI building blocks, header, toast, controls bound to DJ state. |

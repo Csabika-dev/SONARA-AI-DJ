@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, TRACK_ID_RE, validateAnalysis } from './analysis-store.js';
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
+import { MAX_TASTE_BYTES } from './taste.js';
 import {
   HttpError, bearerToken, clientIp, isLocalRequest, readJson, sendJson,
 } from './http-util.js';
@@ -88,7 +89,7 @@ function requireAnalysisId(id) {
 }
 
 /** Builds the API request handler over the server's services. */
-export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log }) {
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null }) {
   // ---- guards ----
   const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
 
@@ -329,8 +330,32 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     }
   }
 
+  // ---- taste profile (data/taste.json; host only: it lists what the listener played and rated) ----
+  function requireTaste() {
+    if (!taste) throw new HttpError(404, 'Taste profile not available');
+    return taste;
+  }
+
+  async function getTaste(req, res, url) {
+    requireHost(req, url);
+    sendJson(res, 200, await requireTaste().load());
+  }
+
+  async function putTaste(req, res, url) {
+    requireHost(req, url);
+    const store = requireTaste();
+    const body = await readJson(req, MAX_TASTE_BYTES);
+    if (body.tracks !== undefined && (typeof body.tracks !== 'object' || body.tracks === null || Array.isArray(body.tracks))) {
+      throw new HttpError(400, 'tracks must be an object keyed by track id');
+    }
+    const saved = await store.save(body);
+    sendJson(res, 200, { ok: true, tracks: Object.keys(saved.tracks).length, updatedAt: saved.updatedAt });
+  }
+
   // ---- routing ----
   const routes = [
+    ['GET', /^\/api\/taste$/, getTaste],
+    ['PUT', /^\/api\/taste$/, putTaste],
     ['GET', /^\/api\/health$/, health],
     ['GET', /^\/api\/host-token$/, hostToken],
     ['POST', /^\/api\/pair$/, pair],

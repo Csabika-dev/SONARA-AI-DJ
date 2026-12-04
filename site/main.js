@@ -22,7 +22,7 @@ const CONFIG = {
   CONTRIBUTING_URL: '', // default: REPO_URL + '/blob/<branch>/CONTRIBUTING.md' — only once that file exists
   LICENSE_NAME: 'GPL-3.0', // same license as BeamMP EasyServer (LICENSE in the repo root)
   LICENSE_URL: '', // default: REPO_URL + '/blob/<branch>/LICENSE' when LICENSE_NAME is set
-  VERSION: '0.1.0', // keep in sync with package.json
+  VERSION: '0.2.0', // keep in sync with package.json
 };
 
 function resolveLinks(c) {

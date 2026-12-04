@@ -106,6 +106,61 @@ export function createChunkAssembler(frames) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Stereo master tap ("Record this mix" WAV fallback): open-ended, stops on demand
+// ---------------------------------------------------------------------------
+
+export const MASTER_RECORDER_PROCESSOR = 'sonara-master-recorder';
+
+/**
+ * Open-ended stereo chunker: feed it rendered blocks (`channels`: [L, R?], a mono input is copied to both sides, an
+ * empty input counts as silence); it emits `emit(left, right)` (fresh Float32Arrays) every `chunkFrames` frames.
+ * `flush()` emits what is buffered (a short final chunk; nothing when empty). `frames` = frames seen so far.
+ */
+export function createStereoChunker({ chunkFrames = DEFAULT_CHUNK_FRAMES, emit }) {
+  if (typeof emit !== 'function') throw new TypeError('stereo chunker: emit must be a function');
+  const size = Math.max(RENDER_QUANTUM, Math.floor(chunkFrames) || DEFAULT_CHUNK_FRAMES);
+  let left = new Float32Array(size);
+  let right = new Float32Array(size);
+  let fill = 0;
+  let frames = 0;
+
+  function flush() {
+    if (!fill) return false;
+    const l = fill === size ? left : left.slice(0, fill);
+    const r = fill === size ? right : right.slice(0, fill);
+    left = new Float32Array(size);
+    right = new Float32Array(size);
+    fill = 0;
+    emit(l, r);
+    return true;
+  }
+
+  return {
+    get frames() { return frames; },
+    process(channels, blockLength) {
+      const list = Array.isArray(channels) ? channels.filter((c) => c && c.length) : [];
+      const len = Number.isInteger(blockLength) && blockLength > 0 ? blockLength : (list[0] && list[0].length) || RENDER_QUANTUM;
+      const l = list[0] || null;
+      const r = list[1] || l;
+      let read = 0;
+      while (read < len) {
+        const n = Math.min(len - read, size - fill);
+        for (let i = 0; i < n; i++) {
+          left[fill + i] = l ? l[read + i] || 0 : 0;
+          right[fill + i] = r ? r[read + i] || 0 : 0;
+        }
+        fill += n;
+        read += n;
+        frames += n;
+        if (fill === size) flush();
+      }
+      return true;
+    },
+    flush,
+  };
+}
+
 /** Default watchdog for a recording: real time plus 50 % and 5 s of slack (suspended context, throttled tab). */
 export function recordTimeoutMs(seconds) {
   return Math.round(seconds * 1500 + 5000);

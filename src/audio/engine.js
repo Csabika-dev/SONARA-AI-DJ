@@ -9,7 +9,8 @@ import {
 import { GRAPHIC_BANDS, FX_NAMES, defaultSound, clampSettings, headroomDb } from './profiles.js';
 import { peakDb, rmsDb, clippedRatio, createSafetyMonitor } from './safety.js';
 import {
-  RECORDER_PROCESSOR, DEFAULT_CHUNK_FRAMES, createRecorderCore, createChunkAssembler, recordFrameCount, recordTimeoutMs,
+  RECORDER_PROCESSOR, MASTER_RECORDER_PROCESSOR, DEFAULT_CHUNK_FRAMES, createRecorderCore, createChunkAssembler,
+  recordFrameCount, recordTimeoutMs,
 } from './recorder.js';
 import { createOutputRouter } from './devices.js';
 
@@ -481,6 +482,78 @@ function createTapFactory(ctx, { sink, workletUrl, WorkletNode }) {
     };
   }
 
+  /** Open-ended stereo tap for the master recorder: onChunk(left, right) per chunk; close() → Promise (tail flushed). */
+  function stereoWorkletTap(onChunk) {
+    const node = new WorkletNode(ctx, MASTER_RECORDER_PROCESSOR, {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'speakers',
+      processorOptions: { chunkFrames: DEFAULT_CHUNK_FRAMES },
+    });
+    let ended = null;
+    const endedPromise = new Promise((resolve) => { ended = resolve; });
+    node.port.onmessage = (event) => {
+      const msg = event.data;
+      if (msg && msg.type === 'stereo' && msg.left) onChunk(msg.left, msg.right || msg.left);
+      else if (msg && msg.type === 'end') ended();
+    };
+    node.connect(sink);
+    let closing = null;
+    return {
+      node,
+      path: 'worklet',
+      close({ waitMs = 1000 } = {}) {
+        if (closing) return closing;
+        try { node.port.postMessage({ type: 'stop' }); } catch { ended(); }
+        // The tail arrives asynchronously; never wait forever on a suspended/closed context.
+        closing = Promise.race([endedPromise, new Promise((r) => setTimeout(r, waitMs))]).then(() => {
+          node.port.onmessage = null;
+          safeDisconnect(node);
+        });
+        return closing;
+      },
+    };
+  }
+
+  function stereoScriptTap(onChunk) {
+    const node = ctx.createScriptProcessor(DEFAULT_CHUNK_FRAMES, 2, 1);
+    node.channelCount = 2;
+    node.channelCountMode = 'explicit';
+    node.onaudioprocess = (event) => {
+      const ib = event.inputBuffer;
+      const left = Float32Array.from(ib.getChannelData(0));
+      const right = ib.numberOfChannels > 1 ? Float32Array.from(ib.getChannelData(1)) : Float32Array.from(left);
+      onChunk(left, right);
+      const ob = event.outputBuffer;
+      if (ob) for (let c = 0; c < ob.numberOfChannels; c++) ob.getChannelData(c).fill(0);
+    };
+    node.connect(sink);
+    return {
+      node,
+      path: 'script',
+      close() {
+        node.onaudioprocess = null;
+        safeDisconnect(node);
+        return Promise.resolve();
+      },
+    };
+  }
+
+  async function openStereo(onChunk) {
+    if (await loadWorklet()) {
+      try {
+        return stereoWorkletTap(onChunk);
+      } catch (err) {
+        console.warn('[sonara] master recorder worklet node failed, using ScriptProcessor', err);
+      }
+    }
+    if (typeof ctx.createScriptProcessor === 'function') return stereoScriptTap(onChunk);
+    throw codedError('RECORDER_UNAVAILABLE', 'No AudioWorklet or ScriptProcessor available for recording');
+  }
+
   async function open(frames, onChunk) {
     if (await loadWorklet()) {
       try {
@@ -499,7 +572,7 @@ function createTapFactory(ctx, { sink, workletUrl, WorkletNode }) {
     throw codedError('RECORDER_UNAVAILABLE', 'No AudioWorklet or ScriptProcessor available for recording');
   }
 
-  return { open, path: () => lastPath };
+  return { open, openStereo, path: () => lastPath };
 }
 
 // ---------------------------------------------------------------------------
@@ -852,7 +925,50 @@ export function createAudioEngine({
 
   applySettings(settings);
 
-  return {
+  // --- master recording taps ("Record this mix") ---------------------------------
+  // Both tap `output`: after the limiter and the soft clipper, the exact signal sent to the speakers. The output
+  // router only ever (dis)connects `output` from its own destinations, so these extra connections survive a device switch.
+
+  /** MediaStream of the master output for MediaRecorder. → { stream, release() }; throws code 'UNSUPPORTED'. */
+  function masterRecordStream() {
+    if (typeof ctx.createMediaStreamDestination !== 'function') {
+      throw codedError('UNSUPPORTED', 'This browser cannot record the mix (no MediaStreamAudioDestinationNode)');
+    }
+    const dest = ctx.createMediaStreamDestination();
+    try { dest.channelCount = 2; } catch { /* keep the default */ }
+    output.connect(dest);
+    let released = false;
+    return {
+      stream: dest.stream,
+      release() {
+        if (released) return;
+        released = true;
+        safeDisconnect(output, dest);
+      },
+    };
+  }
+
+  /**
+   * Raw stereo PCM of the master output (WAV fallback). onChunk(left: Float32Array, right: Float32Array).
+   * → Promise<{ path: 'worklet'|'script', sampleRate, close(): Promise }>; rejects code 'RECORDER_UNAVAILABLE'.
+   */
+  async function openMasterPcmTap(onChunk) {
+    if (typeof onChunk !== 'function') throw new TypeError('openMasterPcmTap needs a chunk callback');
+    const tap = await taps.openStereo(onChunk);
+    output.connect(tap.node);
+    let closed = null;
+    return {
+      path: tap.path,
+      sampleRate: ctx.sampleRate,
+      close() {
+        if (closed) return closed;
+        closed = Promise.resolve(tap.close()).finally(() => safeDisconnect(output, tap.node));
+        return closed;
+      },
+    };
+  }
+
+  const api = {
     context: ctx,
     decks,
     master: {
@@ -877,7 +993,10 @@ export function createAudioEngine({
     outputCapabilities: () => router.capabilities(),
     /** Last recorder path used: 'worklet' | 'script' | null. */
     recorderPath: () => taps.path(),
+    masterRecordStream,
+    openMasterPcmTap,
     dispose() {
+      if (activeEngine === api) activeEngine = null;
       clearInterval(meterTimer);
       for (const d of Object.values(decks)) {
         d._failRecordings(codedError('DISPOSED', 'audio engine disposed'));
@@ -888,4 +1007,16 @@ export function createAudioEngine({
       return ctx.close();
     },
   };
+  activeEngine = api;
+  return api;
+}
+
+// The page's live engine (the latest one created and not disposed), so UI pieces that only get the controller
+// (e.g. web/ui/recordButton.js) can reach the master output. Module state only: importing this file still has no
+// side effects.
+let activeEngine = null;
+
+/** The most recently created, not yet disposed audio engine, or null. */
+export function currentAudioEngine() {
+  return activeEngine;
 }

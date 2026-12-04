@@ -16,6 +16,8 @@ import { createHostSocket } from './hostSocket.js';
 import { createAnalysisTracker } from './analysisTracker.js';
 import { setArtworkResolver } from './ui/artwork.js';
 import { journeyClockOffset } from './ui/journeyCurve.js';
+import { createTasteStore } from '../src/engine/taste.js'; // taste hook
+import { createTasteSaver } from './tasteSave.js'; // taste hook
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -209,8 +211,14 @@ async function boot() {
     },
     onStatus: (s) => setLinkStatus(s),
   });
+  // Taste learning (Like / Dislike / Ban + skips): kept in data/taste.json through the host-only /api/taste routes.
+  const taste = createTasteStore({ load: () => api.get('/api/taste'), save: createTasteSaver({ api }), log }); // taste hook
+  // Unsaved changes go out when the page is hidden (fires early enough for a request) and again on pagehide; both
+  // start the request synchronously and use keepalive when the document fits (web/tasteSave.js). // taste hook
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') taste.flushNow(); });
+  window.addEventListener('pagehide', () => { taste.flushNow(); }); // taste hook
   const controller = createController({
-    session: firstSession, engine, storage, socket, profiles: mods.profiles, output, analysis: analysisTracker,
+    session: firstSession, engine, storage, socket, profiles: mods.profiles, output, analysis: analysisTracker, taste,
     // start/setMood are acked before a slow boot finishes: a later failure is shown here.
     onError: (message) => errorToast(message),
     // Phones can press START too: refuse with the same plain reason the Start view shows.
@@ -507,7 +515,8 @@ function installKeyboard({ controller, live, sound, isBlocked = () => false }) {
     else if (e.key === 'ArrowRight') {
       e.preventDefault();
       if (controller.getState().running) controller.dispatch('skip').then((r) => { if (!r.ok) toast(r.error, { error: true }); });
-    }
+    } else if (!e.shiftKey && (e.key === 'l' || e.key === 'L')) { e.preventDefault(); live.like?.(); } // taste hook: L = like
+    else if (!e.shiftKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); live.dislike?.(); } // taste hook: D = dislike + skip
   });
 }
 

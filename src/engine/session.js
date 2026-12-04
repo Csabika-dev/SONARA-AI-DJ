@@ -7,6 +7,7 @@ import { journeyFromMood, journeyFromSpec, parseMoodText, targetAt } from './jou
 import { pickNext } from './selector.js';
 import { planTransition, planInstantStart, describeTransition } from './transitions.js';
 import { planDropBuild } from './fxAutomation.js';
+import { SKIP_EARLY_S } from './taste.js';
 
 export const STORAGE_KEY = 'sonara.session';
 const MEMORY_TTL_MS = 2 * 60 * 60 * 1000;
@@ -62,6 +63,7 @@ export class DJSession {
   #current = null;     // { deck, track, startedAt, lastPos, resumeTried, dropAfter }
   #next = null;        // { deck, track, plan, follow }
   #transitioning = false;
+  #skipOnArrival = null; // track id disliked/banned while it was mixing in: skipped as soon as it becomes current
   #booting = false;
   #lastEmit = 0;
   #pauseStartedAt = 0;
@@ -75,9 +77,10 @@ export class DJSession {
   #endedActiveMs = null; // active session ms when the set stopped (getSetlist's elapsed after a stop)
   #setLogBaseMs = null;  // active session ms when the first track started: getSetlist's times count from it (00:00)
 
-  constructor({ catalog, performer, planner = null, clock = { now: () => Date.now() }, storage = null, rng = Math.random, log = null, durationMin = 60 } = {}) {
+  constructor({ catalog, performer, planner = null, clock = { now: () => Date.now() }, storage = null, rng = Math.random, log = null, durationMin = 60, taste = null } = {}) {
     if (!catalog || !performer) throw new Error('DJSession needs a catalog and a performer');
     this.catalog = catalog;
+    this.taste = taste; // taste model (src/engine/taste.js) or null; see setTaste()
     this.performer = performer;
     this.planner = planner;
     this.clock = clock;
@@ -208,6 +211,7 @@ export class DJSession {
     this.running = false;
     this.paused = false;
     this.#transitioning = false;
+    this.#skipOnArrival = null;
     this.#planning = null; // an older generation's planning can no longer touch this session (see #planNext)
     for (const deck of ['A', 'B']) {
       try { this.performer.stop(deck); } catch (e) { this.#log('warn', `Stopping deck ${deck} failed: ${errText(e)}`); }
@@ -238,6 +242,9 @@ export class DJSession {
   async skip() {
     if (!this.running || !this.#current || this.#transitioning) return false;
     if (this.paused) this.resume();
+    const cur = this.#current;
+    // Taste (implicit): remember how long it was listened to when the skip was asked for (see #noteOutgoing).
+    if (cur.skippedAfterS === undefined) cur.skippedAfterS = this.#listenedS(cur);
     const gen = this.#gen;
     if (!this.#next) {
       this.#setStatus('Skipping: choosing the next track');
@@ -252,6 +259,155 @@ export class DJSession {
     this.#setStatus(`Skipping: ${describeTransition(plan, this.#next.track)}`);
     if (pos >= plan.outStart) this.#guard(this.#runTransition(gen));
     return true;
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Taste (src/engine/taste.js): Like / Dislike / Ban, remembered across sessions by the taste store
+
+  /** Use a taste model (or null to stop learning). The selector reads it from the next pick on. */
+  setTaste(taste) {
+    this.taste = taste && typeof taste.score === 'function' ? taste : null;
+    this.#emit();
+  }
+
+  /**
+   * Like the current track (or `trackId`, a track of this set). `undo: true` clears the rating instead.
+   * → { trackId, title, artist, liked: true|null, skipped: false }
+   */
+  async like({ trackId, undo = false } = {}) {
+    const { track } = this.#tasteTarget(trackId);
+    const liked = undo ? (this.taste.liked(track.id) === true ? this.taste.clearRating(track) : this.taste.liked(track.id)) : this.taste.like(track);
+    if (this.#current?.track.id === track.id) this.#current.rated = true;
+    this.#log('info', `${undo ? 'Like removed' : 'Liked'}: ${track.title || track.id}`);
+    this.#emit();
+    return this.#tasteResult(track, liked, false);
+  }
+
+  /**
+   * Dislike the current track (or `trackId`): it is not picked again unless nothing else is left. Disliking the
+   * playing track also skips it; disliking the prepared next track replaces it. `undo: true` clears the rating.
+   * → { trackId, title, artist, liked: false|null, skipped }
+   */
+  async dislike({ trackId, undo = false } = {}) {
+    const { track, where } = this.#tasteTarget(trackId);
+    if (undo) {
+      const liked = this.taste.liked(track.id) === false ? this.taste.clearRating(track) : this.taste.liked(track.id);
+      if (this.#skipOnArrival === track.id && !this.taste.isDisliked(track.id)) this.#skipOnArrival = null;
+      this.#emit();
+      return this.#tasteResult(track, liked, false);
+    }
+    this.taste.dislike(track);
+    this.#log('info', `Disliked: ${track.title || track.id}`);
+    const skipped = await this.#moveAway(track, where);
+    this.#emit();
+    return this.#tasteResult(track, false, skipped);
+  }
+
+  /**
+   * Ban the current track (or `trackId`): never picked again (not even when the library runs dry), removed from the
+   * pool and the queue, skipped when playing, replaced when prepared next. `undo: true` lifts the ban.
+   * → { trackId, title, artist, liked, banned, skipped }
+   */
+  async ban({ trackId, undo = false } = {}) {
+    const { track, where } = this.#tasteTarget(trackId);
+    if (undo) {
+      this.taste.unban(track);
+      if (this.#skipOnArrival === track.id && !this.taste.isDisliked(track.id)) this.#skipOnArrival = null;
+      this.#emit();
+      return { ...this.#tasteResult(track, this.taste.liked(track.id), false), banned: false };
+    }
+    this.taste.ban(track);
+    if (this.#queue.length) {
+      this.#dropQueued(track.id);
+      // The banned track must leave DJState.upcoming at once, not when the next track is prepared again.
+      if (this.#next && this.#next.track.id !== track.id) this.#next.follow = this.#queuedFollow(this.#next.track.id);
+    }
+    this.#log('info', `Banned: ${track.title || track.id}`);
+    const skipped = await this.#moveAway(track, where);
+    this.#emit();
+    return { ...this.#tasteResult(track, this.taste.liked(track.id), skipped), banned: true };
+  }
+
+  #tasteResult(track, liked, skipped) {
+    return { trackId: String(track.id), title: track.title ?? '', artist: track.artist ?? '', liked: liked ?? null, skipped };
+  }
+
+  /** Resolves the track a taste command is about: the playing one by default, else any track this set knows. */
+  #tasteTarget(trackId) {
+    if (!this.taste) throw new Error('Taste learning is not available');
+    const cur = this.#current;
+    if (trackId === undefined || trackId === null || trackId === '') {
+      if (!this.running || !cur) throw new Error('Nothing is playing');
+      return { track: cur.track, where: 'current' };
+    }
+    const id = String(trackId);
+    const same = (t) => t && String(t.id) === id;
+    if (same(cur?.track)) return { track: cur.track, where: 'current' };
+    if (same(this.#next?.track)) return { track: this.#next.track, where: 'next' };
+    const known = this.#queue.find(same) || [...this.#pool.values()].find(same) || this.#history.find(same);
+    if (!known) throw new Error('That track is not part of this set');
+    return { track: known, where: 'other' };
+  }
+
+  /**
+   * After a dislike/ban: skip the playing track, or replace the prepared next one. When the next track is already
+   * mixing in, it can't be replaced: it is skipped as soon as it becomes the current track (#skipOnArrival).
+   * → true when it skipped (or will skip on arrival).
+   */
+  async #moveAway(track, where) {
+    if (where === 'current' && this.#current?.track.id === track.id) {
+      this.#current.rated = true; // explicit signal: no implicit skip signal on top
+      return this.skip();
+    }
+    if (this.#next?.track.id === track.id) {
+      if (this.#transitioning) {
+        this.#skipOnArrival = track.id;
+        return true;
+      }
+      this.#invalidateNext();
+      this.#guard(this.#planNext(this.#gen));
+    }
+    return false;
+  }
+
+  /** A track disliked/banned during its own mix-in has just become current: move on from it right away. */
+  #maybeSkipOnArrival(gen) {
+    const id = this.#skipOnArrival;
+    if (id === null || !this.#current || this.#current.track.id !== id) return;
+    this.#skipOnArrival = null;
+    this.#current.rated = true; // explicit signal: no implicit skip signal on top
+    this.#log('info', `Skipping ${this.#current.track.title || id}: rated down while it was mixing in`);
+    if (gen === this.#gen) this.#guard(this.skip());
+  }
+
+  /** Seconds the current track has been heard (wall clock since it started, pauses excluded). */
+  #listenedS(cur) {
+    const now = this.clock.now();
+    const pausedNow = this.paused ? now - this.#pauseStartedAt : 0;
+    return Math.max(0, (now - cur.startedAt - (this.#pausedTotal - (cur.pausedBase ?? 0)) - pausedNow) / 1000);
+  }
+
+  /** Implicit taste signal for a track that is leaving: skipped early = mild negative, played through = mild positive. */
+  #noteOutgoing(cur) {
+    if (!this.taste || !cur || cur.rated || cur.noSignal) return;
+    try {
+      if (cur.skippedAfterS !== undefined) {
+        if (cur.skippedAfterS < SKIP_EARLY_S) this.taste.skipped(cur.track);
+      } else {
+        this.taste.playedThrough(cur.track);
+      }
+    } catch (e) {
+      this.#log('warn', `Taste: ${errText(e)}`);
+    }
+  }
+
+  #tasteBlocks(id, { dry = false } = {}) {
+    if (!this.taste) return false;
+    try {
+      return dry ? this.taste.isBanned(id) : this.taste.isDisliked(id);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -309,6 +465,7 @@ export class DJSession {
       let reason = null;
       if (!track) reason = 'not found';
       else if (this.#unplayable.has(track.id)) reason = 'could not be played earlier';
+      else if (this.#tasteBlocks(track.id, { dry: true })) reason = 'banned';
       else if (this.#current?.track.id === track.id) reason = 'playing now';
       else if (this.#queue.some((q) => q.id === track.id)) reason = 'already queued';
       else if (this.#queue.length >= QUEUE_MAX) reason = 'queue full';
@@ -413,7 +570,19 @@ export class DJSession {
         targetEnergy: target.energy, segments: this.journey.segments,
       } : null,
       queue: this.#queue.map((t) => ({ title: t.title, artist: t.artist })),
+      // Taste: the playing track's id and explicit rating (true = liked, false = disliked, null = none).
+      current: cur ? { trackId: cur.track.id == null ? null : String(cur.track.id), liked: this.#likedOf(cur.track) } : null,
     };
+  }
+
+  #likedOf(track) {
+    if (!this.taste) return null;
+    try {
+      const v = this.taste.liked(track.id);
+      return v === true || v === false ? v : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -515,8 +684,20 @@ export class DJSession {
 
   #unplayedCount() {
     let n = 0;
-    for (const t of this.#pool.values()) if (!this.#playedIds.has(t.id) && !this.#unplayable.has(t.id)) n++;
+    for (const t of this.#pool.values()) {
+      if (!this.#playedIds.has(t.id) && !this.#unplayable.has(t.id) && !this.#tasteBlocks(t.id)) n++;
+    }
     return n;
+  }
+
+  /** Track ids discovery should not bring back: banned always, disliked too unless `dry` (everything else heard). */
+  #tasteExclude({ dry = false } = {}) {
+    if (!this.taste) return [];
+    try {
+      return [...(dry ? this.taste.bannedIds() : this.taste.dislikedIds())];
+    } catch {
+      return [];
+    }
   }
 
   /** Top up the candidate pool when low or when the journey enters a new segment; retries with backoff. */
@@ -531,14 +712,16 @@ export class DJSession {
 
     d.inFlight = (async () => {
       try {
-        const exclude = new Set([...this.#playedIds, ...this.#unplayable]);
+        const exclude = new Set([...this.#playedIds, ...this.#unplayable, ...this.#tasteExclude()]);
         const tracks = await this.catalog.discover(target, { journey, exclude, limit: DISCOVER_LIMIT });
         if (gen !== this.#gen) return;
         let added = this.#addToPool(tracks);
-        if (!added && !this.#candidates().list.length) {
-          // Everything was heard and the pool has nothing to replay (e.g. a restored session that already heard the
-          // whole library): ask again for replays, minus the tracks heard most recently.
-          const replays = new Set([...this.#candidates().exclude, ...this.#unplayable]);
+        const pooled = this.#candidates();
+        if (!added && !pooled.list.some((t) => !this.#playedIds.has(t.id))) {
+          // Everything was heard, so only replays are left. Ask the catalog for them too, minus the tracks heard most
+          // recently (and banned ones): tracks heard before a reload (restored played ids) never entered this run's
+          // pool, and replaying only the pool would ping-pong between its few tracks while those never come back.
+          const replays = new Set([...pooled.exclude, ...this.#unplayable, ...this.#tasteExclude({ dry: true })]);
           const again = await this.catalog.discover(target, { journey, exclude: replays, limit: DISCOVER_LIMIT });
           if (gen !== this.#gen) return;
           added = this.#addToPool(again);
@@ -585,7 +768,15 @@ export class DJSession {
    * qualify (never the current one). `history` is the matching slice for the selector's repeat check.
    */
   #candidates() {
-    const playable = [...this.#pool.values()].filter((t) => !this.#unplayable.has(t.id));
+    // Taste: banned tracks never qualify; disliked ones only when nothing else (not even a replay) is left.
+    const playable = [...this.#pool.values()].filter((t) => !this.#unplayable.has(t.id) && !this.#tasteBlocks(t.id, { dry: true }));
+    const welcome = playable.filter((t) => !this.#tasteBlocks(t.id));
+    if (welcome.length === playable.length) return this.#candidatesFrom(playable);
+    const preferred = this.#candidatesFrom(welcome);
+    return preferred.list.length ? preferred : this.#candidatesFrom(playable);
+  }
+
+  #candidatesFrom(playable) {
     const fresh = playable.filter((t) => !this.#playedIds.has(t.id));
     if (fresh.length) return { list: fresh, exclude: this.#playedIds, history: this.#history };
     for (let age = REPLAY_AGE; age >= 1; age--) {
@@ -633,6 +824,7 @@ export class DJSession {
       const pick = pickNext(list, {
         current: this.#current?.track ?? null, target, nextTarget, history, playedIds: exclude,
         capabilities: { tempo: this.capabilities.tempo }, rng: this.rng,
+        taste: this.taste ? (t) => this.taste.score(t) : null,
       });
       if (!pick) return null;
 
@@ -753,7 +945,7 @@ export class DJSession {
   /** `how`: { style, atMs } of the transition that brought the track in (for the set log). */
   #setCurrent(deck, track, gen, how = {}) {
     this.#logPlayed(track, how);
-    this.#current = { deck, track, startedAt: this.clock.now(), lastPos: 0, resumeTried: false, dropAfter: -Infinity };
+    this.#current = { deck, track, startedAt: this.clock.now(), pausedBase: this.#pausedTotal, lastPos: 0, resumeTried: false, dropAfter: -Infinity };
     this.#next = null;
     this.#nextToken++;
     if (this.#queue.length) this.#dropQueued(track.id);
@@ -841,6 +1033,13 @@ export class DJSession {
           capabilities: this.capabilities, intensity: this.intensity, earliest: pos + AD_RETRY_S, quick: true,
         });
         this.#transitioning = false;
+        if (this.#skipOnArrival === next.track.id) {
+          // Rated down while mixing in, and the mix did not happen: replace it instead of trying again.
+          this.#skipOnArrival = null;
+          this.#invalidateNext();
+          this.#guard(this.#planNext(gen));
+          return;
+        }
         this.#log('warn', `An ad is playing on deck ${next.deck}: transition postponed to ${Math.round(next.plan.outStart)} s`);
         this.#setStatus(`Waiting for an ad to finish before ${describeTransition(next.plan, next.track)}`);
         return;
@@ -860,6 +1059,7 @@ export class DJSession {
           this.#markUnplayable(next.track, e);
         }
         if (this.#next === next) this.#invalidateNext();
+        if (this.#skipOnArrival === next.track.id) this.#skipOnArrival = null;
         if (!setupProblem) {
           this.#setStatus(`Playing ${[cur.track.title, cur.track.artist].filter(Boolean).join(' – ')}`);
           this.#guard(this.#planNext(gen));
@@ -872,7 +1072,9 @@ export class DJSession {
     }
     if (gen !== this.#gen) return;
     this.#transitioning = false;
+    this.#noteOutgoing(cur);
     this.#setCurrent(next.deck, next.track, gen, how);
+    this.#maybeSkipOnArrival(gen);
   }
 
   /** Schedule a drop build for the next drop of the current track, when the track and intensity call for it. */
@@ -956,6 +1158,7 @@ export class DJSession {
   async #rescue(gen, cur) {
     if (this.#planning) await this.#planning.catch(() => {});
     if (gen !== this.#gen || this.#current !== cur || this.#transitioning) return;
+    cur.noSignal = true; // a playback failure says nothing about the listener's taste
     if (this.#next) {
       const caps = this.capabilities;
       const plan = planTransition(this.#currentForPlanning(), this.#next.track, {

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PROVIDERS, cleanAiSettings, createPlanner } from './ai.js';
 import { createApi, lanUrls } from './api.js';
+import { createTasteFile } from './taste.js';
 import { createAuth } from './auth.js';
 import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.js';
 import { CLOSE_CODES, createHub } from './hub.js';
@@ -151,6 +152,7 @@ export async function createServer({
     youtube,
     version: await packageVersion(),
     log,
+    taste: createTasteFile({ dataDir, log }), // data/taste.json (Like / Dislike / Ban, host only)
     saveConfig: async (patch) => writeConfig(dataDir, { ...(await readConfig(dataDir)), ...patch }),
   });
 

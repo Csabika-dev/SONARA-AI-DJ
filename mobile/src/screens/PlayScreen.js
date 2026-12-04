@@ -6,6 +6,7 @@ import { moodLabel } from '../moods';
 import { capabilitiesOf, providerLabel } from '../provider';
 import { useCommand, useRemote } from '../remote';
 import { BassBoostControls, EqControls, IntensityControl, VolumeControl } from '../components/Controls';
+import { FeedbackButtons, ListeningAhead, PlannerTag } from '../components/LiveExtras';
 import { Card, GhostButton, SectionLabel } from '../components/ui';
 import { colors, glow, gradient, radius, space } from '../theme';
 
@@ -111,6 +112,7 @@ export function PlayScreen({ onPickMood }) {
           <Text style={styles.moodChipChange}>Change</Text>
         </Pressable>
         {s.mood?.text ? <Text style={styles.moodText}>“{s.mood.text}”</Text> : null}
+        <PlannerTag state={s} />
 
         <View style={styles.nowRow}>
           <Artwork uri={resolveArtwork(track?.artwork, host, token)} size={96} />
@@ -146,6 +148,8 @@ export function PlayScreen({ onPickMood }) {
             {s.transition.label || 'Next song'} in {formatTime(s.transition.inSeconds)}
           </Text>
         ) : null}
+
+        {running && track ? <FeedbackButtons state={s} /> : null}
       </Card>
 
       {/* Main control */}
@@ -183,6 +187,7 @@ export function PlayScreen({ onPickMood }) {
 
       <Card>
         <SectionLabel>Coming up</SectionLabel>
+        <ListeningAhead state={s} />
         {s.upcoming && s.upcoming.length ? (
           s.upcoming.map((t, i) => (
             <View key={`${i}-${t.title}`} style={styles.upRow}>

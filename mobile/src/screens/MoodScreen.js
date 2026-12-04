@@ -68,7 +68,7 @@ export function MoodScreen({ onDone }) {
       </View>
 
       <View style={[styles.customBox, current === 'custom' && { borderColor: colors.primary }]}>
-        <Text style={styles.customTitle}>Describe it</Text>
+        <Text style={styles.customTitle}>Describe a vibe</Text>
         <Text style={styles.tileHint}>In your own words, e.g. “start chill and gradually get more intense”.</Text>
         <TextInput
           value={custom}

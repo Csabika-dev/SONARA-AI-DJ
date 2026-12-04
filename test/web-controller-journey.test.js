@@ -195,6 +195,33 @@ describe('audio still locked by the browser (no click on the page yet)', () => {
     assert.notEqual(controller.getState().status, AUDIO_LOCKED_MESSAGE);
   });
 
+  test('pausing (which suspends the context on purpose) does not show the click-to-enable notice', async () => {
+    const { controller, session, engine, time } = lockedSetup();
+    const start = controller.dispatch('start', { mood: 'focus' });
+    await settle();
+    time.advance(1000);
+    await start;
+    engine.context.state = 'running'; // the user clicked: audio plays
+    assert.notEqual(controller.getState().status, AUDIO_LOCKED_MESSAGE);
+    engine.context.state = 'suspended'; // Pause: the local performer suspends the AudioContext
+    session.change({ paused: true });
+    assert.equal(controller.getState().paused, true);
+    assert.notEqual(controller.getState().status, AUDIO_LOCKED_MESSAGE, 'paused, not blocked');
+    session.change({ paused: false }); // resumed, context briefly still suspended: it already ran once, so not locked
+    assert.notEqual(controller.getState().status, AUDIO_LOCKED_MESSAGE);
+  });
+
+  test('a paused set whose audio never ran is not reported as locked either', async () => {
+    const { controller, session, time } = lockedSetup();
+    const start = controller.dispatch('start', { mood: 'focus' });
+    await settle();
+    time.advance(1000);
+    await start;
+    assert.equal(controller.getState().status, AUDIO_LOCKED_MESSAGE);
+    session.change({ paused: true });
+    assert.notEqual(controller.getState().status, AUDIO_LOCKED_MESSAGE);
+  });
+
   test('start carries the notice; an unlocked engine adds nothing', async () => {
     const { controller, time } = lockedSetup();
     const start = controller.dispatch('start', { mood: 'focus' });

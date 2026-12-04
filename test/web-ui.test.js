@@ -142,6 +142,12 @@ describe('format helpers', () => {
     assert.equal(gradientArt('Strobe', 'deadmau5'), gradientArt('Strobe', 'deadmau5'));
     assert.notEqual(gradientArt('Strobe', 'deadmau5'), gradientArt('Opus', 'Eric Prydz'));
     assert.match(gradientArt('x'), /linear-gradient\(\d+deg, hsl\(/);
+    // Black + purple identity: every generated hue stays in the indigo-violet band (no pink / magenta / red covers).
+    for (let i = 0; i < 500; i++) {
+      for (const [, hue] of gradientArt(`Track ${i}`, `Artist ${i % 7}`).matchAll(/hsl\((\d+) /g)) {
+        assert.ok(+hue >= 220 && +hue <= 290, `hue ${hue} for track ${i}`);
+      }
+    }
     assert.equal(hashString('a'), hashString('a'));
     assert.equal(initials('Daft Punk Live'), 'DP');
     assert.equal(initials(''), '♪');

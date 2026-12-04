@@ -75,12 +75,16 @@ export function hashString(text) {
 
 /**
  * Generated cover art for tracks without artwork: two hues and an angle derived from the title, so the same track
- * always gets the same art. Returns a CSS background value.
+ * always gets the same art. Returns a CSS background value. Hues stay in the indigo-to-violet band (ART_HUE_MIN..MAX)
+ * so generated covers match SONARA's black + purple identity (no pink, red or green covers).
  */
+export const ART_HUE_MIN = 225;
+export const ART_HUE_MAX = 285;
 export function gradientArt(title, artist = '') {
   const h = hashString(`${title}|${artist}`);
-  const hue1 = h % 360;
-  const hue2 = (hue1 + 40 + ((h >>> 9) % 120)) % 360;
+  const span = ART_HUE_MAX - ART_HUE_MIN + 1;
+  const hue1 = ART_HUE_MIN + (h % span);
+  const hue2 = ART_HUE_MIN + ((hue1 - ART_HUE_MIN + 15 + ((h >>> 9) % 30)) % span);
   const angle = (h >>> 17) % 360;
   const glowX = 20 + ((h >>> 5) % 60);
   const glowY = 20 + ((h >>> 13) % 60);

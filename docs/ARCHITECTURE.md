@@ -54,7 +54,7 @@ Separation required by the brief:
 | Decision | Made by | Why |
 |---|---|---|
 | Interpret "start melodic, build into techno" | A local model (Ollama / LM Studio, `src/ai/localLlm.js`) or Claude (`server/ai.js`), chosen in Settings; a deterministic keyword parser is the fallback (`engine/journey.js`). Or the Claude app designs the whole journey itself and hands it over over MCP (`plan_journey` → `setJourney`) | Natural language understanding is what an LLM is good at. Runs once per session (and when the mood changes). See `docs/FREE-AI.md`. |
-| Which track next | `engine/selector.js` — weighted scoring + 2-step look-ahead | Must be fast, explainable and testable. |
+| Which track next | `engine/selector.js` — weighted scoring + 2-step look-ahead, plus a bounded taste term from `engine/taste.js` (Like / Dislike / Ban and skips, remembered in `data/taste.json`) | Must be fast, explainable and testable. |
 | How to transition | `engine/transitions.js` — rules on BPM, key, energy, structure | Time-sensitive and deterministic. |
 | BPM, key, structure | `src/analysis` — onset autocorrelation, chroma + key profiles, energy envelopes | Signal processing, not an LLM job. |
 
@@ -119,6 +119,14 @@ Remote → host: `{ "type": "command", "id": "<uuid>", "cmd": "<name>", "args": 
 | `setJourney` | `{ spec: JourneySpec, text?: string ≤ 500 }`: a complete journey plan designed elsewhere (the Claude app). Validated with `matchesSpecShape` + `normalizeSpec`; while playing it replaces the journey (the current track keeps playing), while stopped it starts a set (start guard applies). No planner call. `result: { label, segments, started }` |
 | `queueTracks` | `{ tracks: [{ id, title?, artist? }] (1..20; ids ≤ 128, texts ≤ 200), replace?: bool }`: play these tracks next, in order (library ids, or YouTube video ids with title/artist). `replace` clears the queue first; `[]` + `replace` just clears it. Needs a running set. `result: { queued, skipped: [{ id, reason }], queueLength }` |
 
+| `like` | `{ trackId?: string ≤ 128, undo?: bool }`: the listener likes the playing track (`{}` = the current track; `trackId` = a track of this set, e.g. `DJState.current.trackId`). `undo: true` removes the like. Needs a running set. `result: { trackId, title, artist, liked: true\|null, skipped: false }` |
+| `dislike` | `{ trackId?, undo? }` as `like`: dislikes the track **and skips it** when it is the playing one (a prepared next track is replaced instead; one that is already mixing in is skipped as soon as it becomes the playing track, `skipped: true`). A disliked track is not picked again unless the library would otherwise run dry. `undo: true` removes the dislike (no skip). `result: { trackId, title, artist, liked: false\|null, skipped: bool }` |
+| `ban` | `{ trackId?, undo? }` as `like`: never play this track again (not even when the library runs dry); removed from the queue (and `DJState.upcoming`) at once, skipped when playing, replaced when prepared next, skipped on arrival when already mixing in (`skipped: true`). `undo: true` lifts the ban. `result: { trackId, title, artist, liked, skipped, banned: bool }` |
+
+Clients should send `trackId` (from `DJState.current.trackId`) with every taste command, so a press that races a track
+change can't rate the next track; the desktop does this for Like, Dislike and Never play, and after a Dislike or
+Never play that took effect it offers "Undo" (the same command with that `trackId` and `undo: true`).
+
 `start` is refused with a plain-language `error` while the selected source can't play yet (capture mode: extension
 missing, decks not open or not connected), the same reason the desktop Start view shows.
 
@@ -152,9 +160,36 @@ DJState = {
                       progress: 0..1 | null,         // null = unknown (local worker analysis, estimates)
                       phase: 'loading'|'listening'|'analysing' | null,   // capture pre-listen steps
                       bpm: number | null, key: string | null,             // set when 'ready' ('estimated': genre guess)
-                      partial: bool } } | null       // true: capture partial pass (first + last 60 s)
+                      partial: bool } } | null,      // true: capture partial pass (first + last 60 s)
+  // Additive (taste learning; phones may ignore it): the playing track's id and the listener's rating of it.
+  // null while stopped or while no track plays yet. liked: true = liked, false = disliked, null = not rated.
+  current: { trackId: string | null, liked: true | false | null } | null
 }
 ```
+
+Taste learning, exact JSON a phone sends and gets (the hub forwards `result` to phones as well):
+
+```js
+// Like the playing track ("Like" button / keyboard L on the desktop):
+{ "type": "command", "id": "c7", "cmd": "like", "args": {} }
+{ "type": "ack", "id": "c7", "ok": true,
+  "result": { "trackId": "3f2a9c0d1e4b5a67", "title": "Glue", "artist": "Bicep", "liked": true, "skipped": false } }
+// Dislike = rate + skip ("Dislike" button / keyboard D):
+{ "type": "command", "id": "c8", "cmd": "dislike", "args": {} }
+{ "type": "ack", "id": "c8", "ok": true,
+  "result": { "trackId": "3f2a9c0d1e4b5a67", "title": "Glue", "artist": "Bicep", "liked": false, "skipped": true } }
+// Nothing playing:
+{ "type": "ack", "id": "c9", "ok": false, "error": "Nothing is playing — start a session first" }
+// The next state broadcast shows the rating:
+{ "type": "state", "state": { ..., "current": { "trackId": "3f2a9c0d1e4b5a67", "liked": true } } }
+```
+
+How the DJ uses it (`src/engine/taste.js`, stored in `data/taste.json` by the server, host-only `GET`/`PUT /api/taste`):
+explicit ratings and implicit signals (a track skipped within 30 s of listening = mild negative, a track played
+through to its transition = mild positive; a skip after 30 s, a playback failure or a rated track gives no implicit
+signal) are kept per track; artist and genre scores are derived from them. The selector adds a bounded taste term
+(at most ±0.08 on a 0..1 score; a boost is scaled down by the tempo/harmonic fit, so taste never wins a clashing
+mix; the artist-repeat penalty and the 20-track repeat exclusion still apply).
 
 `next.analysis.status`: `pending` = waiting (capture: for a free deck or after a setup problem the session retries),
 `running` = being measured (capture pre-listen at 2×, local-file analysis in the worker), `ready` = measured,

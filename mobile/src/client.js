@@ -7,8 +7,9 @@ export const DEFAULT_PORT = 4870;
 export const DEFAULT_ACK_TIMEOUT_MS = 5000;
 // The host acks only after a command has finished. `start`, `setMood` and `skip` can wait for a Claude plan,
 // discovery and loading/analysing a track, so they get a longer timeout (below the hub's 60 s pending TTL).
+// `dislike` may move on to the next track as well.
 export const LONG_ACK_TIMEOUT_MS = 55000;
-export const LONG_COMMANDS = new Set(['start', 'setMood', 'skip']);
+export const LONG_COMMANDS = new Set(['start', 'setMood', 'skip', 'dislike']);
 // Liveness: with no message from the server for this long, send a probe; no answer within
 // DEFAULT_PROBE_TIMEOUT_MS means the link is dead (half-open socket) and we reconnect.
 export const DEFAULT_IDLE_PROBE_MS = 20000;

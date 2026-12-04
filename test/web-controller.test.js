@@ -21,7 +21,9 @@ const DJSTATE_KEYS = ['running', 'paused', 'provider', 'capabilities', 'mood', '
   // FREE-AI §3.3 additions (phones ignore them).
   'journey', 'queue',
   // Listening ahead (ARCHITECTURE §4 DJState.next; phones may ignore it).
-  'next'];
+  'next',
+  // Taste learning (ARCHITECTURE §4 DJState.current: { trackId, liked } | null).
+  'current'];
 const sorted = (o) => Object.keys(o).sort();
 
 describe('DJState assembly', () => {

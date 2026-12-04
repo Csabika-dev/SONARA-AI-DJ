@@ -307,6 +307,8 @@ describe('remote client', () => {
     assert.ok(LONG_ACK_TIMEOUT_MS < 60000, 'below the hub pending TTL');
     assert.equal(isLongCommand('start') && isLongCommand('setMood') && isLongCommand('skip'), true);
     assert.equal(isLongCommand('pause'), false);
+    assert.equal(isLongCommand('dislike'), true);
+    assert.equal(isLongCommand('like'), false);
   });
 
   test('send accepts a per-call timeout', async () => {

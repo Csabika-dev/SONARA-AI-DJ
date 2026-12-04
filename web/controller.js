@@ -19,7 +19,10 @@ export const COMMANDS = Object.freeze([
   'setOutput',
   // A whole journey plan designed elsewhere (the Claude app over MCP) and specific tracks to play next (FREE-AI §3.3).
   'setJourney', 'queueTracks',
+  // Taste learning (ARCHITECTURE §4): rate the playing track (or trackId); dislike and ban also skip it.
+  'like', 'dislike', 'ban',
 ]);
+export const TASTE_UNAVAILABLE_MESSAGE = 'Taste learning isn\'t available on this host';
 
 export const STORAGE_KEYS = Object.freeze({ sound: 'sonara.sound', profiles: 'sonara.profiles', prefs: 'sonara.prefs' });
 const SOUND_COMMANDS = new Set(['setEq', 'setBassBoost', 'setProfile', 'setFx', 'saveProfile', 'setGraphic', 'setParametric']);
@@ -173,6 +176,13 @@ function normQueue(list) {
   return list.filter(isObj).slice(0, 50).map((t) => ({ title: str(t.title, 'Unknown title'), artist: str(t.artist, 'Unknown artist') }));
 }
 
+/** DJState.current: the playing track's id and the listener's explicit rating of it. */
+function normCurrent(c, track) {
+  if (!track || !isObj(c)) return track ? { trackId: null, liked: null } : null;
+  const id = typeof c.trackId === 'string' && c.trackId.length <= MAX_TRACK_ID ? c.trackId : null;
+  return { trackId: id, liked: c.liked === true || c.liked === false ? c.liked : null };
+}
+
 function normCapabilities(c) {
   const caps = isObj(c) ? c : {};
   return { eq: caps.eq === true, fx: caps.fx === true, tempo: caps.tempo === true };
@@ -230,9 +240,12 @@ function normMeters(m) {
  *  - onError: (message) => void — failures of start/setMood that happen after they were already acked
  *  - analysis: "listening ahead" tracker (web/analysisTracker.js): { current(), subscribe?(fn), reset?() } or null;
  *              feeds DJState.next
+ *  - taste:    taste store (src/engine/taste.js createTasteStore) or null; handed to every attached session
+ *              (session.setTaste) so Like / Dislike / Ban and the selector's taste term work and persist
  */
 export function createController({
   session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null, analysis = null,
+  taste = null,
   // Wrapped so browsers don't throw "Illegal invocation" (window timers must not be called with another `this`).
   clock = { now: () => Date.now() }, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
   throttleMs = DEFAULT_THROTTLE_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS,
@@ -336,6 +349,9 @@ export function createController({
     if (next && typeof next.setIntensity === 'function') {
       try { next.setIntensity(prefs.intensity); } catch { /* not running yet is fine */ }
     }
+    if (next && taste && typeof next.setTaste === 'function') {
+      try { next.setTaste(taste); } catch { /* the session keeps working without taste */ }
+    }
     if (next && typeof next.on === 'function') {
       const onState = () => markDirty();
       next.on('state', onState);
@@ -428,6 +444,7 @@ export function createController({
       status: running && audioLocked() ? AUDIO_LOCKED_MESSAGE : (!running && hostStatus ? hostStatus : status),
       journey: running ? normJourney(s.journey) : null,
       queue: running ? normQueue(s.queue) : [],
+      current: running ? normCurrent(s.current, track) : null,
     };
   }
 
@@ -519,9 +536,19 @@ export function createController({
     if (reason) fail(reason);
   }
 
-  /** The browser still blocks audio (no user gesture on the page yet). */
+  /**
+   * The browser still blocks audio (no user gesture on the page yet). Pause suspends the context on purpose (the
+   * local performer follows the AudioContext clock), so a paused set, or a context that has already run once (the
+   * browser's unlock is sticky for the page), is not "locked".
+   */
+  let audioWasRunning = false;
   function audioLocked() {
-    try { return engine?.context?.state === 'suspended'; } catch { return false; }
+    try {
+      const state = engine?.context?.state;
+      if (state === 'running') { audioWasRunning = true; return false; }
+      if (state !== 'suspended' || audioWasRunning) return false;
+      return sessionState().paused !== true;
+    } catch { return false; }
   }
 
   /**
@@ -572,7 +599,44 @@ export function createController({
     });
   }
 
+  /** Validates { trackId?, undo? } of like / dislike / ban. */
+  function parseTasteArgs(args) {
+    const out = {};
+    if (args.trackId !== undefined && args.trackId !== null && args.trackId !== '') {
+      if (typeof args.trackId !== 'string' || args.trackId.length > MAX_TRACK_ID || !args.trackId.trim()) {
+        fail(`trackId must be a track id (at most ${MAX_TRACK_ID} characters)`);
+      }
+      out.trackId = args.trackId.trim();
+    }
+    if (args.undo !== undefined) out.undo = requireBool(args.undo, 'undo');
+    return out;
+  }
+
+  /** like / dislike / ban → { trackId, title, artist, liked, skipped, banned? } */
+  async function rate(cmd, args) {
+    const ref = parseTasteArgs(args);
+    const s = requireRunning();
+    if (typeof s[cmd] !== 'function') fail(TASTE_UNAVAILABLE_MESSAGE);
+    let out;
+    try {
+      out = await s[cmd](ref);
+    } catch (err) {
+      fail(err?.message || String(err));
+    }
+    const result = {
+      trackId: typeof out?.trackId === 'string' ? out.trackId : ref.trackId ?? null,
+      title: str(out?.title), artist: str(out?.artist),
+      liked: out?.liked === true || out?.liked === false ? out.liked : null,
+      skipped: out?.skipped === true,
+    };
+    if (cmd === 'ban') result.banned = out?.banned !== false;
+    return result;
+  }
+
   const handlers = {
+    like: (args) => rate('like', args),
+    dislike: (args) => rate('dislike', args),
+    ban: (args) => rate('ban', args),
     async start(args) {
       const s = requireSession();
       const { moodId, text } = parseMoodArgs(args, { required: false });
