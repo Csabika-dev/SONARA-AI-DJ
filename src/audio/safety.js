@@ -43,8 +43,8 @@ const EPS = 1e-9;               // tolerance for accumulated dt rounding
  * trouble, down to −12 dB. After 5 s of clean signal it gives back 0.5 dB, repeating
  * until the trim is 0 again.
  */
-export function createSafetyMonitor({ ceilingDb = -1 } = {}) {
-  let trimDb = 0;
+export function createSafetyMonitor({ ceilingDb = -1, trimDb: initialTrimDb = 0 } = {}) {
+  let trimDb = Number.isFinite(initialTrimDb) ? Math.min(0, Math.max(TRIM_FLOOR_DB, initialTrimDb)) : 0;
   let troubleTime = 0;
   let cleanTime = 0;
 
@@ -78,5 +78,13 @@ export function createSafetyMonitor({ ceilingDb = -1 } = {}) {
     cleanTime = 0;
   }
 
-  return { update, reset, get trimDb() { return trimDb; } };
+  /**
+   * Change the ceiling in place. The current trim is kept (it only recovers through the slow 0.5 dB / 5 s path),
+   * so switching profiles never lets a trimmed-down hot track jump back to full level.
+   */
+  function setCeiling(db) {
+    if (Number.isFinite(db)) ceilingDb = db;
+  }
+
+  return { update, reset, setCeiling, get trimDb() { return trimDb; }, get ceilingDb() { return ceilingDb; } };
 }

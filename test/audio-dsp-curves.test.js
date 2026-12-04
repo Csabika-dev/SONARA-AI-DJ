@@ -5,6 +5,7 @@ import {
   smoothDb, loudnessGainStep, loudnessRange, towardZero, compressorParams, filterFromAmount,
   delayParams, reverbWet, widthFromAmount, bassEnhancerGains, bassEnhancerBoostDb,
   wrapHalf, beatPhase, beatPhaseError, phaseCorrectionRate,
+  compressorMakeupDb, ceilingStageGains, compressorStaticOutputDb,
 } from '../src/audio/dsp-curves.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -159,4 +160,35 @@ test('phase correction nudges at most ±0.5 % in the right direction', () => {
   near(phaseCorrectionRate(1, -0.5), 1.005);
   near(phaseCorrectionRate(1.04, 0.4), 1.04 * 0.995);
   assert.equal(phaseCorrectionRate(1, NaN), 1);
+});
+
+test('limiter stage: compensation cancels the compressor makeup gain and the whole stage holds the ceiling', () => {
+  // Web Audio's automatic makeup for a hard knee: 0.6·|T|·(1 − 1/ratio).
+  near(compressorMakeupDb(-1, 20), 0.57);
+  near(compressorMakeupDb(-3, 20), 1.71);
+  near(compressorMakeupDb(-6, 20), 3.42);
+  assert.equal(compressorMakeupDb(0, 20), 0);
+  const range = 4;
+  const curve = softClipCurve(4096, { knee: 0.9, range });
+  const shaper = (x) => { // WaveShaper lookup with linear interpolation, input clamped to [-1, 1]
+    const pos = ((Math.max(-1, Math.min(1, x)) + 1) / 2) * (curve.length - 1);
+    const i = Math.floor(pos);
+    const f = pos - i;
+    return i >= curve.length - 1 ? curve[curve.length - 1] : curve[i] * (1 - f) + curve[i + 1] * f;
+  };
+  for (const ceilingDb of [-1, -1.5, -3, -6]) {
+    const g = ceilingStageGains(ceilingDb, { ratio: 20, range });
+    // Uncompensated, a peak at the threshold leaves the limiter 0.57·|ceiling| dB above the ceiling.
+    assert.ok(compressorStaticOutputDb(ceilingDb, ceilingDb, 20) > ceilingDb + 0.5);
+    // Compensated: exactly at the ceiling.
+    near(compressorStaticOutputDb(ceilingDb, ceilingDb, 20) + gainToDb(g.makeup), ceilingDb, 1e-9);
+    near(g.clipOut, dbToGain(ceilingDb));
+    // Full static stage for inputs up to ceiling + 18 dB: never above the ceiling, transparent well below it.
+    for (let inDb = ceilingDb - 20; inDb <= ceilingDb + 18; inDb += 0.25) {
+      const limited = dbToGain(compressorStaticOutputDb(inDb, ceilingDb, 20)) * g.makeup;
+      const out = g.clipOut * shaper(limited * g.clipIn);
+      assert.ok(gainToDb(out) <= ceilingDb + 1e-6, `ceiling ${ceilingDb}: in ${inDb} → ${gainToDb(out)}`);
+      if (inDb <= ceilingDb - 3) near(gainToDb(out), inDb, 0.01);
+    }
+  }
 });

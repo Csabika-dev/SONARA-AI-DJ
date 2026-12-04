@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createYouTubePerformer, createGainLane, YT_API_URL } from '../src/providers/youtubePerformer.js';
+import { isSetupError } from '../src/engine/session.js';
 import { createFakeClock, createFakeYT, createFakeDom, flush } from './providers-fakes.js';
 
 /** Advance the fake clock in small steps, letting promise callbacks run in between. */
@@ -77,14 +78,15 @@ test('youtubePerformer: a video that never cues times out after 15 s as UNPLAYAB
 test('youtubePerformer: the IFrame API never loading rejects with a clear error, then fails fast', async () => {
   const ctx = setup({ withYT: false });
   const p = ctx.performer.load('A', track('v1'));
-  const check = assert.rejects(p, (err) => err.code === 'YT_API_UNAVAILABLE' && /YouTube player didn't load/.test(err.message));
+  // setup: true, so DJSession holds and retries instead of marking every candidate unplayable.
+  const check = assert.rejects(p, (err) => err.code === 'YT_API_UNAVAILABLE' && err.setup === true && isSetupError(err) && /YouTube player didn't load/.test(err.message));
   assert.equal(ctx.dom.scripts.length, 1);
   assert.equal(ctx.dom.scripts[0].src, YT_API_URL);
   await run(ctx.clock, 15_100, 100);
   await check;
   assert.equal(ctx.dom.document.head.children.length, 0, 'failed script removed');
   // Within the retry window a new load fails immediately instead of waiting another 15 s.
-  await assert.rejects(ctx.performer.load('B', track('v2')), { code: 'YT_API_UNAVAILABLE' });
+  await assert.rejects(ctx.performer.load('B', track('v2')), { code: 'YT_API_UNAVAILABLE', setup: true });
 });
 
 test('youtubePerformer: a blocked API script rejects immediately; a late success resolves', async () => {

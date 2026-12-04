@@ -10,6 +10,16 @@ export const SOURCE_LABELS = Object.freeze({
 });
 
 /**
+ * The mood selected after the "Describe a vibe" text changes: any text means custom; clearing the text goes back to
+ * the tile the user picked last (or Club when they never picked one).
+ */
+export function moodAfterVibeInput({ text, selected, lastTileId }) {
+  if (typeof text === 'string' && text.trim()) return 'custom';
+  if (selected !== 'custom') return selected;
+  return lastTileId || 'club';
+}
+
+/**
  * createStartView({ controller, moods, getSource, setSource, capturePanel, getStartBlock })
  *  - moods: MOODS from src/engine/moods.js (custom is reached through the text box, not a tile)
  *  - getSource() -> 'local'|'youtube'|'youtube-capture'; setSource(source) -> Promise (rebuilds the session; refused while running)
@@ -19,6 +29,7 @@ export const SOURCE_LABELS = Object.freeze({
 export function createStartView({ controller, moods, getSource, setSource, capturePanel = null, getStartBlock = () => null }) {
   const prefs = controller.prefs;
   let selected = prefs.moodId;
+  let lastTileId = prefs.moodId === 'custom' ? null : prefs.moodId; // the tile the user picked last
   let text = prefs.moodId === 'custom' ? prefs.text : '';
   let lastState = null;
   let busy = false; // a start/setMood command is in flight
@@ -29,7 +40,7 @@ export function createStartView({ controller, moods, getSource, setSource, captu
     const tile = h('button.mood-tile', {
       type: 'button', 'aria-pressed': 'false', title: mood.description || mood.label,
       style: { '--mood': mood.color || '#8b5cf6', '--mood-rgb': hexToRgbTriplet(mood.color) },
-      onclick: () => select(mood.id),
+      onclick: () => { lastTileId = mood.id; select(mood.id); },
     }, h('span.mood-name', {}, mood.label), h('span.mood-desc', {}, mood.description || ''));
     tiles.set(mood.id, tile);
     grid.append(tile);
@@ -38,7 +49,7 @@ export function createStartView({ controller, moods, getSource, setSource, captu
   const vibe = h('textarea.vibe-input', {
     id: 'vibe', rows: 2, maxlength: 500, spellcheck: true,
     placeholder: 'Start melodic, build into peak-time techno, never lose momentum…',
-    oninput: () => { text = vibe.value; if (text.trim()) select('custom'); else if (selected === 'custom') select(prefs.moodId === 'custom' ? 'club' : prefs.moodId); },
+    oninput: () => { text = vibe.value; select(moodAfterVibeInput({ text, selected, lastTileId })); },
   });
   vibe.value = text;
 

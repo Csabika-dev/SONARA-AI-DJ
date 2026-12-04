@@ -205,3 +205,71 @@ test('beatSync nudges the incoming deck by at most 0.5 % and stop() restores its
   assert.equal(B.element.playbackRate, 1.02);
   assert.equal(typeof engine.beatSync('A', 'B', { bpm: 0 }, { bpm: 120 }).stop, 'function');
 });
+
+test('output stage follows the ceiling: limiter makeup cancelled, soft clipper scaled to ceilingDb', () => {
+  const { engine, context } = makeEngine();
+  const limiter = context.nodes.find((n) => n.kind === 'compressor' && n.ratio.value === 20);
+  const clipper = context.nodes.find((n) => n.kind === 'shaper' && n.curve?.length === 4096 && reachable(n, context.destination));
+  const makeup = limiter.outputs[0].dest;
+  const clipIn = context.nodes.find((n) => n.kind === 'gain' && n.outputs.some((o) => o.dest === clipper));
+  const clipOut = clipper.outputs[0].dest;
+  assert.equal(makeup.kind, 'gain');
+  assert.ok(reachable(makeup, clipper));
+  for (const id of ['night', 'subwoofer', 'club']) {
+    const s = applyProfile(defaultSound(), getProfile(id));
+    engine.master.applySettings(s);
+    const c = s.dynamics.ceilingDb;
+    assert.equal(limiter.threshold.value, c);
+    // Web Audio makeup = 0.6·|c|·(1 − 1/20) dB; the fixed gain after the limiter removes it.
+    const outAtThresholdDb = c + 0.6 * Math.abs(c) * (1 - 1 / 20) + 20 * Math.log10(makeup.gain.value);
+    assert.ok(Math.abs(outAtThresholdDb - c) < 1e-9, `${id}: limiter output at threshold ${outAtThresholdDb} vs ceiling ${c}`);
+    assert.ok(Math.abs(clipIn.gain.value - 1 / (4 * dbToGain(c))) < 1e-12, `${id}: clipIn`);
+    assert.ok(Math.abs(clipOut.gain.value - dbToGain(c)) < 1e-12, `${id}: clipOut`);
+    const maxOut = Math.max(...clipper.curve) * clipOut.gain.value;
+    assert.ok(20 * Math.log10(maxOut) <= c + 1e-6, `${id}: clipper asymptote at the ceiling`);
+  }
+});
+
+test('lowpass/highpass biquads use a flat Butterworth Q (dB units), peaking Q stays linear', () => {
+  const { context } = makeEngine();
+  const passes = context.nodes.filter((n) => n.kind === 'biquad' && (n.type === 'lowpass' || n.type === 'highpass'));
+  assert.ok(passes.length >= 10, `found ${passes.length}`);
+  const butterworthDb = 20 * Math.log10(Math.SQRT1_2); // -3.0103 dB = linear 0.7071
+  for (const f of passes) assert.ok(Math.abs(f.Q.value - butterworthDb) < 1e-9, `${f.type} @ ${f.frequency.value}: Q ${f.Q.value}`);
+  // Peak of a 2nd-order LP/HP at the Spec's alpha = sin(w0)/(2·10^(Q/20)): linear Q ≤ 0.7071 ⇒ no resonant bump.
+  assert.ok(10 ** (butterworthDb / 20) <= Math.SQRT1_2 + 1e-12);
+  assert.ok(context.nodes.some((n) => n.kind === 'biquad' && n.type === 'peaking' && n.Q.value === 1.41));
+});
+
+test('a newer deck load supersedes a pending one: no stale seek, old promise rejects SUPERSEDED', async () => {
+  const { engine } = makeEngine();
+  const deck = engine.decks.A;
+  const first = deck.load('/api/track/old', { cue: 95 });
+  const second = deck.load('/api/track/new', { cue: 0 });
+  await assert.rejects(first, (e) => e.code === 'SUPERSEDED');
+  await second;
+  assert.equal(deck.position(), 0, 'new track starts at its own cue, not the stale one');
+  assert.equal(deck.element.src, '/api/track/new');
+  for (const type of ['loadedmetadata', 'seeked', 'error']) {
+    assert.equal((deck.element.listeners[type] ?? []).length, 0, `no leftover ${type} listeners`);
+  }
+  // Two non-zero cues: the newest one wins.
+  const a = deck.load('/api/track/x', { cue: 30 });
+  const b = deck.load('/api/track/y', { cue: 12 });
+  await assert.rejects(a, (e) => e.code === 'SUPERSEDED');
+  await b;
+  assert.equal(deck.position(), 12);
+});
+
+test('a profile switch that changes the ceiling keeps the active safety trim', async () => {
+  const { engine, context } = makeEngine({ sample: 1 }); // full scale = clipping → trim
+  await sleep(450);
+  const trimmed = engine.meters().trimDb;
+  assert.ok(trimmed <= -1, `trim ${trimmed}`);
+  context.analyserSample = 0.01; // clean from now on
+  engine.master.applySettings(applyProfile(defaultSound(), getProfile('subwoofer')));
+  await sleep(250);
+  assert.equal(engine.meters().trimDb, trimmed, 'trim not reset by the ceiling change');
+  const trimGain = context.nodes.some((n) => n.kind === 'gain' && Math.abs(n.gain.value - dbToGain(trimmed)) < 1e-9);
+  assert.ok(trimGain, 'safety trim gain still applied');
+});

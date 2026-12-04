@@ -7,9 +7,11 @@ import path from 'node:path';
 
 const TOKEN_BYTES = 32;
 const MAX_REMOTE_TOKENS = 100;
-// After this many failed pairing attempts (from any address) the code is replaced, which caps
-// how far a distributed guesser can get against the 10^6 code space.
+// After this many failed pairing attempts (from any address) inside FAILURE_WINDOW_MS the code is
+// replaced, which caps how far a distributed guesser can get against the 10^6 code space. Older
+// failures expire, so occasional typos over a long session never rotate the code on their own.
 const MAX_FAILURES_PER_CODE = 20;
+const FAILURE_WINDOW_MS = 15 * 60_000;
 
 const sha256 = (value) => createHash('sha256').update(String(value)).digest();
 
@@ -56,13 +58,24 @@ export function createRateLimiter({ limit = 5, windowMs = 60_000, now = Date.now
 
 /**
  * createAuth({ dataDir }) → auth service. Call `await auth.load()` once before use.
+ * `onPairingCodeChange(code, reason)` is called whenever the code is replaced
+ * (reason: 'regenerated' by the host, or 'too-many-failures').
+ * `fs` lets tests inject failing file operations.
  */
-export function createAuth({ dataDir, now = Date.now, pairLimit = 5, pairWindowMs = 60_000 } = {}) {
+export function createAuth({
+  dataDir,
+  now = Date.now,
+  pairLimit = 5,
+  pairWindowMs = 60_000,
+  failureWindowMs = FAILURE_WINDOW_MS,
+  onPairingCodeChange = () => {},
+  fs = { mkdir, writeFile, rename },
+} = {}) {
   const file = path.join(dataDir, 'tokens.json');
   const hostToken = newToken();
   const limiter = createRateLimiter({ limit: pairLimit, windowMs: pairWindowMs, now });
   let pairingCode = newPairingCode();
-  let failuresForCode = 0;
+  let failures = []; // timestamps of failed attempts against the current code
   let remotes = []; // [{ hash: hex, createdAt }]
   let writeChain = Promise.resolve();
 
@@ -79,14 +92,17 @@ export function createAuth({ dataDir, now = Date.now, pairLimit = 5, pairWindowM
 
   function persist() {
     const snapshot = JSON.stringify({ tokens: remotes }, null, 2);
-    // Serialise writes and replace the file atomically.
-    writeChain = writeChain.then(async () => {
-      await mkdir(dataDir, { recursive: true });
+    // Serialise writes and replace the file atomically. A failed write (e.g. a brief EPERM/EBUSY
+    // on rename from antivirus) is reported to its own caller only; the chain carries on, so
+    // later writes still run and the file catches up with the newest snapshot.
+    const write = writeChain.catch(() => {}).then(async () => {
+      await fs.mkdir(dataDir, { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;
-      await writeFile(tmp, snapshot, { mode: 0o600 });
-      await rename(tmp, file);
+      await fs.writeFile(tmp, snapshot, { mode: 0o600 });
+      await fs.rename(tmp, file);
     });
-    return writeChain;
+    writeChain = write;
+    return write;
   }
 
   function isHostToken(token) {
@@ -111,28 +127,50 @@ export function createAuth({ dataDir, now = Date.now, pairLimit = 5, pairWindowM
     return host || remote;
   }
 
-  function regeneratePairingCode() {
+  function replaceCode(reason) {
     pairingCode = newPairingCode();
-    failuresForCode = 0;
+    failures = [];
+    try {
+      onPairingCodeChange(pairingCode, reason);
+    } catch {
+      // A broken listener must not break pairing.
+    }
     return pairingCode;
+  }
+
+  function regeneratePairingCode() {
+    return replaceCode('regenerated');
   }
 
   /**
    * Exchanges a pairing code for a new remote token.
-   * → { ok: true, token } | { ok: false, status: 401|429, retryAfterSec? }
+   * → { ok: true, token } | { ok: false, status: 401|429, retryAfterSec?, codeRotated? }
+   * `codeRotated: true` means this failure replaced the code (too many wrong tries).
    */
   async function pair(code, ip) {
     const gate = limiter.hit(ip);
     if (!gate.allowed) return { ok: false, status: 429, retryAfterSec: gate.retryAfterSec };
     if (!safeEqual(String(code ?? ''), pairingCode)) {
-      failuresForCode += 1;
-      if (failuresForCode >= MAX_FAILURES_PER_CODE) regeneratePairingCode();
+      const t = now();
+      failures = failures.filter((at) => t - at < failureWindowMs);
+      failures.push(t);
+      if (failures.length >= MAX_FAILURES_PER_CODE) {
+        replaceCode('too-many-failures');
+        return { ok: false, status: 401, codeRotated: true };
+      }
       return { ok: false, status: 401 };
     }
     const token = newToken();
-    remotes.push({ hash: sha256(token).toString('hex'), createdAt: new Date(now()).toISOString() });
+    const hash = sha256(token).toString('hex');
+    remotes.push({ hash, createdAt: new Date(now()).toISOString() });
     if (remotes.length > MAX_REMOTE_TOKENS) remotes = remotes.slice(-MAX_REMOTE_TOKENS);
-    await persist();
+    try {
+      await persist();
+    } catch (err) {
+      // Not saved: don't keep a token the caller never receives.
+      remotes = remotes.filter((entry) => entry.hash !== hash);
+      throw err;
+    }
     return { ok: true, token };
   }
 

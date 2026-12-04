@@ -24,6 +24,9 @@ export const YOUTUBE_SOUND_MESSAGE = 'Sound shaping needs "Your music": YouTube 
 
 const DEFAULT_THROTTLE_MS = 200;   // min gap between two state broadcasts to phones
 const DEFAULT_HEARTBEAT_MS = 1000; // broadcast at least this often while a session runs
+// start/setMood can take a minute (journey planning, discovery, first-track analysis or capture). Phones give up on
+// an ack after 5 s, so these commands are acked as accepted after this long and finish in the background.
+const DEFAULT_ACK_WITHIN_MS = 2500;
 const METER_FLOOR_DB = -96;
 const MAX_PROFILE_NAME = 40;
 const MAX_MOOD_TEXT = 500;
@@ -89,10 +92,26 @@ const str = (v, fallback = '') => (typeof v === 'string' ? v : fallback);
 const nullableNum = (v) => (isNum(v) ? v : null);
 const nullableStr = (v) => (typeof v === 'string' && v ? v : null);
 
+/**
+ * DJState is broadcast to every paired phone, so it must never carry a credential. Local catalogs hand out
+ * same-origin artwork as /api/artwork/<id>?token=<host token> (for this page's <img>): drop the token parameter
+ * from any /api/ URL. The host page and the phones each add their own token where they render the image.
+ */
+export function publicArtworkUrl(v) {
+  const url = nullableStr(v);
+  if (!url || !/[?&]token=/i.test(url)) return url;
+  let parsed;
+  try { parsed = new URL(url, 'http://sonara.invalid'); } catch { return null; }
+  if (!parsed.pathname.startsWith('/api/')) return url;
+  for (const key of [...parsed.searchParams.keys()]) if (key.toLowerCase() === 'token') parsed.searchParams.delete(key);
+  const rest = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  return parsed.origin === 'http://sonara.invalid' ? rest : `${parsed.origin}${rest}`;
+}
+
 function normTrack(t) {
   if (!isObj(t)) return null;
   return {
-    title: str(t.title, 'Unknown title'), artist: str(t.artist, 'Unknown artist'), artwork: nullableStr(t.artwork),
+    title: str(t.title, 'Unknown title'), artist: str(t.artist, 'Unknown artist'), artwork: publicArtworkUrl(t.artwork),
     bpm: nullableNum(t.bpm), key: nullableStr(t.key), energy: nullableNum(t.energy),
     position: num(t.position), duration: num(t.duration),
   };
@@ -101,7 +120,7 @@ function normTrack(t) {
 function normUpcoming(list) {
   if (!Array.isArray(list)) return [];
   return list.filter(isObj).map((t) => ({
-    title: str(t.title, 'Unknown title'), artist: str(t.artist, 'Unknown artist'), artwork: nullableStr(t.artwork),
+    title: str(t.title, 'Unknown title'), artist: str(t.artist, 'Unknown artist'), artwork: publicArtworkUrl(t.artwork),
     bpm: nullableNum(t.bpm), key: nullableStr(t.key),
   }));
 }
@@ -171,12 +190,15 @@ function normMeters(m) {
  *  - profiles: the src/audio/profiles.js module (PROFILES, defaultSound, applyProfile, clampSettings, saveCustomProfile)
  *  - output:   output device manager (web/output.js): { current, set(deviceId), restore?(), subscribe?(fn) } or null
  *  - startGuard: () => string|null — a reason why a set can't start yet (e.g. YouTube capture decks not connected)
+ *  - ackWithinMs: start/setMood resolve (ok) after at most this long even if the session is still booting
+ *  - onError: (message) => void — failures of start/setMood that happen after they were already acked
  */
 export function createController({
   session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null,
   // Wrapped so browsers don't throw "Illegal invocation" (window timers must not be called with another `this`).
   clock = { now: () => Date.now() }, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
   throttleMs = DEFAULT_THROTTLE_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS,
+  ackWithinMs = DEFAULT_ACK_WITHIN_MS, onError = null,
 } = {}) {
   if (!profiles || typeof profiles.defaultSound !== 'function') throw new TypeError('createController needs the profiles module');
 
@@ -191,6 +213,7 @@ export function createController({
   let pendingTimer = null;
   let playedLog = [];             // [{ title, artist, energy, elapsed }] for the journey curve
   let lastTrackKey = null;
+  let lastJourney = null;         // the session's journey object the playedLog belongs to
 
   // ---- persistence
 
@@ -307,6 +330,13 @@ export function createController({
   function trackPlayedLog(state) {
     const t = state.track;
     if (!state.running) { lastTrackKey = null; return; }
+    // A new journey (mood change mid-set) gets a new curve: the old dots belong to the old one. The current track is
+    // logged again so it shows where the new journey starts.
+    const journey = currentSession?.journey ?? null;
+    if (journey !== lastJourney) {
+      if (lastJourney !== null) { playedLog = []; lastTrackKey = null; }
+      lastJourney = journey;
+    }
     if (!t) return;
     const key = `${t.title}\u0000${t.artist}`;
     if (key === lastTrackKey) return;
@@ -391,6 +421,38 @@ export function createController({
     emitLocal(state); // the local UI animates position/timer at tick rate; phones get the throttled stream
   }
 
+  // ---- long-running commands
+
+  const ackTimers = new Set();
+
+  /**
+   * Waits for `work` at most ackWithinMs. A quick result (or failure) is reported as usual; after that the command
+   * counts as accepted (ack ok) and keeps running: a later failure goes to onError instead of a phone that has
+   * stopped waiting.
+   */
+  function acceptWithin(cmd, work) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const id = timers.setTimeout(() => {
+        ackTimers.delete(id);
+        if (settled) return;
+        settled = true;
+        resolve();
+      }, ackWithinMs);
+      ackTimers.add(id);
+      const finish = () => { ackTimers.delete(id); timers.clearTimeout(id); };
+      Promise.resolve(work).then(
+        () => { if (!settled) { settled = true; finish(); resolve(); } markDirty(); },
+        (err) => {
+          if (!settled) { settled = true; finish(); reject(err); return; }
+          const message = err instanceof CommandError ? err.message : `Couldn't ${cmd}: ${err?.message || err}`;
+          try { onError?.(message); } catch { /* a broken reporter must not break the DJ */ }
+          markDirty();
+        },
+      );
+    });
+  }
+
   // ---- command handlers (each validates args, then applies)
 
   const handlers = {
@@ -407,11 +469,14 @@ export function createController({
       }
       prefs = { ...prefs, moodId: chosen, text: chosenText ?? prefs.text };
       savePrefs();
-      try { await engine?.resume?.(); } catch { /* audio unlock is retried on the next user gesture */ }
-      try { await output?.restore?.(); } catch { /* keeps the current output; the manager reports its own notice */ }
       playedLog = [];
       lastTrackKey = null;
-      await s.start({ moodId: chosen, text: chosenText, intensity: prefs.intensity });
+      const intensity = prefs.intensity;
+      await acceptWithin('start', (async () => {
+        try { await engine?.resume?.(); } catch { /* audio unlock is retried on the next user gesture */ }
+        try { await output?.restore?.(); } catch { /* keeps the current output; the manager reports its own notice */ }
+        await s.start({ moodId: chosen, text: chosenText, intensity });
+      })());
     },
     async stop() { await requireSession().stop(); },
     async pause() {
@@ -429,7 +494,7 @@ export function createController({
       prefs = { ...prefs, moodId, text: text ?? (moodId === 'custom' ? prefs.text : '') };
       savePrefs();
       const s = requireSession();
-      if (sessionState().running) await s.setMood({ moodId, text });
+      if (sessionState().running) await acceptWithin('setMood', s.setMood({ moodId, text }));
     },
     setVolume(args) {
       const value = requireUnit(args.value, 'value');
@@ -564,6 +629,8 @@ export function createController({
   function dispose() {
     if (pendingTimer !== null) timers.clearTimeout(pendingTimer);
     pendingTimer = null;
+    for (const id of ackTimers) timers.clearTimeout(id);
+    ackTimers.clear();
     if (sessionUnsub) sessionUnsub();
     if (typeof outputUnsub === 'function') outputUnsub();
     listeners.clear();

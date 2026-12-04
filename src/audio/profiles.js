@@ -226,12 +226,36 @@ export function headroomDb(settings) {
 // Custom profiles
 // ---------------------------------------------------------------------------
 
+/** FNV-1a 32-bit hash as 8 hex digits (stable, dependency-free). */
+function fnv1aHex(text) {
+  let h = 0x811c9dc5;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    // Hash every code point byte-wise (up to 3 bytes is enough to keep distinct code points distinct).
+    for (const byte of [cp & 0xff, (cp >>> 8) & 0xff, (cp >>> 16) & 0xff]) {
+      h ^= byte;
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * Id-safe slug (a-z, 0-9, '-'; at most 40 chars). Latin names (accents folded) keep their readable slug. When the
+ * name has letters/digits outside a-z0-9 (Cyrillic, Greek, CJK…) or nothing survives (punctuation only), a hash of
+ * the name is appended/used so different names never collapse onto the same id. Only an empty name → 'profile'.
+ */
 export function slugify(name) {
-  const slug = String(name ?? '')
+  const folded = String(name ?? '').trim()
     .normalize('NFKD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-    .slice(0, 40).replace(/-+$/, '');
-  return slug || 'profile';
+    .toLowerCase();
+  if (!folded) return 'profile';
+  const ascii = folded.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const lossy = /[\p{L}\p{N}]/u.test(folded.replace(/[a-z0-9]/g, ''));
+  if (ascii && !lossy) return ascii.slice(0, 40).replace(/-+$/, '');
+  const hash = fnv1aHex(folded.normalize('NFC'));
+  const head = ascii.slice(0, 40 - hash.length - 1).replace(/-+$/, '');
+  return head ? `${head}-${hash}` : `p-${hash}`;
 }
 
 /** Snapshot the current settings as a profile with id `custom-<slug>`. */

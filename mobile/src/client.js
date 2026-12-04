@@ -5,10 +5,28 @@
 
 export const DEFAULT_PORT = 4870;
 export const DEFAULT_ACK_TIMEOUT_MS = 5000;
+// The host acks only after a command has finished. `start`, `setMood` and `skip` can wait for a Claude plan,
+// discovery and loading/analysing a track, so they get a longer timeout (below the hub's 60 s pending TTL).
+export const LONG_ACK_TIMEOUT_MS = 55000;
+export const LONG_COMMANDS = new Set(['start', 'setMood', 'skip']);
+// Liveness: with no message from the server for this long, send a probe; no answer within
+// DEFAULT_PROBE_TIMEOUT_MS means the link is dead (half-open socket) and we reconnect.
+export const DEFAULT_IDLE_PROBE_MS = 20000;
+export const DEFAULT_PROBE_TIMEOUT_MS = 5000;
 export const DEFAULT_BACKOFF = { minMs: 500, maxMs: 15000, factor: 2, jitter: 0.2 };
 
-// WebSocket close codes the server may use to say "your token is not valid".
-const AUTH_CLOSE_CODES = new Set([1008, 4001, 4003, 4401, 4403]);
+// WebSocket close codes the server uses to say "your token is not valid" (4001 = pairing revoked).
+// 1008 is NOT here: the hub uses it for "Too many remotes connected", which is temporary.
+const AUTH_CLOSE_CODES = new Set([4001, 4003, 4401, 4403]);
+export const TOO_MANY_REMOTES_CLOSE_CODE = 1008;
+
+// Any request with a token works for checking it; the server checks the token before the id.
+const TOKEN_CHECK_PATH = '/api/analysis/0000000000000000';
+
+/** True for commands whose ack can take long (see LONG_ACK_TIMEOUT_MS). */
+export function isLongCommand(cmd) {
+  return LONG_COMMANDS.has(cmd);
+}
 
 // ---------------------------------------------------------------------------
 // Addresses
@@ -42,19 +60,37 @@ export function wsUrl(host, token) {
   return `ws://${normalizeHost(host)}/ws?role=remote&token=${encodeURIComponent(token)}`;
 }
 
+/** Set (or replace) the `token` query parameter of a path or URL, keeping any fragment. */
+function withTokenParam(url, token) {
+  const hashAt = url.indexOf('#');
+  const hash = hashAt >= 0 ? url.slice(hashAt) : '';
+  const noHash = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const qAt = noHash.indexOf('?');
+  const path = qAt >= 0 ? noHash.slice(0, qAt) : noHash;
+  const params = (qAt >= 0 ? noHash.slice(qAt + 1).split('&') : []).filter((p) => p && !/^token(=|$)/.test(p));
+  params.push(`token=${encodeURIComponent(token)}`);
+  return `${path}?${params.join('&')}${hash}`;
+}
+
 /**
  * Artwork URLs may be relative to the server ("/api/artwork/x") or absolute ("https://i.ytimg.com/...").
- * Returns null when there is no artwork.
+ * Server URLs under /api/ need a token: the phone's own token is added (replacing any token already in
+ * the URL, so the phone never relies on someone else's token). Returns null when there is no artwork.
  */
-export function resolveArtwork(url, host) {
+export function resolveArtwork(url, host, token) {
   if (url == null) return null;
   const s = String(url).trim();
   if (!s) return null;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s; // http:, https:, data:, file: ...
+  const base = host ? httpBase(host) : null;
+  const authed = (full) => (token && /^\/api\//.test(full.slice(base.length)) ? base + withTokenParam(full.slice(base.length), token) : full);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    // Absolute URL: only add our token when it points at the paired computer.
+    if (base && s.toLowerCase().startsWith(base.toLowerCase() + '/')) return authed(base + s.slice(base.length));
+    return s; // http:, https:, data:, file: ...
+  }
   if (s.startsWith('//')) return `http:${s}`;
-  if (!host) return null;
-  const base = httpBase(host);
-  return s.startsWith('/') ? base + s : `${base}/${s}`;
+  if (!base) return null;
+  return authed(s.startsWith('/') ? base + s : `${base}/${s}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -226,6 +262,10 @@ export function createRemoteClient(options = {}) {
   const now = options.now || (() => Date.now());
   const random = options.random;
   const ackTimeoutMs = options.ackTimeoutMs || DEFAULT_ACK_TIMEOUT_MS;
+  const longAckTimeoutMs = options.longAckTimeoutMs || LONG_ACK_TIMEOUT_MS;
+  const idleProbeMs = options.idleProbeMs === undefined ? DEFAULT_IDLE_PROBE_MS : options.idleProbeMs; // 0 = off
+  const probeTimeoutMs = options.probeTimeoutMs || DEFAULT_PROBE_TIMEOUT_MS;
+  const doFetch = options.fetch || (typeof globalThis.fetch === 'function' ? (...a) => globalThis.fetch(...a) : null);
   const backoff = { ...DEFAULT_BACKOFF, ...(options.backoff || {}) };
 
   const listeners = new Set();
@@ -237,6 +277,10 @@ export function createRemoteClient(options = {}) {
   let retryTimer = null;
   let attempt = 0;
   let wanted = false;
+  let generation = 0; // bumped on connect/disconnect; async results from an older generation are ignored
+  let liveTimer = null; // idle timer, or the probe's answer deadline while `probing`
+  let probing = false;
+  let tokenCheck = null; // generation of the token check in flight, if any
 
   let snapshot = {
     status: 'idle',
@@ -275,8 +319,16 @@ export function createRemoteClient(options = {}) {
     sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
   }
 
+  function cancelRetry() {
+    if (retryTimer != null) {
+      clearT(retryTimer);
+      retryTimer = null;
+    }
+  }
+
   function scheduleRetry() {
     if (!wanted) return;
+    cancelRetry();
     const delay = backoffDelay(attempt, backoff, random);
     attempt += 1;
     update({ status: 'reconnecting', attempt, nextRetryAt: now() + delay });
@@ -325,6 +377,125 @@ export function createRemoteClient(options = {}) {
     }
   }
 
+  // ---- liveness (half-open sockets) ----
+  // React Native does not expose WebSocket pings to JS, so liveness is judged by message traffic. When the
+  // server has been quiet for idleProbeMs we send a probe the hub answers itself (a command with an empty
+  // name gets an immediate `ack` "Invalid command" and never reaches the host). Any incoming message counts
+  // as an answer. No answer within probeTimeoutMs: the socket is dead, drop it and reconnect.
+
+  function clearLive() {
+    if (liveTimer != null) clearT(liveTimer);
+    liveTimer = null;
+    probing = false;
+  }
+
+  function armIdle() {
+    clearLive();
+    if (!idleProbeMs || !ws || snapshot.status !== 'connected') return;
+    liveTimer = setT(() => {
+      liveTimer = null;
+      probeLink();
+    }, idleProbeMs);
+  }
+
+  function probeLink() {
+    if (!ws || snapshot.status !== 'connected' || probing) return;
+    clearLive();
+    probing = true;
+    const sock = ws;
+    try {
+      sock.send(JSON.stringify({ type: 'command', id: `probe-${makeId(random)}`, cmd: '', args: {} }));
+    } catch {
+      dropSocket(sock, null);
+      return;
+    }
+    liveTimer = setT(() => {
+      liveTimer = null;
+      probing = false;
+      if (ws === sock) dropSocket(sock, null);
+    }, probeTimeoutMs);
+  }
+
+  /** Give up on a socket (closed or found dead) and reconnect. */
+  function dropSocket(sock, code) {
+    if (ws !== sock) return;
+    detach(sock);
+    ws = null;
+    clearLive();
+    try {
+      sock.close(1000, 'stale');
+    } catch {
+      /* ignore */
+    }
+    rejectAll('disconnected', 'Connection lost before the DJ answered.');
+    update({ hostConnected: null, lastCloseCode: code });
+    scheduleRetry();
+  }
+
+  // ---- token rejected ----
+
+  function markUnauthorized(code) {
+    wanted = false;
+    cancelRetry();
+    clearLive();
+    if (ws) {
+      const sock = ws;
+      ws = null;
+      detach(sock);
+      try {
+        sock.close(1000, 'unauthorized');
+      } catch {
+        /* ignore */
+      }
+    }
+    rejectAll('disconnected', 'This phone is no longer paired.');
+    update({ status: 'unauthorized', hostConnected: null, lastCloseCode: code, nextRetryAt: null });
+  }
+
+  /**
+   * The server rejects a bad or revoked token during the HTTP upgrade (401), before a WebSocket exists,
+   * so the socket only reports a generic close (1006). Ask an authenticated HTTP endpoint with the same
+   * token: 401 means the pairing is gone; anything else (other status, network error) means keep retrying.
+   */
+  function checkToken() {
+    if (!doFetch || !host || !token || tokenCheck === generation) return;
+    const gen = generation;
+    const checkedHost = host;
+    const checkedToken = token;
+    tokenCheck = gen;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timedOut = false;
+    const timer = setT(() => {
+      timedOut = true;
+      if (controller) controller.abort();
+    }, probeTimeoutMs);
+    const done = () => {
+      clearT(timer);
+      if (tokenCheck === gen) tokenCheck = null;
+    };
+    let req;
+    try {
+      req = Promise.resolve(
+        doFetch(`http://${checkedHost}${TOKEN_CHECK_PATH}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${checkedToken}`, Accept: 'application/json' },
+          signal: controller ? controller.signal : undefined,
+        })
+      );
+    } catch {
+      done();
+      return;
+    }
+    req.then(
+      (res) => {
+        done();
+        if (timedOut || gen !== generation || !wanted) return;
+        if (res && res.status === 401 && snapshot.status !== 'connected') markUnauthorized(401);
+      },
+      () => done()
+    );
+  }
+
   function open() {
     if (!wanted || !host || !token) return;
     let sock;
@@ -335,13 +506,17 @@ export function createRemoteClient(options = {}) {
       return;
     }
     ws = sock;
+    let opened = false;
     sock.onopen = () => {
       if (ws !== sock) return;
+      opened = true;
       attempt = 0;
       update({ status: 'connected', attempt: 0, nextRetryAt: null, lastCloseCode: null });
+      armIdle();
     };
     sock.onmessage = (ev) => {
       if (ws !== sock) return;
+      armIdle(); // the link is alive
       handleMessage(ev && 'data' in ev ? ev.data : ev);
     };
     sock.onerror = () => {
@@ -349,25 +524,25 @@ export function createRemoteClient(options = {}) {
     };
     sock.onclose = (ev) => {
       if (ws !== sock) return;
-      detach(sock);
-      ws = null;
       const code = ev && typeof ev.code === 'number' ? ev.code : null;
-      rejectAll('disconnected', 'Connection lost before the DJ answered.');
+      const reason = ev && ev.reason != null ? String(ev.reason) : '';
       if (code != null && AUTH_CLOSE_CODES.has(code)) {
-        wanted = false;
-        update({ status: 'unauthorized', hostConnected: null, lastCloseCode: code, nextRetryAt: null });
+        markUnauthorized(code);
         return;
       }
-      update({ hostConnected: null, lastCloseCode: code });
-      scheduleRetry();
+      if (!opened && /\b401\b/.test(reason)) {
+        // e.g. OkHttp: "Expected HTTP 101 response but was '401 Unauthorized'"
+        markUnauthorized(401);
+        return;
+      }
+      dropSocket(sock, code);
+      if (!opened) checkToken();
     };
   }
 
   function stopSocket() {
-    if (retryTimer != null) {
-      clearT(retryTimer);
-      retryTimer = null;
-    }
+    cancelRetry();
+    clearLive();
     if (ws) {
       const sock = ws;
       ws = null;
@@ -394,6 +569,7 @@ export function createRemoteClient(options = {}) {
     connect(nextHost, nextToken) {
       stopSocket();
       rejectAll('disconnected', 'Reconnecting.');
+      generation += 1;
       host = normalizeHost(nextHost);
       token = nextToken;
       wanted = true;
@@ -402,19 +578,24 @@ export function createRemoteClient(options = {}) {
       open();
     },
 
-    /** Retry right away (e.g. when the app returns to the foreground). */
+    /**
+     * Retry right away (e.g. when the app returns to the foreground). When a socket looks connected,
+     * check that it is really alive (the computer may have slept without closing it).
+     */
     retryNow() {
-      if (!wanted || ws) return;
-      if (retryTimer != null) {
-        clearT(retryTimer);
-        retryTimer = null;
+      if (!wanted) return;
+      if (ws) {
+        if (snapshot.status === 'connected') probeLink();
+        return;
       }
+      cancelRetry();
       open();
     },
 
     /** Disconnect on purpose; no auto-reconnect. Keeps the last state for display unless clear=true. */
     disconnect({ clear = false } = {}) {
       wanted = false;
+      generation += 1;
       stopSocket();
       rejectAll('disconnected', 'Disconnected.');
       update({
@@ -432,8 +613,11 @@ export function createRemoteClient(options = {}) {
     /**
      * Send a command. Resolves with the ack, rejects with CommandError
      * ('offline' | 'host-offline' | 'rejected' | 'timeout' | 'disconnected').
+     * The ack timeout is LONG_ACK_TIMEOUT_MS for LONG_COMMANDS, otherwise ackTimeoutMs;
+     * `opts.timeoutMs` overrides both.
      */
-    send(cmd, args = {}) {
+    send(cmd, args = {}, opts = {}) {
+      const timeoutMs = (opts && opts.timeoutMs) || (isLongCommand(cmd) ? longAckTimeoutMs : ackTimeoutMs);
       if (!ws || snapshot.status !== 'connected') {
         return Promise.reject(new CommandError('Not connected to your computer.', 'offline', cmd));
       }
@@ -446,8 +630,18 @@ export function createRemoteClient(options = {}) {
         const timer = setT(() => {
           if (!pending.has(id)) return;
           pending.delete(id);
-          reject(new CommandError('The DJ did not answer in time.', 'timeout', cmd));
-        }, ackTimeoutMs);
+          reject(
+            new CommandError(
+              isLongCommand(cmd)
+                ? 'The DJ is still working on it. Your phone updates when it is ready.'
+                : 'The DJ did not answer in time.',
+              'timeout',
+              cmd
+            )
+          );
+          // A missing ack may mean a dead link: check it now instead of waiting for the idle timer.
+          probeLink();
+        }, timeoutMs);
         pending.set(id, { resolve, reject, timer, cmd });
         try {
           ws.send(JSON.stringify(msg));
@@ -474,6 +668,11 @@ export function describeConnection(snap, nowMs = Date.now()) {
       return 'Connecting…';
     case 'reconnecting': {
       const secs = snap.nextRetryAt ? Math.max(0, Math.ceil((snap.nextRetryAt - nowMs) / 1000)) : 0;
+      if (snap.lastCloseCode === TOO_MANY_REMOTES_CLOSE_CODE) {
+        return secs > 0
+          ? `Too many phones are connected to SONARA — trying again in ${secs}s`
+          : 'Too many phones are connected to SONARA — trying again…';
+      }
       return secs > 0 ? `Connection lost — trying again in ${secs}s` : 'Connection lost — trying again…';
     }
     case 'unauthorized':

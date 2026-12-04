@@ -43,7 +43,7 @@ besides Node.
 ```bash
 cd mobile
 npx eas-cli@latest login
-npx eas build -p android --profile preview
+npx eas-cli@latest build -p android --profile preview
 ```
 
 The `preview` profile in `eas.json` produces an `.apk` (not an app bundle). When the build finishes, open the link
@@ -57,8 +57,10 @@ Cleartext (non-HTTPS) traffic is enabled for the app via `expo-build-properties`
 ## Using the app
 
 - **Connect:** enter the address and the 6-digit code. The app remembers the computer, reconnects by itself
-  (waiting a little longer after each failed try), and retries at once when you reopen the app. **Forget** (top right)
-  removes the pairing.
+  (waiting a little longer after each failed try), and retries at once when you reopen the app. If the computer
+  goes to sleep without closing the connection, the app notices within about 25 seconds and reconnects. If the
+  computer no longer accepts this phone (for example after "Forget paired phones"), the app asks for a new code.
+  **Forget** (top right) removes the pairing.
 - **Play:** big Start/Stop, pause/resume, skip, current song with artwork, the next transition
   ("Smooth blend into … in 0:42"), how long the session has run, current energy, volume, DJ intensity,
   bass boost, quick EQ and the songs coming up. The small dot at the top shows the output level and turns red when
@@ -90,5 +92,6 @@ cd mobile && npx expo export --platform android
 | `src/screens/*` | Connect, Play, Mood, Sound screens. |
 | `src/components/*` | UI building blocks, header, toast, controls bound to DJ state. |
 | `test/client.test.js` | `node:test` tests with a fake WebSocket, fake fetch and fake clock. |
+| `scripts/generate-icons.mjs` | Draws the black-and-purple app icons into `assets/` (no dependencies): `node mobile/scripts/generate-icons.mjs`. `test/icons.test.js` checks them. |
 
 The protocol is documented in `../docs/ARCHITECTURE.md`, section 4.

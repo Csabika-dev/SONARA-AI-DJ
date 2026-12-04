@@ -170,6 +170,32 @@ test('saveCustomProfile produces a valid custom-<slug> profile that round-trips'
   assert.deepEqual(back.bassBoost, s.bassBoost);
   assert.equal(getProfile(p.id, [p]), p);
   assert.equal(saveCustomProfile('', s).id, 'custom-custom');
-  assert.equal(slugify('***'), 'profile');
+  assert.equal(slugify(''), 'profile');
+  assert.equal(slugify('   '), 'profile');
+  assert.match(slugify('***'), /^p-[0-9a-f]{8}$/);
+  assert.notEqual(slugify('***'), slugify('!!!'));
   assert.ok(slugify('a'.repeat(100)).length <= 40);
+});
+
+test('custom profile ids: Latin names keep readable slugs, non-Latin names never collide', () => {
+  // Existing (Latin / accented Latin) ids are unchanged.
+  assert.equal(slugify('Living Room'), 'living-room');
+  assert.equal(slugify('Nappali Erős Basszus'), 'nappali-eros-basszus');
+  const s = defaultSound();
+  const a = saveCustomProfile('Гостиная', s);
+  const b = saveCustomProfile('Спальня', s);
+  assert.notEqual(a.id, b.id, 'different Cyrillic names → different ids');
+  assert.match(a.id, /^custom-p-[0-9a-f]{8}$/);
+  assert.equal(saveCustomProfile('Гостиная', s).id, a.id, 'stable for the same name');
+  assert.notEqual(saveCustomProfile('寝室', s).id, saveCustomProfile('居間', s).id);
+  assert.notEqual(saveCustomProfile('Σπίτι', s).id, saveCustomProfile('Γραφείο', s).id);
+  // Mixed names keep their Latin part but still differ by the non-Latin part.
+  const m1 = slugify('Гостиная 2');
+  const m2 = slugify('Спальня 2');
+  assert.notEqual(m1, m2);
+  assert.match(m1, /^2-[0-9a-f]{8}$/);
+  for (const id of [a.id, b.id, m1, slugify('ж'.repeat(100) + 'x'.repeat(100))]) {
+    assert.match(id.replace(/^custom-/, ''), /^[a-z0-9]+(-[a-z0-9]+)*$/);
+    assert.ok(id.replace(/^custom-/, '').length <= 40);
+  }
 });

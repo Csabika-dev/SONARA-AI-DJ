@@ -172,7 +172,10 @@ export function createSettingsPanel({ services }) {
     } catch (err) { toast(`Couldn't sign phones out: ${err.message}`, { error: true }); }
   }
 
-  return { el, open, refresh };
+  /** Shows a pairing code the server pushed (it rotates after failed attempts or when regenerated). */
+  function setPairingCode(value) { if (value != null) setText(code, formatCode(value)); }
+
+  return { el, open, refresh, setPairingCode };
 }
 
 function block(title, ...children) {

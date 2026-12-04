@@ -65,6 +65,7 @@ export function PlayScreen({ onPickMood }) {
   const send = useCommand();
   const s = snapshot.state;
   const host = pairing?.host;
+  const token = pairing?.token;
 
   if (!s) {
     return (
@@ -112,7 +113,7 @@ export function PlayScreen({ onPickMood }) {
         {s.mood?.text ? <Text style={styles.moodText}>“{s.mood.text}”</Text> : null}
 
         <View style={styles.nowRow}>
-          <Artwork uri={resolveArtwork(track?.artwork, host)} size={96} />
+          <Artwork uri={resolveArtwork(track?.artwork, host, token)} size={96} />
           <View style={styles.nowText}>
             <Text style={styles.title} numberOfLines={2}>
               {track ? track.title || 'Unknown title' : running ? 'Getting ready…' : 'Not playing'}
@@ -185,7 +186,7 @@ export function PlayScreen({ onPickMood }) {
         {s.upcoming && s.upcoming.length ? (
           s.upcoming.map((t, i) => (
             <View key={`${i}-${t.title}`} style={styles.upRow}>
-              <Artwork uri={resolveArtwork(t.artwork, host)} size={44} />
+              <Artwork uri={resolveArtwork(t.artwork, host, token)} size={44} />
               <View style={{ flex: 1, marginLeft: space(3) }}>
                 <Text style={styles.upTitle} numberOfLines={1}>
                   {t.title || 'Unknown title'}

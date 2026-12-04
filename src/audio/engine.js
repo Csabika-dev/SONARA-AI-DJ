@@ -4,7 +4,7 @@ import {
   clamp, dbToGain, softClipCurve, saturationCurve, impulseResponse, msWidthGains,
   smoothDb, loudnessGainStep, loudnessRange, compressorParams, filterFromAmount,
   delayParams, reverbWet, widthFromAmount, bassEnhancerGains, beatPhaseError, phaseCorrectionRate,
-  towardZero,
+  towardZero, ceilingStageGains,
 } from './dsp-curves.js';
 import { GRAPHIC_BANDS, FX_NAMES, defaultSound, clampSettings, headroomDb } from './profiles.js';
 import { peakDb, rmsDb, clippedRatio, createSafetyMonitor } from './safety.js';
@@ -18,13 +18,21 @@ const CLIP_RANGE = 4;         // soft clipper handles inputs up to +12 dBFS
 const METER_INTERVAL_MS = 100;
 const SYNC_INTERVAL_MS = 50;
 const LOAD_TIMEOUT_MS = 20000;
+const LIMITER_RATIO = 20;
+// Web Audio reads Q in dB for lowpass/highpass (alpha = sin(w0) / (2·10^(Q/20))): -3.01 dB = linear 0.7071, i.e. a flat
+// Butterworth response. (0.707 *dB* would be linear 1.085, a +1.75 dB resonant bump at the cutoff.)
+const BUTTERWORTH_Q_DB = 20 * Math.log10(Math.SQRT1_2);
 const DECK_PARAM_DEFAULTS = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0 };
 
 // ---------------------------------------------------------------------------
 // Small node helpers
 // ---------------------------------------------------------------------------
 
-function biquad(ctx, type, frequency, { Q = 0.707, gain = 0 } = {}) {
+/**
+ * BiquadFilterNode helper. `Q` is in the node's own units: dB for lowpass/highpass (default: flat Butterworth),
+ * linear for peaking/bandpass/notch/allpass (pass it explicitly); shelves ignore Q.
+ */
+function biquad(ctx, type, frequency, { Q = (type === 'lowpass' || type === 'highpass') ? BUTTERWORTH_Q_DB : 0.707, gain = 0 } = {}) {
   const f = ctx.createBiquadFilter();
   f.type = type;
   f.frequency.value = frequency;
@@ -138,6 +146,7 @@ function createDeck(ctx, { mixBus, echoBus, openTap }) {
       throw codedError('UNSUPPORTED', 'This browser cannot mix a live stream (no MediaStreamAudioSourceNode)');
     }
     const nextTransport = validTransport(t);
+    cancelPendingLoad('stream attached'); // a pending element load must not seek/resolve on a stream deck
     if (stream) detachStream({ reason: 'replaced', silent: true });
     const node = ctx.createMediaStreamSource(newStream);
     element.pause();
@@ -190,21 +199,44 @@ function createDeck(ctx, { mixBus, echoBus, openTap }) {
   }
 
   // --- element transport -------------------------------------------------------
+  /**
+   * Load `url` and seek to `cue`. A newer load() (or a stream attach) on the same deck supersedes a pending one:
+   * its listeners are removed at once and its promise rejects with code 'SUPERSEDED', so a stale 'loadedmetadata'
+   * handler can never seek the new track to the old cue.
+   */
+  let pendingLoad = null; // { cancel(err) }
+
+  function cancelPendingLoad(reason) {
+    if (!pendingLoad) return;
+    const p = pendingLoad;
+    pendingLoad = null;
+    p.cancel(codedError('SUPERSEDED', `deck load superseded (${reason})`));
+  }
+
   function load(url, { cue = 0, rate = 1 } = {}) {
+    cancelPendingLoad('new load');
     if (stream) detachStream({ reason: 'load' });
     return new Promise((resolve, reject) => {
-      const cleanup = () => {
+      let settled = false;
+      const entry = {
+        cancel: (err) => { if (settle()) reject(err); },
+      };
+      const settle = () => {
+        if (settled) return false;
+        settled = true;
         clearTimeout(timer);
         element.removeEventListener('loadedmetadata', onMeta);
         element.removeEventListener('seeked', onReady);
         element.removeEventListener('error', onError);
+        if (pendingLoad === entry) pendingLoad = null;
+        return true;
       };
-      const onReady = () => { cleanup(); resolve(); };
+      const onReady = () => { if (settle()) resolve(); };
       const onError = () => {
-        cleanup();
-        reject(unplayable(`Cannot play audio (${element.error?.message || element.error?.code || 'load error'})`));
+        if (settle()) reject(unplayable(`Cannot play audio (${element.error?.message || element.error?.code || 'load error'})`));
       };
       const onMeta = () => {
+        if (settled) return;
         const target = clamp(cue || 0, 0, Number.isFinite(element.duration) ? element.duration : Infinity);
         if (target > 0) {
           element.addEventListener('seeked', onReady, { once: true });
@@ -213,7 +245,8 @@ function createDeck(ctx, { mixBus, echoBus, openTap }) {
           onReady();
         }
       };
-      const timer = setTimeout(() => { cleanup(); reject(unplayable('Timed out loading audio')); }, LOAD_TIMEOUT_MS);
+      const timer = setTimeout(() => { if (settle()) reject(unplayable('Timed out loading audio')); }, LOAD_TIMEOUT_MS);
+      pendingLoad = entry;
       element.pause();
       element.addEventListener('loadedmetadata', onMeta, { once: true });
       element.addEventListener('error', onError, { once: true });
@@ -604,20 +637,26 @@ export function createAudioEngine({
   const volume = gainNode(ctx);
   const limiter = ctx.createDynamicsCompressor();
   limiter.knee.value = 0;
-  limiter.ratio.value = 20;
+  limiter.ratio.value = LIMITER_RATIO;
   limiter.attack.value = 0.001;
   limiter.release.value = 0.1;
+  // DynamicsCompressorNode always adds makeup gain (0.57·|ceiling| dB at ratio 20, knee 0); this fixed gain
+  // cancels it so the limiter's output really sits at the ceiling. Set from the ceiling in setCeiling().
+  const limiterMakeup = gainNode(ctx);
   const safetyTrim = gainNode(ctx);
+  // Soft clipper scaled to the ceiling: clipIn maps the ceiling to curve input 1/range and clipOut maps the curve's
+  // asymptote (just under 1) back to the ceiling, so the clipper's knee and hard limit follow ceilingDb.
   const clipIn = gainNode(ctx, 1 / CLIP_RANGE);
   const clipper = ctx.createWaveShaper();
   clipper.curve = softClipCurve(4096, { knee: 0.9, range: CLIP_RANGE });
   clipper.oversample = '4x';
+  const clipOut = gainNode(ctx);
   const output = gainNode(ctx);
 
   chain(mixBus, headroom, ...graphic, ...parametric, toneBass, toneMid, toneTreble, enhancer.input);
   chain(enhancer.output, punch, fxLpf, fxHpf, width.input);
   chain(width.output, compressor);
-  chain(sends.output, loudness, volume, limiter, safetyTrim, clipIn, clipper, output, ctx.destination);
+  chain(sends.output, loudness, volume, limiter, limiterMakeup, safetyTrim, clipIn, clipper, clipOut, output, ctx.destination);
   const echo = createEchoBus(ctx, mixBus);
 
   const readLevelIn = createMeterTap(ctx, sends.output); // pre-normaliser, feeds loudness
@@ -724,7 +763,12 @@ export function createAudioEngine({
     settings = clampSettings({ ...settings, dynamics: { ...settings.dynamics, ceilingDb: db } });
     appliedCeilingDb = settings.dynamics.ceilingDb;
     smoothSet(ctx, limiter.threshold, appliedCeilingDb);
-    monitor = createSafetyMonitor({ ceilingDb: appliedCeilingDb });
+    const stage = ceilingStageGains(appliedCeilingDb, { ratio: LIMITER_RATIO, range: CLIP_RANGE });
+    smoothSet(ctx, limiterMakeup.gain, stage.makeup);
+    smoothSet(ctx, clipIn.gain, stage.clipIn);
+    smoothSet(ctx, clipOut.gain, stage.clipOut);
+    // Keep the current safety trim: it only recovers through the monitor's slow path, never via a profile switch.
+    monitor.setCeiling(appliedCeilingDb);
   }
 
   function applySettings(next) {

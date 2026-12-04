@@ -1,41 +1,30 @@
 // Browser-side analysis pipeline: download → decode → downmix/resample to 22.05 kHz mono → analysis worker.
 // Runs one job at a time (decoded audio is large); foreground requests jump ahead of the background library queue.
 
-import { isAnalysed } from './common.js';
+import { isAnalysed, withTimeout } from './common.js';
 
 const TARGET_RATE = 22050; // plenty for tempo/key/energy, and halves the work vs 44.1 kHz
 const JOB_TIMEOUT_MS = 180_000;
+const DECODE_TIMEOUT_MS = 120_000; // download + decode + downmix of one file
+export const ANALYSIS_WORKER_URL = '/web/analysis-worker.js';
+
+const defaultCreateWorker = (url) => new Worker(url, { type: 'module' });
 
 /**
- * @param {{
- *   api,
- *   workerUrl?: string | URL,
- *   createWorker?: (url) => Worker,
- *   createOfflineContext?: (channels, length, sampleRate) => OfflineAudioContext,
- *   timers?: { setTimeout, clearTimeout },
- *   jobTimeoutMs?: number,
- * }} deps
+ * Runs `analyzeTrack(samples, sampleRate)` in web/analysis-worker.js (off the main thread). The samples' buffer is
+ * transferred to the worker. A job that times out or crashes the worker terminates it; the next job starts a new one.
+ *
+ * @param {{ workerUrl?, createWorker?, timers?, jobTimeoutMs? }} [deps]
+ * @returns {{ run: (samples: Float32Array, sampleRate: number) => Promise<object>, dispose: () => void }}
  */
-export function createAnalyzer({
-  api,
-  workerUrl = '/web/analysis-worker.js',
-  createWorker = (url) => new Worker(url, { type: 'module' }),
-  createOfflineContext = (ch, len, rate) => new OfflineAudioContext(ch, len, rate),
+export function createWorkerRunner({
+  workerUrl = ANALYSIS_WORKER_URL,
+  createWorker = defaultCreateWorker,
   timers = globalThis,
   jobTimeoutMs = JOB_TIMEOUT_MS,
 } = {}) {
-  if (!api) throw new Error('createAnalyzer: api is required');
-
-  const foreground = []; // jobs: { track, resolve, reject, promise }
-  const background = [];
-  const jobsById = new Map();
-  let running = false;
   let worker = null;
   let nextMessageId = 1;
-  let disposed = false;
-  let library = null; // { total, done, failed, onProgress, resolve }
-
-  // ---- worker plumbing -------------------------------------------------------------------------
 
   function getWorker() {
     if (!worker) worker = createWorker(workerUrl);
@@ -48,8 +37,13 @@ export function createAnalyzer({
   }
 
   /** Post samples to the worker and await its single reply (or a timeout / crash). */
-  function runInWorker(samples, sampleRate) {
-    const w = getWorker();
+  function run(samples, sampleRate) {
+    let w;
+    try {
+      w = getWorker();
+    } catch (err) {
+      return Promise.reject(err);
+    }
     const id = nextMessageId++;
     return new Promise((resolve, reject) => {
       const cleanup = () => {
@@ -78,10 +72,43 @@ export function createAnalyzer({
     });
   }
 
+  return { run, dispose: killWorker };
+}
+
+/**
+ * @param {{
+ *   api,
+ *   workerUrl?: string | URL,
+ *   createWorker?: (url) => Worker,
+ *   createOfflineContext?: (channels, length, sampleRate) => OfflineAudioContext,
+ *   timers?: { setTimeout, clearTimeout },
+ *   jobTimeoutMs?: number,      // the worker step
+ *   decodeTimeoutMs?: number,   // download + decode + downmix
+ * }} deps
+ */
+export function createAnalyzer({
+  api,
+  workerUrl = ANALYSIS_WORKER_URL,
+  createWorker = defaultCreateWorker,
+  createOfflineContext = (ch, len, rate) => new OfflineAudioContext(ch, len, rate),
+  timers = globalThis,
+  jobTimeoutMs = JOB_TIMEOUT_MS,
+  decodeTimeoutMs = DECODE_TIMEOUT_MS,
+} = {}) {
+  if (!api) throw new Error('createAnalyzer: api is required');
+
+  const foreground = []; // jobs: { track, resolve, reject, promise }
+  const background = [];
+  const jobsById = new Map();
+  const runner = createWorkerRunner({ workerUrl, createWorker, timers, jobTimeoutMs });
+  let running = false;
+  let disposed = false;
+  let library = null; // { total, done, failed, onProgress, resolve }
+
   // ---- decoding ----------------------------------------------------------------------------------
 
-  async function decode(track) {
-    const res = await api.raw(`/api/track/${encodeURIComponent(track.id)}`);
+  async function decode(track, signal) {
+    const res = await api.raw(`/api/track/${encodeURIComponent(track.id)}`, { signal });
     const bytes = await res.arrayBuffer();
     if (!bytes.byteLength) throw new Error('empty audio file');
     // An OfflineAudioContext can decode without a user gesture (unlike a realtime AudioContext), and
@@ -103,9 +130,19 @@ export function createAnalyzer({
   }
 
   async function analyseNow(track) {
-    const buffer = await decode(track);
-    const samples = await toMono(buffer);
-    return runInWorker(samples, TARGET_RATE);
+    // A stalled download or decode must not hold the one-job queue forever: time it out and abort the fetch.
+    const ctrl = new AbortController();
+    const samples = await withTimeout(
+      (async () => toMono(await decode(track, ctrl.signal)))(),
+      decodeTimeoutMs,
+      () => {
+        const err = Object.assign(new Error(`download/decode of "${track.title || track.id}" timed out after ${Math.round(decodeTimeoutMs / 1000)} s`), { code: 'ANALYSIS_TIMEOUT' });
+        ctrl.abort(err);
+        return err;
+      },
+      timers,
+    );
+    return runner.run(samples, TARGET_RATE);
   }
 
   // ---- queue -----------------------------------------------------------------------------------
@@ -224,7 +261,7 @@ export function createAnalyzer({
     const err = new Error('analyzer disposed');
     for (const job of foreground.splice(0)) job.reject(err);
     jobsById.clear();
-    killWorker();
+    runner.dispose();
   }
 
   return { analyze, analyzeLibrary, cancelLibrary, progress, dispose };

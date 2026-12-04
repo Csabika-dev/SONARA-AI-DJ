@@ -12,7 +12,7 @@ export function Toast({ bottom = 90 }) {
   }, [toast, opacity]);
 
   if (!toast) return null;
-  const c = toast.tone === 'ok' ? colors.ok : colors.danger;
+  const c = toast.tone === 'ok' ? colors.ok : toast.tone === 'info' ? colors.primary : colors.danger;
   return (
     <Animated.View
       pointerEvents="none"

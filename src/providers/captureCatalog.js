@@ -5,16 +5,21 @@
 // never the mix), plays it at 2× with preservesPitch = false and records the capture. Playing 2× without pitch
 // correction is plain time compression (x_rec(t) = x(2t)), so recorded sample n is the track at 2n / recordRate:
 // the recording IS the original track sampled at recordRate / 2. `analyze(samples, recordRate / 2)` therefore
-// returns the real BPM, key and structure in half the listening time. (CONTRACTS §6 says `2 * recordRate`; that
-// would report 4× the BPM and a quarter of the duration, see the test "analysed on the track timeline".)
+// returns the real BPM, key and structure in half the listening time. CONTRACTS §6 specifies exactly this
+// (`recordRate / 2`); `2 * recordRate` would report 4× the BPM and a quarter of the duration, see the test
+// "analysed on the track timeline". The 2× rate is only trusted once the deck reports it (rate 2, preservesPitch
+// false); a rate the tab drops mid-window (`rate_reset`) restarts that window.
 //
 // Full pass when the live track leaves enough time (duration / 2 + 20 s); otherwise a partial pass (first 60 s +
-// last 60 s) whose structure is marked `partial`. An ad interrupting a recording restarts that part. Full analyses
-// are cached on the server under `yt-<videoId>`. The video stays loaded on the deck, so the performer's `load` only
-// has to cue it.
+// last 60 s) whose structure is marked `partial`. An ad or a SONARA pause interrupting a recording restarts that
+// part, so a recording never has a gap. Full analyses are cached on the server under `yt-<videoId>`. The video
+// stays loaded on the deck, so the performer's `load` only has to cue it. The analysis runs in
+// web/analysis-worker.js when the page can start workers (the live deck keeps playing meanwhile).
 
 import { createYouTubeCatalog } from './youtubeCatalog.js';
 import { unplayable, mergeAnalysis } from './common.js';
+import { createWorkerRunner } from './analyzerClient.js';
+import { describeCaptureError, setupError } from './capturePerformer.js';
 
 const DEFAULTS = Object.freeze({
   partialSeconds: 60, // each window of a partial pass, in track seconds
@@ -25,13 +30,24 @@ const DEFAULTS = Object.freeze({
   loadTimeoutMs: 20000,
   endGuardSeconds: 1, // the deck agent pauses just before the end of a video
   minWindowSeconds: 8, // shorter recordings can't give a tempo
+  rateTimeoutMs: 3000, // the deck must report the 2× rate (pitch correction off) within this
 });
 
 const SILENCE_PEAK = 1e-4;
+const PRELISTEN_RATE = 2;
 const TRACK_LOAD_ERRORS = new Set(['UNAVAILABLE', 'LOAD_TIMEOUT', 'PLAYBACK_ERROR', 'UNEXPECTED_VIDEO', 'BAD_REQUEST']);
 const TRACK_EVENTS = new Set(['unavailable', 'playback_error', 'load_timeout', 'unexpected_video']);
-/** Errors after which the track is still playable, only not measured: keep the genre estimates. */
-const ANALYSIS_ERRORS = new Set(['AD_INTERRUPTED', 'NO_AUDIO', 'NOT_STARTED', 'ANALYSIS_FAILED', 'TOO_SHORT', 'AD_TIMEOUT']);
+/**
+ * Errors after which the track is still playable, only not measured: keep the genre estimates. Includes recorder
+ * failures (RECORDER_UNAVAILABLE, RECORD_TIMEOUT) and a deck that would not start or keep playing the pre-listen
+ * (PLAY_FAILED, PAUSED_EXTERNALLY, ENDED): the real playback reports its own problems if there are any.
+ */
+const ANALYSIS_ERRORS = new Set([
+  'AD_INTERRUPTED', 'NO_AUDIO', 'NOT_STARTED', 'ANALYSIS_FAILED', 'TOO_SHORT', 'AD_TIMEOUT', 'RATE_UNVERIFIED',
+  'RECORDER_UNAVAILABLE', 'RECORD_TIMEOUT', 'ENDED', 'PLAY_FAILED', 'PAUSED_EXTERNALLY',
+]);
+const CANCELLED_CODES = new Set(['ABORTED', 'SUPERSEDED', 'SUPERSEDED_LOAD', 'DISPOSED']);
+const PAUSED = Symbol('paused');
 
 /**
  * @param {{
@@ -108,7 +124,13 @@ export function createCaptureCatalog({
 
   async function prelisten(base) {
     const videoId = base.videoId;
-    const claim = performer.claimPrelisten(performer.idleDeck());
+    let claim;
+    try {
+      claim = performer.claimPrelisten(performer.idleDeck());
+    } catch (err) {
+      // DECK_BUSY: both decks are in use right now. Not the track's fault: the session holds and retries.
+      throw setupError(err, err?.code === 'DECK_BUSY' ? 'Both decks are busy: measuring the next track as soon as one is free.' : undefined);
+    }
     const { deck, signal } = claim;
     const guard = createGuard(deck, signal);
     let muted = false;
@@ -133,7 +155,7 @@ export function createCaptureCatalog({
         : [{ start: 0, end: O.partialSeconds }, { start: duration - O.partialSeconds, end: duration }];
       log('info', `Pre-listening "${base.title || videoId}" on deck ${deck} (${full ? 'full' : 'partial'} pass, ${Math.round(windows.reduce((s, w) => s + w.end - w.start, 0) / 2)} s)`);
 
-      await guard.race(bridge.setRate(deck, 2, { preservesPitch: false }));
+      await guard.race(bridge.setRate(deck, PRELISTEN_RATE, { preservesPitch: false }));
       const parts = [];
       for (const w of windows) {
         progress = { ...progress, phase: 'recording', window: w };
@@ -167,13 +189,15 @@ export function createCaptureCatalog({
       }
       return finish(base, analysis, !full);
     } catch (err) {
-      if (signal.aborted || err.code === 'ABORTED') throw codeError('ABORTED', `Pre-listen of "${base.title || videoId}" was cancelled`);
-      if (err.code === 'UNPLAYABLE') throw err;
-      if (ANALYSIS_ERRORS.has(err.code)) {
+      if (signal.aborted || CANCELLED_CODES.has(err?.code)) throw codeError('ABORTED', `Pre-listen of "${base.title || videoId}" was cancelled`);
+      if (err?.code === 'UNPLAYABLE') throw err;
+      if (ANALYSIS_ERRORS.has(err?.code)) {
         log('warn', `Could not measure "${base.title || videoId}" (${err.message}); using genre estimates`);
         return base;
       }
-      throw err; // the decks are not usable (extension, pairing, capture): the session reports it
+      // The decks are not usable (extension, pairing, capture, autoplay policy, player): not the track's fault.
+      // setup: true makes the session show the message and retry instead of marking the track unplayable.
+      throw setupError(err, describeCaptureError(err?.code, deck) || undefined);
     } finally {
       guard.dispose();
       if (!signal.aborted) {
@@ -192,48 +216,101 @@ export function createCaptureCatalog({
     await run(bridge.setRate(deck, 1, { preservesPitch: true }));
   }
 
-  /** Record one window [start, end) of the track (track seconds), restarting it when an ad interrupts. */
+  /**
+   * Record one window [start, end) of the track (track seconds). An ad or a 2× rate the tab did not keep restarts
+   * the window (up to maxRestarts times); a SONARA pause restarts it after the resume without counting.
+   */
   async function recordWindow(deck, w, duration, guard) {
     const end = Math.min(w.end, duration - O.endGuardSeconds);
-    for (let attempt = 0; attempt <= O.maxRestarts; attempt++) {
-      if (bridge.getState(deck)?.ad) {
-        log('info', `Ad on deck ${deck}: waiting before pre-listening`);
-        await guard.race(waitFor(deck, (s) => !s.ad, O.adTimeoutMs, 'AD_TIMEOUT'));
+    let restarts = 0;
+    for (;;) {
+      if (performer.isPaused?.()) await guard.race(waitResumed());
+      const gate = pauseGate();
+      let outcome;
+      try {
+        outcome = await recordAttempt(deck, w, end, guard, gate);
+      } finally {
+        gate.dispose();
       }
-      if (Math.abs(bridge.position(deck) - w.start) > 0.5) await guard.race(bridge.seek(deck, w.start));
-      await guard.race(bridge.play(deck));
-      const started = await guard.race(
-        waitFor(deck, (s) => (s.ad ? 'ad' : s.playing ? 'playing' : null), O.startTimeoutMs, 'NOT_STARTED'),
-      );
-      if (started === 'ad') {
-        log('info', `Ad on deck ${deck} before the pre-listen started; restarting`);
+      if (outcome.samples) return outcome;
+      const why = outcome.interrupted;
+      if (why === 'pause') {
+        log('info', `SONARA was paused during the pre-listen on deck ${deck}; recording this part again after the resume`);
         continue;
       }
-      const start = bridge.position(deck);
-      const span = end - start;
-      if (span < O.minWindowSeconds) throw codeError('TOO_SHORT', `only ${span.toFixed(1)} s left to record`);
-      const outcome = await recordUntilAd(deck, span / 2, guard);
-      if (outcome.interrupted) {
-        log('info', `Ad interrupted the pre-listen on deck ${deck}; restarting this part`);
-        continue;
+      log('info', why === 'rate'
+        ? `Deck ${deck} did not keep the ${PRELISTEN_RATE}× pre-listen rate; restarting this part`
+        : `Ad interrupted the pre-listen on deck ${deck}; restarting this part`);
+      if (++restarts > O.maxRestarts) {
+        throw why === 'rate'
+          ? codeError('RATE_UNVERIFIED', `deck ${deck} did not hold the ${PRELISTEN_RATE}× rate (${O.maxRestarts + 1} tries)`)
+          : codeError('AD_INTERRUPTED', `ads interrupted the pre-listen ${O.maxRestarts + 1} times`);
       }
-      const { samples, sampleRate } = outcome;
-      if (!samples || !samples.length || peakOf(samples) < SILENCE_PEAK) {
-        throw codeError('NO_AUDIO', `deck ${deck} recorded silence (is the tab muted?)`);
-      }
-      return { samples, sampleRate, start };
     }
-    throw codeError('AD_INTERRUPTED', `ads interrupted the pre-listen ${O.maxRestarts + 1} times`);
   }
 
-  /** deck.record() raced against an ad on the deck. Resolves { samples, sampleRate } or { interrupted: 'ad' }. */
-  function recordUntilAd(deck, seconds, guard) {
+  /** One try at a window. Resolves { samples, sampleRate, start } or { interrupted: 'ad' | 'rate' | 'pause' }. */
+  async function recordAttempt(deck, w, end, guard, gate) {
+    // Every step also ends when SONARA pauses (the performer pauses the tab): nothing runs on after that.
+    const step = (p) => guard.race(Promise.race([Promise.resolve(p), gate.promise]));
+    const paused = { interrupted: 'pause' };
+    if (bridge.getState(deck)?.ad) {
+      log('info', `Ad on deck ${deck}: waiting before pre-listening`);
+      if ((await step(waitFor(deck, (s) => !s.ad, O.adTimeoutMs, 'AD_TIMEOUT'))) === PAUSED) return paused;
+    }
+    if (Math.abs(bridge.position(deck) - w.start) > 0.5) {
+      if ((await step(bridge.seek(deck, w.start))) === PAUSED) return paused;
+    }
+    if ((await step(bridge.play(deck))) === PAUSED) return paused;
+    const started = await step(waitFor(deck, (s) => (s.ad ? 'ad' : s.playing ? 'playing' : null), O.startTimeoutMs, 'NOT_STARTED'));
+    if (started === PAUSED) return paused;
+    if (started === 'ad') return { interrupted: 'ad' };
+    // The analysis assumes exactly 2× without pitch correction: only record once the deck reports it.
+    const rate = await step(ensurePrelistenRate(deck));
+    if (rate === PAUSED) return paused;
+    if (!rate) return { interrupted: 'rate' };
+    const start = bridge.position(deck);
+    const span = end - start;
+    if (span < O.minWindowSeconds) throw codeError('TOO_SHORT', `only ${span.toFixed(1)} s left to record`);
+    const outcome = await recordUntilInterrupted(deck, span / 2, guard, gate);
+    if (outcome.interrupted) return outcome;
+    const { samples, sampleRate } = outcome;
+    if (!samples || !samples.length || peakOf(samples) < SILENCE_PEAK) {
+      throw codeError('NO_AUDIO', `deck ${deck} recorded silence (is the tab muted?)`);
+    }
+    return { samples, sampleRate, start };
+  }
+
+  /** True once the deck reports the pre-listen rate (re-sent once if it doesn't); false when it never does. */
+  async function ensurePrelistenRate(deck) {
+    if (isPrelistenRate(bridge.getState(deck))) return true;
+    await bridge.setRate(deck, PRELISTEN_RATE, { preservesPitch: false }).catch(() => {});
+    try {
+      await waitFor(deck, isPrelistenRate, O.rateTimeoutMs, 'RATE_UNVERIFIED');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * deck.record() raced against an ad on the deck, the tab dropping the 2× rate (a report, or the agent's
+   * `rate_reset`) and a SONARA pause. Resolves { samples, sampleRate } or { interrupted: 'ad' | 'rate' | 'pause' }.
+   */
+  function recordUntilInterrupted(deck, seconds, guard, gate) {
+    if (performer.isPaused?.()) return Promise.resolve({ interrupted: 'pause' });
     const ctrl = new AbortController();
-    let off = null;
-    const ad = new Promise((resolve) => {
-      off = bridge.on('deckState', (s) => {
-        if (s?.deck === deck && s.ad) resolve({ interrupted: 'ad' });
-      });
+    const offs = [];
+    const interrupted = new Promise((resolve) => {
+      offs.push(bridge.on('deckState', (s) => {
+        if (s?.deck !== deck) return;
+        if (s.ad) resolve({ interrupted: 'ad' });
+        else if (s.playing && !isPrelistenRate(s)) resolve({ interrupted: 'rate' });
+      }));
+      offs.push(bridge.on('deckError', (e) => {
+        if (e?.deck === deck && e.code === 'rate_reset') resolve({ interrupted: 'rate' });
+      }));
+      gate.promise.then(() => resolve({ interrupted: 'pause' }));
     });
     const recording = Promise.resolve()
       .then(() => engine.decks[deck].record({ seconds, signal: ctrl.signal }))
@@ -243,10 +320,33 @@ export function createCaptureCatalog({
         if (!(sampleRate > 0)) throw codeError('NO_AUDIO', 'unknown recording sample rate');
         return { samples, sampleRate };
       });
-    return guard.race(Promise.race([recording, ad])).finally(() => {
-      off?.();
-      ctrl.abort(); // stop the recorder when the ad (or an error) won
+    return guard.race(Promise.race([recording, interrupted])).finally(() => {
+      offs.forEach((off) => off?.());
+      ctrl.abort(); // stop the recorder when an interruption (or an error) won
       recording.catch(() => {});
+    });
+  }
+
+  /** Resolves (with PAUSED) when SONARA pauses while it is pending; `dispose()` stops listening. */
+  function pauseGate() {
+    let off = null;
+    const promise = new Promise((resolve) => {
+      off = performer.onPause?.((paused) => {
+        if (paused) resolve(PAUSED);
+      });
+    });
+    return { promise, dispose: () => off?.() };
+  }
+
+  /** Resolves once SONARA is no longer paused. */
+  function waitResumed() {
+    if (!performer.isPaused?.()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const off = performer.onPause((paused) => {
+        if (paused) return;
+        off?.();
+        resolve();
+      });
     });
   }
 
@@ -352,10 +452,52 @@ export function cacheId(videoId) {
   return `yt-${videoId}`;
 }
 
-async function defaultAnalyze(samples, sampleRate) {
+let workerRunner = null;
+
+/**
+ * analyzeTrack off the main thread (web/analysis-worker.js) where the page can start module workers; a full-track
+ * analysis takes about a second, which would otherwise stall the UI, bridge messages and the mix timers while the
+ * live deck plays. Falls back to the main thread where there are no workers (Node, tests) or one can't be created.
+ */
+export async function defaultAnalyze(samples, sampleRate, { createWorker } = {}) {
+  if (typeof createWorker === 'function' || typeof globalThis.Worker === 'function') {
+    let runner = workerRunner;
+    if (createWorker) runner = createWorkerRunner({ createWorker });
+    else if (!runner) runner = workerRunner = createWorkerRunner();
+    let worker = null;
+    try {
+      worker = runner.run(samples, sampleRate);
+    } catch {
+      worker = null;
+    }
+    if (worker) {
+      try {
+        return await worker;
+      } catch (err) {
+        // A worker that could not start leaves the samples here: analyse on the main thread instead.
+        if (!isDetached(samples)) return mainThreadAnalyze(samples, sampleRate);
+        throw err;
+      }
+    }
+  }
+  return mainThreadAnalyze(samples, sampleRate);
+}
+
+async function mainThreadAnalyze(samples, sampleRate) {
   const { analyzeTrack } = await import('../analysis/index.js');
   return analyzeTrack(samples, sampleRate);
 }
+
+/** True when the samples' buffer was transferred away (to a worker). */
+function isDetached(samples) {
+  try {
+    return samples.buffer.byteLength === 0 && samples.length === 0;
+  } catch {
+    return true;
+  }
+}
+
+const isPrelistenRate = (s) => !!s && Math.abs(Number(s.rate) - PRELISTEN_RATE) < 0.01 && s.preservesPitch === false;
 
 function codeError(code, message) {
   return Object.assign(new Error(message), { code });

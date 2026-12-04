@@ -13,6 +13,8 @@ import {
   CommandError,
   describeConnection,
   formatTime,
+  isLongCommand,
+  LONG_ACK_TIMEOUT_MS,
 } from '../src/client.js';
 
 // ---------------------------------------------------------------------------
@@ -73,9 +75,9 @@ function fakeWebSocketClass() {
     serverSend(obj) {
       this.onmessage && this.onmessage({ data: JSON.stringify(obj) });
     }
-    serverClose(code = 1006) {
+    serverClose(code = 1006, reason = '') {
       this.closed = true;
-      this.onclose && this.onclose({ code });
+      this.onclose && this.onclose({ code, reason });
     }
     lastSent() {
       return this.sent[this.sent.length - 1];
@@ -117,6 +119,8 @@ function setup(opts = {}) {
     random: () => 0.5, // no jitter, deterministic ids
     ackTimeoutMs: 1000,
     backoff: { minMs: 500, maxMs: 8000, factor: 2, jitter: 0 },
+    // Never touch the real network: by default the token check finds the computer unreachable.
+    fetch: fakeFetch(() => Promise.reject(new TypeError('Network request failed'))),
     ...opts,
   });
   return { clock, WS, client };
@@ -152,6 +156,21 @@ describe('addresses', () => {
     assert.equal(resolveArtwork('', 'h'), null);
     assert.equal(resolveArtwork(null, 'h'), null);
     assert.equal(resolveArtwork('/api/artwork/x', null), null);
+  });
+
+  test('resolveArtwork adds the phone token to server /api/ URLs', () => {
+    const h = '10.0.0.5:4870';
+    assert.equal(resolveArtwork('/api/artwork/abc', h, 'p/t+1'), 'http://10.0.0.5:4870/api/artwork/abc?token=p%2Ft%2B1');
+    // A token already in the URL (e.g. the desktop's own) is replaced by the phone's.
+    assert.equal(resolveArtwork('/api/artwork/abc?token=HOST&s=1', h, 'ph'), 'http://10.0.0.5:4870/api/artwork/abc?s=1&token=ph');
+    // Absolute URL on the paired computer: same treatment.
+    assert.equal(resolveArtwork('http://10.0.0.5:4870/api/artwork/abc', h, 'ph'), 'http://10.0.0.5:4870/api/artwork/abc?token=ph');
+    // Other hosts never get our token.
+    assert.equal(resolveArtwork('https://i.ytimg.com/vi/a/hq.jpg?x=1', h, 'ph'), 'https://i.ytimg.com/vi/a/hq.jpg?x=1');
+    assert.equal(resolveArtwork('http://10.0.0.50:4870/api/artwork/abc', h, 'ph'), 'http://10.0.0.50:4870/api/artwork/abc');
+    // Non-API server paths and calls without a token are left alone.
+    assert.equal(resolveArtwork('/covers/a.jpg', h, 'ph'), 'http://10.0.0.5:4870/covers/a.jpg');
+    assert.equal(resolveArtwork('/api/artwork/abc', h), 'http://10.0.0.5:4870/api/artwork/abc');
   });
 });
 
@@ -253,12 +272,52 @@ describe('remote client', () => {
     const { WS, client, clock } = setup();
     client.connect('h', 't');
     WS.instances[0].serverOpen();
-    const p = client.send('skip');
+    const p = client.send('pause');
     clock.advance(999);
     assert.equal(client.pendingCount(), 1);
     clock.advance(1);
-    await assert.rejects(p, (e) => e.kind === 'timeout' && e.cmd === 'skip');
+    await assert.rejects(p, (e) => e.kind === 'timeout' && e.cmd === 'pause' && e.message === 'The DJ did not answer in time.');
     assert.equal(client.pendingCount(), 0);
+  });
+
+  test('slow start/setMood/skip acks within the long timeout resolve', async () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 0 });
+    client.connect('h', 't');
+    const ws = WS.instances[0];
+    ws.serverOpen();
+    for (const cmd of ['start', 'setMood', 'skip']) {
+      const p = client.send(cmd, { mood: 'focus' });
+      const id = ws.lastSent().id;
+      clock.advance(30000); // planning + loading the first track
+      assert.equal(client.pendingCount(), 1, `${cmd} still pending`);
+      ws.serverSend({ type: 'ack', id, ok: true });
+      assert.equal((await p).ok, true);
+    }
+  });
+
+  test('a long command times out at LONG_ACK_TIMEOUT_MS with a "still working" error', async () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 0 });
+    client.connect('h', 't');
+    WS.instances[0].serverOpen();
+    const p = client.send('start');
+    clock.advance(LONG_ACK_TIMEOUT_MS - 1);
+    assert.equal(client.pendingCount(), 1);
+    clock.advance(1);
+    await assert.rejects(p, (e) => e.kind === 'timeout' && e.cmd === 'start' && /still working/.test(e.message));
+    assert.ok(LONG_ACK_TIMEOUT_MS < 60000, 'below the hub pending TTL');
+    assert.equal(isLongCommand('start') && isLongCommand('setMood') && isLongCommand('skip'), true);
+    assert.equal(isLongCommand('pause'), false);
+  });
+
+  test('send accepts a per-call timeout', async () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 0 });
+    client.connect('h', 't');
+    WS.instances[0].serverOpen();
+    const p = client.send('pause', {}, { timeoutMs: 3000 });
+    clock.advance(2999);
+    assert.equal(client.pendingCount(), 1);
+    clock.advance(1);
+    await assert.rejects(p, (e) => e.kind === 'timeout');
   });
 
   test('send fails fast when offline or host is not connected', async () => {
@@ -335,6 +394,158 @@ describe('remote client', () => {
     assert.equal(client.getSnapshot().status, 'unauthorized');
     clock.advance(60000);
     assert.equal(WS.instances.length, 1);
+  });
+
+  test('token rejected during the handshake (401 -> close 1006): token check reports unauthorized', async () => {
+    const f = fakeFetch((url) => jsonResponse(url.includes('/api/') ? 401 : 200, { error: 'Missing or invalid token' }));
+    const { WS, client, clock } = setup({ fetch: f });
+    client.connect('192.168.1.20', 'old-token');
+    WS.instances[0].serverClose(1006); // closed before onopen
+    assert.equal(client.getSnapshot().status, 'reconnecting');
+    assert.equal(f.calls.length, 1);
+    assert.match(f.calls[0].url, /^http:\/\/192\.168\.1\.20:4870\/api\//);
+    assert.equal(f.calls[0].init.headers.Authorization, 'Bearer old-token');
+    await tick();
+    assert.equal(client.getSnapshot().status, 'unauthorized');
+    assert.equal(describeConnection(client.getSnapshot()), 'This phone is no longer paired. Enter a new code.');
+    clock.advance(60000);
+    assert.equal(WS.instances.length, 1, 'no more retries');
+    assert.equal(clock.count(), 0);
+  });
+
+  test('handshake failure with a valid token or unreachable computer keeps retrying', async () => {
+    for (const handler of [() => jsonResponse(404, { error: 'Not analysed yet' }), () => Promise.reject(new TypeError('Network request failed'))]) {
+      const f = fakeFetch(handler);
+      const { WS, client, clock } = setup({ fetch: f });
+      client.connect('h', 't');
+      WS.instances[0].serverClose(1006);
+      await tick();
+      assert.equal(client.getSnapshot().status, 'reconnecting');
+      clock.advance(500);
+      assert.equal(WS.instances.length, 2);
+      WS.instances[1].serverClose(1006);
+      await tick();
+      assert.equal(f.calls.length, 2, 'one token check per failed handshake');
+      assert.equal(client.getSnapshot().status, 'reconnecting');
+      client.disconnect();
+    }
+  });
+
+  test('a drop after a successful open does not check the token', async () => {
+    const f = fakeFetch(() => jsonResponse(401, {}));
+    const { WS, client } = setup({ fetch: f });
+    client.connect('h', 't');
+    WS.instances[0].serverOpen();
+    WS.instances[0].serverClose(1006);
+    await tick();
+    assert.equal(f.calls.length, 0);
+    assert.equal(client.getSnapshot().status, 'reconnecting');
+  });
+
+  test('a 401 in the close reason (OkHttp handshake error) means unauthorized', () => {
+    const { WS, client, clock } = setup();
+    client.connect('h', 't');
+    WS.instances[0].serverClose(1006, "Expected HTTP 101 response but was '401 Unauthorized'");
+    assert.equal(client.getSnapshot().status, 'unauthorized');
+    clock.advance(60000);
+    assert.equal(WS.instances.length, 1);
+  });
+
+  test('a stale token check result is ignored after re-pairing', async () => {
+    let answer;
+    const f = fakeFetch(() => new Promise((r) => (answer = r)));
+    const { WS, client } = setup({ fetch: f });
+    client.connect('h', 'old');
+    WS.instances[0].serverClose(1006);
+    client.connect('h', 'new'); // user paired again meanwhile
+    answer(jsonResponse(401, {}));
+    await tick();
+    assert.equal(client.getSnapshot().status, 'connecting');
+  });
+
+  test('1008 "too many remotes" is retryable, not unauthorized', () => {
+    const { WS, client, clock } = setup();
+    client.connect('h', 't');
+    WS.instances[0].serverOpen();
+    WS.instances[0].serverClose(1008, 'Too many remotes connected');
+    const snap = client.getSnapshot();
+    assert.equal(snap.status, 'reconnecting');
+    assert.equal(snap.lastCloseCode, 1008);
+    assert.match(describeConnection(snap, clock.now()), /Too many phones/);
+    clock.advance(500);
+    assert.equal(WS.instances.length, 2);
+  });
+
+  test('liveness: a quiet link is probed and kept when the server answers', () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 20000, probeTimeoutMs: 5000 });
+    client.connect('h', 't');
+    const ws = WS.instances[0];
+    ws.serverOpen();
+    clock.advance(19999);
+    assert.equal(ws.sent.length, 0);
+    clock.advance(1);
+    const probe = ws.lastSent();
+    assert.equal(probe.type, 'command');
+    assert.equal(probe.cmd, ''); // the hub answers this itself ("Invalid command"); it never reaches the host
+    ws.serverSend({ type: 'ack', id: probe.id, ok: false, error: 'Invalid command' });
+    clock.advance(5000);
+    assert.equal(client.getSnapshot().status, 'connected');
+    assert.equal(WS.instances.length, 1);
+  });
+
+  test('liveness: state traffic keeps the link alive without probes', () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 20000, probeTimeoutMs: 5000 });
+    client.connect('h', 't');
+    const ws = WS.instances[0];
+    ws.serverOpen();
+    for (let i = 0; i < 60; i++) {
+      clock.advance(1000);
+      ws.serverSend({ type: 'state', state: { running: true } });
+    }
+    assert.equal(ws.sent.length, 0);
+  });
+
+  test('liveness: a half-open socket is dropped and the client reconnects', async () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 20000, probeTimeoutMs: 5000 });
+    client.connect('h', 't');
+    const ws = WS.instances[0];
+    ws.serverOpen();
+    ws.serverSend({ type: 'state', state: { running: true } });
+    clock.advance(20000 + 4999);
+    assert.equal(client.getSnapshot().status, 'connected');
+    const p = client.send('start'); // long command still pending when the link is found dead
+    clock.advance(1); // probe unanswered
+    await assert.rejects(p, (e) => e.kind === 'disconnected');
+    assert.equal(client.getSnapshot().status, 'reconnecting');
+    assert.equal(ws.closed, true);
+    assert.equal(client.getSnapshot().state.running, true, 'last state kept for display');
+    clock.advance(500);
+    assert.equal(WS.instances.length, 2);
+  });
+
+  test('liveness: an ack timeout probes the link at once', () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 20000, probeTimeoutMs: 2000 });
+    client.connect('h', 't');
+    const ws = WS.instances[0];
+    ws.serverOpen();
+    client.send('pause').catch(() => {});
+    clock.advance(1000); // ack timeout (1 s in tests)
+    assert.equal(ws.lastSent().cmd, '');
+    clock.advance(2000);
+    assert.equal(client.getSnapshot().status, 'reconnecting');
+  });
+
+  test('retryNow probes a socket that still looks connected (app back in the foreground)', () => {
+    const { WS, client, clock } = setup({ idleProbeMs: 20000, probeTimeoutMs: 3000 });
+    client.connect('h', 't');
+    const ws = WS.instances[0];
+    ws.serverOpen();
+    client.retryNow();
+    assert.equal(ws.lastSent().cmd, '');
+    clock.advance(3000);
+    assert.equal(client.getSnapshot().status, 'reconnecting');
+    client.retryNow(); // no socket now: reconnects at once
+    assert.equal(WS.instances.length, 2);
   });
 
   test('disconnect stops retries and closes the socket', () => {

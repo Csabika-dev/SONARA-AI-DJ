@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createCaptureCatalog, shiftAnalysis, combinePartial, cacheId } from '../src/providers/captureCatalog.js';
+import { createCaptureCatalog, shiftAnalysis, combinePartial, cacheId, defaultAnalyze } from '../src/providers/captureCatalog.js';
 import { createCapturePerformer } from '../src/providers/capturePerformer.js';
+import { isSetupError } from '../src/engine/session.js';
 import {
   createFakeClock, flush, createFakeBridge, createCaptureEngine, createFakeAnalyzer, createFakeApi, run, settle,
 } from './providers-capture-fakes.js';
@@ -189,6 +190,127 @@ test('silence or a failed analysis falls back to genre estimates (track stays pl
   assert.ok(!r2.error);
   assert.equal(r2.value.estimated, true);
   assert.equal(ctx2.api.calls.filter((c) => c[0] === 'put').length, 0);
+});
+
+test('recorder failures fall back to genre estimates instead of rejecting the track', async () => {
+  for (const code of ['RECORDER_UNAVAILABLE', 'RECORD_TIMEOUT']) {
+    const ctx = setup();
+    ctx.engine.decks.B.record = () => Promise.reject(Object.assign(new Error(code.toLowerCase()), { code }));
+    await playLive(ctx);
+    const r = await settle(ctx.clock, ctx.catalog.prepare(ytTrack(NEXT)));
+    assert.ok(!r.error, `${code}: ${r.error?.message}`);
+    assert.equal(r.value.estimated, true);
+    assert.equal(ctx.api.calls.filter((c) => c[0] === 'put').length, 0);
+  }
+});
+
+test('deck-level failures (autoplay blocked, player missing, deck busy) are setup errors, never the track', async () => {
+  const ctx = setup();
+  await playLive(ctx);
+  ctx.bridge.failPlay = 'AUTOPLAY_BLOCKED';
+  const r = await settle(ctx.clock, ctx.catalog.prepare(ytTrack(NEXT)));
+  assert.equal(r.error.code, 'AUTOPLAY_BLOCKED');
+  assert.ok(isSetupError(r.error), 'the session holds instead of marking the track unplayable');
+  assert.match(r.error.message, /Chrome blocked playback on Deck B/);
+  ctx.bridge.failPlay = null;
+
+  ctx.bridge.load = () => Promise.reject(Object.assign(new Error('no player'), { code: 'PLAYER_NOT_FOUND' }));
+  const r2 = await settle(ctx.clock, ctx.catalog.prepare(ytTrack('PPPPPPPPPPP')));
+  assert.equal(r2.error.code, 'PLAYER_NOT_FOUND');
+  assert.ok(isSetupError(r2.error));
+
+  ctx.performer.claimPrelisten = () => {
+    throw Object.assign(new Error('Deck B is playing'), { code: 'DECK_BUSY' });
+  };
+  const r3 = await settle(ctx.clock, ctx.catalog.prepare(ytTrack('RRRRRRRRRRR')));
+  assert.equal(r3.error.code, 'DECK_BUSY');
+  assert.ok(isSetupError(r3.error));
+
+  const ctx2 = setup();
+  await playLive(ctx2);
+  ctx2.bridge.failPlay = 'PLAY_FAILED';
+  const r4 = await settle(ctx2.clock, ctx2.catalog.prepare(ytTrack(NEXT)));
+  assert.ok(!r4.error, 'a pre-listen that would not start keeps the track (estimates)');
+  assert.equal(r4.value.estimated, true);
+});
+
+test('pausing SONARA during a pre-listen pauses the 2x tab and records the window again after the resume', async () => {
+  const ctx = setup();
+  await playLive(ctx);
+  const p = ctx.catalog.prepare(ytTrack(NEXT));
+  await run(ctx.clock, 20000);
+  assert.equal(ctx.engine.recordings.length, 1);
+  ctx.performer.pause();
+  await run(ctx.clock, 20000);
+  assert.equal(ctx.engine.recordings[0].aborted, true, 'the recording with a gap is thrown away');
+  assert.equal(ctx.bridge.getState('B').playing, false, 'the pre-listening tab is paused too');
+  assert.equal(ctx.engine.recordings.length, 1, 'nothing recorded while paused');
+  ctx.performer.resume();
+  const r = await settle(ctx.clock, p);
+  assert.ok(!r.error, r.error?.stack);
+  assert.equal(ctx.engine.recordings.length, 2);
+  const rec = ctx.engine.recordings[1];
+  assert.equal(rec.aborted, false);
+  assert.ok(Math.abs(rec.seconds - (240 - 1) / 2) < 0.2, 'the whole window again, from the start');
+  assert.ok(ctx.bridge.callsOf('seek').some((c) => c[1] === 'B' && c[2] === 0), 'rewound to the window start');
+  assert.equal(r.value.estimated, false);
+  assert.ok(ctx.api.store.has(cacheId(NEXT)));
+});
+
+test('the 2x rate must be confirmed: a dropped rate restarts the window, a rate never held gives estimates (not cached)', async () => {
+  const ctx = setup();
+  await playLive(ctx);
+  const p = ctx.catalog.prepare(ytTrack(NEXT));
+  await run(ctx.clock, 10000);
+  assert.equal(ctx.engine.recordings.length, 1);
+  ctx.bridge.deckError('B', 'rate_reset', { fatal: false });
+  await run(ctx.clock, 500);
+  assert.equal(ctx.engine.recordings[0].aborted, true, 'rate_reset interrupts the recording');
+  const r = await settle(ctx.clock, p);
+  assert.ok(!r.error, r.error?.stack);
+  assert.equal(ctx.engine.recordings.length, 2);
+  assert.equal(r.value.estimated, false);
+
+  // A tab that keeps playing at 1x (YouTube resets the rate and it never sticks).
+  const ctx2 = setup();
+  await playLive(ctx2);
+  const setRate = ctx2.bridge.setRate;
+  ctx2.bridge.setRate = (deck, rate, opts) => (deck === 'B' && rate === 2 ? setRate(deck, 1, opts) : setRate(deck, rate, opts));
+  const r2 = await settle(ctx2.clock, ctx2.catalog.prepare(ytTrack(NEXT)));
+  assert.ok(!r2.error, r2.error?.stack);
+  assert.equal(r2.value.estimated, true, 'falls back to the genre estimates');
+  assert.equal(ctx2.engine.recordings.length, 0, 'never recorded at the wrong rate');
+  assert.equal(ctx2.api.calls.filter((c) => c[0] === 'put').length, 0, 'nothing cached');
+  assert.ok(ctx2.logs.some(([l, m]) => l === 'warn' && /rate/.test(m)));
+});
+
+test('defaultAnalyze runs analyzeTrack in the analysis worker when workers exist', async () => {
+  const posted = [];
+  const createWorker = (url) => {
+    const listeners = { message: new Set(), error: new Set() };
+    return {
+      url,
+      addEventListener: (t, fn) => listeners[t].add(fn),
+      removeEventListener: (t, fn) => listeners[t].delete(fn),
+      postMessage(msg, transfer) {
+        posted.push({ url, msg, transfer });
+        setImmediate(() => listeners.message.forEach((fn) => fn({ data: { id: msg.id, ok: true, result: { bpm: 99 } } })));
+      },
+      terminate() {},
+    };
+  };
+  const samples = new Float32Array(100);
+  const result = await defaultAnalyze(samples, 50, { createWorker });
+  assert.deepEqual(result, { bpm: 99 });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].url, '/web/analysis-worker.js');
+  assert.equal(posted[0].msg.sampleRate, 50);
+  assert.equal(posted[0].transfer[0], samples.buffer, 'samples transferred, not copied');
+
+  // A worker that can't be created: analysed on the main thread instead.
+  const original = beatTrack(124, 20, 11025);
+  const fallback = await defaultAnalyze(original, 11025, { createWorker: () => { throw new Error('no workers'); } });
+  assert.ok(Number.isFinite(fallback.bpm));
 });
 
 test('loading the deck during a pre-listen cancels it', async () => {

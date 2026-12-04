@@ -3,7 +3,7 @@
 import { h, run, setFlag, setSlider, setText, trackDragging, frameThrottle, cssVar } from './dom.js';
 import { createArtwork } from './artwork.js';
 import { formatTime, sessionSeconds, trackMeta, transitionSentence, hexToRgbTriplet } from './format.js';
-import { sampleJourney, drawJourney } from './journeyCurve.js';
+import { sampleJourney, drawJourney, playedOnJourney } from './journeyCurve.js';
 
 const STYLE_NAMES = {
   blend: 'Blend', bassSwap: 'Bass swap', filter: 'Filter sweep', echoOut: 'Echo out', cut: 'Cut', crossfade: 'Crossfade',
@@ -148,14 +148,14 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
 
     const source = journeyFor(state);
     setText(journeyLabel, source?.journey?.label || '');
-    const offsetMin = source?.offsetMin || 0; // journey time ahead of session time (restored sessions)
-    const elapsedMin = sessionSeconds(state.session) / 60 + offsetMin;
+    const offsetMin = source?.offsetMin || 0; // journey clock minus session clock (+ restored set, − after a mood change)
+    const elapsedMin = Math.max(0, sessionSeconds(state.session) / 60 + offsetMin);
     const sample = source
       ? sampleJourney(source.journey, source.targetAt, { elapsedMin, intensity: state.intensity })
       : { spanMin: Math.max(60, elapsedMin * 1.15), points: [] };
     drawJourney(ctx, {
       width: rect.width, height: rect.height, sample,
-      played: controller.playedLog.map((p) => ({ ...p, elapsed: p.elapsed + offsetMin * 60 })),
+      played: playedOnJourney(controller.playedLog, offsetMin),
       now: state.running ? { elapsedMin, energy: state.energy } : null,
       colors: {
         accentA: cssVar('--accent-a') || '#a855f7', accentB: cssVar('--accent-b') || '#6d28d9',

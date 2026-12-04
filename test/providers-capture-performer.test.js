@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createCapturePerformer, captureMessage } from '../src/providers/capturePerformer.js';
+import { isSetupError } from '../src/engine/session.js';
 import { createFakeClock, flush, createFakeBridge, createCaptureEngine, run, settle } from './providers-capture-fakes.js';
 
 const VID1 = 'aaaaaaaaaaa';
@@ -60,8 +61,50 @@ test('load errors: unavailable video is UNPLAYABLE, pairing problems keep their 
   await assert.rejects(performer.load('A', track(VID1)), (e) => e.code === 'UNPLAYABLE');
   await assert.rejects(performer.load('A', track('bad id')), (e) => e.code === 'UNPLAYABLE');
   bridge.load = () => Promise.reject(Object.assign(new Error('not paired'), { code: 'NOT_PAIRED' }));
-  await assert.rejects(performer.load('A', track(VID2)), (e) => e.code === 'NOT_PAIRED');
+  await assert.rejects(performer.load('A', track(VID2)), (e) => e.code === 'NOT_PAIRED' && isSetupError(e));
   assert.match(performer.status().message, /SONARA icon while this page is in front/);
+});
+
+test('load errors that are not the video (player, autoplay, internal) are setup errors, not UNPLAYABLE', async () => {
+  const { bridge, performer } = setup();
+  for (const code of ['PLAYER_NOT_FOUND', 'INTERNAL', 'AUTOPLAY_BLOCKED']) {
+    bridge.load = () => Promise.reject(Object.assign(new Error(code.toLowerCase()), { code }));
+    await assert.rejects(performer.load('A', track(VID1)), (e) => e.code === code && e.setup === true && isSetupError(e), code);
+  }
+  assert.match(performer.status().message, /Chrome blocked playback on Deck A/);
+  bridge.load = () => Promise.reject(Object.assign(new Error('gone'), { code: 'UNAVAILABLE' }));
+  await assert.rejects(performer.load('A', track(VID1)), (e) => e.code === 'UNPLAYABLE' && !isSetupError(e));
+});
+
+test('stopping a deck cancels its pending drop-build master punch', async () => {
+  const ctx = setup();
+  await loadAndPlay(ctx, 'A', track(VID1), { cue: 50 });
+  ctx.performer.automate('A', [{ t: 8, deck: 'master', param: 'bassPunch', value: 3, ramp: 'set' }], 60);
+  assert.ok(ctx.engine.bassPunch.calls.some((c) => c[0] === 'set' && c[1] === 3));
+  ctx.engine.bassPunch.calls.length = 0;
+  ctx.performer.stop('A');
+  assert.ok(ctx.engine.bassPunch.calls.some((c) => c[0] === 'cancel'), 'pending master events cancelled');
+  assert.equal(ctx.engine.bassPunch.value, 0);
+});
+
+test('pause also pauses a pre-listening tab and tells listeners; resume reports once the clock runs', async () => {
+  const ctx = setup();
+  await loadAndPlay(ctx, 'A', track(VID1));
+  const claim = ctx.performer.claimPrelisten();
+  await ctx.bridge.load('B', VID2, { autoplay: true });
+  const seen = [];
+  ctx.performer.onPause((p) => seen.push([p, ctx.engine.context.state]));
+  ctx.bridge.calls.length = 0;
+  ctx.performer.pause();
+  await flush(5);
+  assert.deepEqual(ctx.bridge.callsOf('pause').map((c) => c[1]).sort(), ['A', 'B']);
+  assert.equal(ctx.performer.isPaused(), true);
+  ctx.performer.resume();
+  await flush(5);
+  assert.deepEqual(ctx.bridge.callsOf('play'), [['play', 'A']], 'only the live deck resumes; the catalog restarts its window');
+  assert.equal(ctx.performer.isPaused(), false);
+  assert.deepEqual(seen, [[true, 'suspended'], [false, 'running']]);
+  claim.release();
 });
 
 test('position is extrapolated from deck reports and follows the rate', async () => {
@@ -138,6 +181,41 @@ test('never transitions into a deck showing an ad: waits for it to end', async (
   const r = await settle(clock, p, { maxMs: 10000 });
   assert.ok(!r.error);
   assert.equal(performer.liveDeck(), 'B');
+});
+
+test('stop, dispose, a reload or a newer transition cancel a transition still waiting for an ad', async () => {
+  const plan = { inCue: 0, inRate: 1, duration: 2, events: [{ t: 0, deck: 'in', param: 'play' }, { t: 2, deck: 'out', param: 'stop' }] };
+  for (const how of ['stop', 'dispose', 'reload', 'newer']) {
+    const ctx = setup();
+    const { performer, bridge, clock } = ctx;
+    await loadAndPlay(ctx, 'A', track(VID1));
+    await performer.load('B', track(VID2));
+    bridge.startAd('B');
+    const p = performer.runTransition(plan, { from: 'A', to: 'B' });
+    let out = null;
+    p.then((v) => (out = { v }), (e) => (out = { e }));
+    await run(clock, 2000);
+    assert.equal(out, null, `${how}: still waiting for the ad`);
+    let newer = null;
+    if (how === 'stop') performer.stop();
+    else if (how === 'dispose') performer.dispose();
+    else if (how === 'reload') await performer.load('B', track('ccccccccccc'));
+    else newer = performer.runTransition(plan, { from: 'A', to: 'B' });
+    await flush(5);
+    assert.equal(out?.e?.code, 'ABORTED', `${how}: the waiting transition is rejected as ABORTED`);
+    bridge.endAd('B');
+    await run(clock, 3000);
+    if (how === 'newer') {
+      const r = await settle(clock, newer, { maxMs: 10000 });
+      assert.ok(!r.error, r.error?.message);
+      assert.equal(performer.liveDeck(), 'B', 'only the newer transition ran');
+      assert.equal(bridge.callsOf('play').filter((c) => c[1] === 'B').length, 1);
+      continue;
+    }
+    assert.equal(bridge.callsOf('play').filter((c) => c[1] === 'B').length, 0, `${how}: deck B never started`);
+    assert.equal(performer.isPlaying('B'), false);
+    assert.notEqual(performer.liveDeck(), 'B');
+  }
 });
 
 test('a transition gives up when the ad on the incoming deck does not end', async () => {

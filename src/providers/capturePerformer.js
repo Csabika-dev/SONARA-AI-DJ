@@ -98,11 +98,14 @@ export function createCapturePerformer({
   const errorListeners = createListeners();
   const endedListeners = createListeners();
   const statusListeners = createListeners();
+  const pauseListeners = createListeners();
   const state = Object.fromEntries(DECKS.map((d) => [d, newDeckState()]));
   const statuses = { A: null, B: null, all: null };
   let live = null; // the deck the audience hears (last started, not stopped)
   let active = null; // running transition
+  let pendingTransition = null; // transition still in its prelude (ad wait, seek): { from, to, track, cancelled, onCancel }
   let pausedDecks = null;
+  let suspended = false; // between pause() and the end of the resume (the audio clock is stopped)
   let disposed = false;
 
   const now = () => engine.context.currentTime;
@@ -524,20 +527,36 @@ export function createCapturePerformer({
     };
   }
 
-  /** Resolves when the deck shows no ad (or rejects after `ms`). */
-  function waitForAdEnd(deck, ms) {
+  /** Resolves when the deck shows no ad (or rejects after `ms`, or when `token` is cancelled). */
+  function waitForAdEnd(deck, ms, token) {
     if (!state[deck].ad) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const off = bridge.on('deckState', (s) => {
         if (s?.deck === deck && !s.ad) done(resolve);
       });
       const timer = timers.setTimeout(() => done(() => reject(Object.assign(new Error(`The ad on deck ${deck} did not end`), { code: 'AD' }))), ms);
+      if (token) token.onCancel = () => done(() => reject(abortedError(token.cancelled)));
       function done(fn) {
         off();
         timers.clearTimeout(timer);
+        if (token) token.onCancel = null;
         fn();
       }
     });
+  }
+
+  const abortedError = (reason) => Object.assign(new Error(reason || 'The transition was cancelled'), { code: 'ABORTED' });
+
+  /**
+   * Cancel a transition that is still in its prelude (waiting for an ad, seeking): `active` is not set yet, so the
+   * usual release paths can't see it. With `deck`, only when that deck takes part.
+   */
+  function cancelPendingTransition(reason, deck) {
+    const token = pendingTransition;
+    if (!token || (deck && token.from !== deck && token.to !== deck)) return;
+    pendingTransition = null;
+    token.cancelled = reason;
+    token.onCancel?.();
   }
 
   function runTransition(plan, { from, to } = {}) {
@@ -545,17 +564,34 @@ export function createCapturePerformer({
     assertDeck(to);
     if (from === to) return Promise.reject(new Error('runTransition: from and to must be different decks'));
     if (!state[to].track) return Promise.reject(unplayable(`Deck ${to} has no track cued`));
+    if (disposed) return Promise.reject(abortedError('performer disposed'));
     if (active) completeTransition(active);
+    cancelPendingTransition('Superseded by a newer transition');
+    const token = { from, to, track: state[to].track, cancelled: null, onCancel: null };
+    pendingTransition = token;
+    // stop()/load()/dispose() (or a newer transition) may have run during an await: never start the mix then.
+    const check = () => {
+      if (token.cancelled || disposed || state[to].track !== token.track) {
+        throw abortedError(token.cancelled || (disposed ? 'performer disposed' : `Deck ${to} no longer holds the track to mix in`));
+      }
+    };
     return (async () => {
-      if (state[to].ad) {
-        log('info', `Waiting for the ad on deck ${to} to end before mixing`);
-        await waitForAdEnd(to, adWaitMs);
+      try {
+        if (state[to].ad) {
+          log('info', `Waiting for the ad on deck ${to} to end before mixing`);
+          await waitForAdEnd(to, adWaitMs, token);
+        }
+        check();
+        const inCue = Number.isFinite(plan.inCue) ? plan.inCue : 0;
+        if (Math.abs(bridge.position(to) - inCue) > 0.25) {
+          await bridge.seek(to, inCue).catch((err) => log('warn', `Seek on deck ${to} failed: ${err.message}`));
+          check();
+        }
+        await sendRate(to, plan.inRate || 1, { force: true });
+        check();
+      } finally {
+        if (pendingTransition === token) pendingTransition = null;
       }
-      const inCue = Number.isFinite(plan.inCue) ? plan.inCue : 0;
-      if (Math.abs(bridge.position(to) - inCue) > 0.25) {
-        await bridge.seek(to, inCue).catch((err) => log('warn', `Seek on deck ${to} failed: ${err.message}`));
-      }
-      await sendRate(to, plan.inRate || 1, { force: true });
       return startTransition(plan, from, to);
     })();
   }
@@ -672,7 +708,8 @@ export function createCapturePerformer({
   function stopDeck(deck) {
     const st = state[deck];
     cancelGlide(deck);
-    st.automation = null;
+    // Also brings pending master-bus events (drop-build bassPunch) home, so they can't fire over the next track.
+    cancelAutomation(deck);
     const wasPlaying = st.playing;
     st.playing = false;
     st.adHold = false;
@@ -683,6 +720,7 @@ export function createCapturePerformer({
   }
 
   function releaseFromTransition(deck, reason) {
+    cancelPendingTransition(reason, deck);
     if (!active) return;
     if (active.from === deck) completeTransition(active);
     else if (active.to === deck) abortTransition(active, Object.assign(new Error(reason), { code: 'ABORTED' }));
@@ -730,9 +768,11 @@ export function createCapturePerformer({
       if (seq === st.loadSeq) st.loading = false;
       if (err.code === 'SUPERSEDED_LOAD' || err.code === 'UNPLAYABLE') throw err;
       if (TRACK_ERRORS.has(err.code)) throw unplayable(`Could not load "${track.title || videoId}": ${err.message}`, err, { captureCode: err.code });
+      if (CANCELLED_CODES.has(err.code)) throw err;
       const message = describeCaptureError(err.code, deck);
       if (message) setStatus(isExtensionCode(err.code) ? 'all' : deck, { code: err.code, message });
-      throw err;
+      // Not the video's fault (extension, pairing, capture, player, autoplay policy): the session holds and retries.
+      throw setupError(err, message);
     }
     if (seq !== st.loadSeq) throw superseded(track);
     st.loading = false;
@@ -759,14 +799,28 @@ export function createCapturePerformer({
     if (pausedDecks) return;
     pausedDecks = DECKS.filter((d) => state[d].playing);
     for (const d of pausedDecks) bridge.pause(d).catch((err) => log('warn', `Pause on deck ${d} failed: ${err.message}`));
+    // A pre-listening tab would race on at 2× while the suspended context records nothing: pause it too. The
+    // catalog hears about the pause (onPause) and records that window again after the resume.
+    for (const d of DECKS) {
+      if (state[d].prelisten && !pausedDecks.includes(d)) bridge.pause(d).catch((err) => log('warn', `Pause on deck ${d} failed: ${err.message}`));
+    }
+    suspended = true;
     // Freezes AudioParam automation and the context-clock timers together with the tabs.
     Promise.resolve(engine.context.suspend?.()).catch((err) => log('warn', `suspend failed: ${err.message}`));
+    pauseListeners.emit(true);
   }
 
   async function resumeAll() {
     const decks = pausedDecks || [];
     pausedDecks = null;
-    await engine.context.resume?.();
+    try {
+      await engine.context.resume?.();
+    } finally {
+      if (suspended) {
+        suspended = false;
+        pauseListeners.emit(false);
+      }
+    }
     for (const d of decks) {
       if (!state[d].playing) continue;
       bridge.play(d).catch((err) => fail(d, Object.assign(new Error(`Deck ${d} failed to resume: ${err.message}`), { code: err.code || 'PLAY_FAILED' })));
@@ -886,6 +940,7 @@ export function createCapturePerformer({
 
   function dispose() {
     if (disposed) return;
+    cancelPendingTransition('performer disposed');
     if (active) abortTransition(active, Object.assign(new Error('performer disposed'), { code: 'ABORTED' }));
     disposed = true;
     for (const d of DECKS) {
@@ -896,6 +951,7 @@ export function createCapturePerformer({
     errorListeners.clear();
     endedListeners.clear();
     statusListeners.clear();
+    pauseListeners.clear();
   }
 
   return {
@@ -914,6 +970,10 @@ export function createCapturePerformer({
     onError: (fn) => errorListeners.add(fn),
     onEnded: (fn) => endedListeners.add(fn),
     onStatus: (fn) => statusListeners.add(fn),
+    /** `fn(paused)` on pause() (true) and once the audio clock runs again after resume (false). */
+    onPause: (fn) => pauseListeners.add(fn),
+    /** True from pause() until the audio clock runs again (a recording made meanwhile would have a gap). */
+    isPaused: () => suspended,
     status: getStatus,
     connect,
     ensureStream,
@@ -926,6 +986,20 @@ export function createCapturePerformer({
     isTransitioning: () => !!active,
     dispose,
   };
+}
+
+/** Codes for work cancelled on purpose (the session ignores them). */
+const CANCELLED_CODES = new Set(['ABORTED', 'SUPERSEDED', 'SUPERSEDED_LOAD', 'DISPOSED']);
+
+/**
+ * Mark a deck-level failure as a setup problem (DJSession.isSetupError honours `setup: true`): the session shows
+ * the message and retries instead of marking the track unplayable. `message` (plain language) replaces the
+ * extension's text when given; the original error stays as `cause`.
+ */
+export function setupError(err, message) {
+  const code = err?.code || 'INTERNAL';
+  if (!message && err instanceof Error) return Object.assign(err, { code, setup: true });
+  return Object.assign(new Error(message || String(err?.message || err), { cause: err }), { code, setup: true });
 }
 
 function isExtensionCode(code) {

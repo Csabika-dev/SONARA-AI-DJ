@@ -175,6 +175,14 @@ test('localPerformer: load errors and timeouts become UNPLAYABLE', async () => {
   assert.equal(clock.pending(), 0, 'no timers left behind');
 });
 
+test('localPerformer: a load cancelled by the engine (SUPERSEDED) is passed through, not UNPLAYABLE', async () => {
+  const clock = createFakeClock();
+  const engine = createFakeEngine(clock);
+  const performer = createLocalPerformer({ engine, api: createFakeApi(), timers: clock });
+  engine.decks.A.loadImpl = () => Promise.reject(Object.assign(new Error('deck load superseded'), { code: 'SUPERSEDED' }));
+  await assert.rejects(performer.load('A', { id: 'x', title: 'Skipped' }), { code: 'SUPERSEDED' });
+});
+
 test('localPerformer: media errors, stalls and ended events are reported', async () => {
   const { clock, engine, performer } = await setup();
   const errors = [];
@@ -250,6 +258,20 @@ test('localPerformer: stop resets the strip and dispose removes element listener
   performer.dispose();
   assert.equal(engine.decks.A.element.listenerCount(), 0);
   assert.equal(engine.decks.B.element.listenerCount(), 0);
+});
+
+test('localPerformer: stopping or reloading a deck cancels its pending master-bus punch', async () => {
+  for (const how of ['stop', 'load']) {
+    const { engine, performer } = await setup();
+    engine.decks.A.element.currentTime = 100;
+    performer.automate('A', [{ t: 8, deck: 'master', param: 'bassPunch', value: 3, ramp: 'set' }], 110);
+    assert.ok(engine.bassPunch.calls.some((c) => c[0] === 'set' && c[1] === 3), 'punch scheduled');
+    engine.bassPunch.calls.length = 0;
+    if (how === 'stop') performer.stop('A');
+    else await performer.load('A', { id: 'c', title: 'Other' });
+    assert.ok(engine.bassPunch.calls.some((c) => c[0] === 'cancel'), `${how}: pending master events cancelled`);
+    assert.equal(engine.bassPunch.value, 0, `${how}: master punch back at neutral`);
+  }
 });
 
 test('localPerformer: reloading the incoming deck aborts a running transition', async () => {

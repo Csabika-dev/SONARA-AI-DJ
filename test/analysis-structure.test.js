@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeTrack } from '../src/analysis/index.js';
+import { analyzeTrack, computeFeatures, detectStructure, detectTempo } from '../src/analysis/index.js';
 import { structuredTrack } from './analysis-synth.js';
 
 const SR = 22050;
@@ -51,4 +51,16 @@ test('structured track: waveform overview follows the arrangement', () => {
   const idx = (t) => Math.floor((t / r.duration) * 200);
   assert.ok(r.waveform[idx(60)] > 3 * r.waveform[idx(10)]);
   assert.ok(Math.max(...r.waveform) === 1);
+});
+
+test('structured track: drop survives small beat-grid shifts when the breakdown ends mid-bar', () => {
+  // bdEnd (110 s) is not on the 1.875 s bar grid, so one bar is part breakdown, part body. The drop must not
+  // depend on which side of a bar line a single kick's frames land (a ~10 ms grid shift used to lose it).
+  const f = computeFeatures(track.buf, SR);
+  const t = detectTempo(track.buf, SR, { features: f });
+  for (const d of [-0.015, -0.008, 0, 0.008, 0.015]) {
+    const st = detectStructure(track.buf, SR, { features: f, tempo: { ...t, beatOffset: t.beatOffset + d } });
+    assert.equal(st.drops.length, 1, `shift ${d}: ${JSON.stringify(st)}`);
+    assert.ok(Math.abs(st.drops[0] - track.bdEnd) <= TOL, `shift ${d}: drop ${st.drops[0]}`);
+  }
 });

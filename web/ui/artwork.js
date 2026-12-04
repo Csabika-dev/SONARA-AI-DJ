@@ -3,6 +3,22 @@
 import { h, setText } from './dom.js';
 import { gradientArt, initials } from './format.js';
 
+let resolveSrc = (src) => src;
+
+/**
+ * Sets how an artwork URL from DJState becomes an <img> src. DJState holds bare server paths (/api/artwork/<id>,
+ * no token, because it is broadcast to phones); the host page installs a resolver that adds its own current token.
+ */
+export function setArtworkResolver(fn) {
+  resolveSrc = typeof fn === 'function' ? fn : (src) => src;
+}
+
+/** The <img> src for an artwork URL (null when there is none or the resolver fails). */
+export function artworkSrc(artwork) {
+  if (typeof artwork !== 'string' || !artwork) return null;
+  try { return resolveSrc(artwork) || null; } catch { return null; }
+}
+
 /** Returns { el, update(track) }. `className` sizes the tile (e.g. "art art-xl"). */
 export function createArtwork(className = 'art') {
   const label = h('span.art-initials', { 'aria-hidden': 'true' });
@@ -22,7 +38,8 @@ export function createArtwork(className = 'art') {
     el.setAttribute('aria-label', track ? `Artwork for ${track.title} by ${track.artist}` : 'No track');
     setText(label, track ? initials(track.title) : '');
     el.classList.remove('has-image');
-    if (track?.artwork && track.artwork !== failedSrc) img.src = track.artwork;
+    const src = artworkSrc(track?.artwork);
+    if (src && src !== failedSrc) img.src = src;
     else img.removeAttribute('src');
   }
 

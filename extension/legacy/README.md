@@ -1,4 +1,9 @@
-# YT Music Auto DJ 🎛️
+# YT Music Auto DJ (legacy)
+
+> **Archived.** This is the original standalone extension that came before
+> [SONARA Capture](../README.md). It is kept for reference only and is not developed
+> further. It is separate from SONARA Capture: loading `extension/` installs SONARA
+> Capture, not this auto-DJ.
 
 A Chrome extension that adds an auto-DJ to [YouTube Music](https://music.youtube.com).
 Pick a mood and it picks the songs, keeps the queue full, and mixes from one track
@@ -23,15 +28,17 @@ into the next with DJ-style transitions.
 
 ## Install
 
-1. Download this repo: **Code → Download ZIP**, then unzip it.
+1. Download the SONARA repository: **Code → Download ZIP**, then unzip it.
 2. Open `chrome://extensions` in Chrome (or Edge: `edge://extensions`).
 3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and pick the `yt-music-dj` folder.
-5. Open https://music.youtube.com. A 🎛️ button appears at the bottom right.
+4. Click **Load unpacked** and select the `extension/legacy/` folder (not `extension/`,
+   which is SONARA Capture).
+5. Open https://music.youtube.com. An **Auto DJ** button (mixer icon) appears at the
+   bottom right.
 
 ## Use
 
-1. Click 🎛️, pick a mood, and adjust the transition style and mix length if you want.
+1. Click the **Auto DJ** button, pick a mood, and adjust the transition style and mix length if you want.
 2. Click **Start DJ**.
 3. Use **Mix next now** to jump to the next track with a transition, and **Stop** to hand
    control back to YouTube Music.

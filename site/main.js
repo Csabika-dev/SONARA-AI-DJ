@@ -8,8 +8,8 @@
  * REPO_URL unless set explicitly.
  */
 const CONFIG = {
-  REPO_URL: '', // TODO: e.g. 'https://github.com/<owner>/sonara' once the repository is public
-  BRANCH: 'main',
+  REPO_URL: 'https://github.com/Csabika-dev/SONARA-AI-DJ', // the public repository (no trailing slash)
+  BRANCH: 'main', // the repository's default branch
   RELEASES_URL: '', // default: REPO_URL + '/releases'
   APK_URL: '', // TODO: direct link to a published APK (e.g. a GitHub release asset)
   EXTENSION_URL: '', // TODO: Chrome Web Store listing; default: the extension/ folder in the repo
@@ -42,8 +42,11 @@ function applyLinks() {
   const editPath = document.body.dataset.editPath;
   if (editPath && links.repo) links.edit = `${links.repo}/edit/${CONFIG.BRANCH}/${editPath}`;
 
-  // The HTML ships every [data-link] in its inert "Coming soon" state (no href), so it is honest
-  // without JS too. Only a configured URL turns it into a real link.
+  // The HTML ships links that already exist (repo, releases, issues, extension folder, edit page)
+  // with a real href, so they work without JS too; every other [data-link] ships in its inert
+  // "Coming soon" state (no href). This pass re-applies CONFIG either way: a configured URL turns
+  // a link on, an empty one turns it into "Coming soon". test/site-links.test.js keeps the static
+  // hrefs in sync with CONFIG.
   document.querySelectorAll('[data-link]').forEach((el) => {
     const url = links[el.dataset.link];
     if (url) {

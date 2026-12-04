@@ -50,6 +50,7 @@ export class DJSession {
   #nextToken = 0;      // bumps whenever the prepared next track is invalidated
   #planning = null;
   #starting = null;
+  #moodReq = 0;        // bumps on every setMood(): only the latest request may apply its journey
   #discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, hold: false };
   #pool = new Map();
   #unplayable = new Set();
@@ -156,7 +157,13 @@ export class DJSession {
     this.sessionStartedAt = this.clock.now();
     this.#setStatus('Planning the journey');
 
-    const restored = this.#restoreMemory();
+    let restored = {};
+    try {
+      restored = this.#restoreMemory({ durationMin: durationMin > 0 ? durationMin : undefined });
+    } catch (e) {
+      this.#log('warn', `Ignoring unusable saved session: ${errText(e)}`);
+      restored = {};
+    }
     const journey = restored.journey || (await this.#planJourney());
     if (gen !== this.#gen) return false;
     this.journey = journey;
@@ -189,6 +196,7 @@ export class DJSession {
     this.running = false;
     this.paused = false;
     this.#transitioning = false;
+    this.#planning = null; // an older generation's planning can no longer touch this session (see #planNext)
     for (const deck of ['A', 'B']) {
       try { this.performer.stop(deck); } catch (e) { this.#log('warn', `Stopping deck ${deck} failed: ${errText(e)}`); }
     }
@@ -235,12 +243,15 @@ export class DJSession {
 
   /** Change the mood: replans the journey from now on; the current track keeps playing. */
   async setMood({ moodId, text } = {}) {
+    const req = ++this.#moodReq;
     this.#setMood(moodId, text);
     if (!this.running) return;
     const gen = this.#gen;
+    // Only the latest mood request may apply its journey (an older, slower planner reply must not win).
+    const stale = () => gen !== this.#gen || req !== this.#moodReq;
     this.#setStatus('Re-planning the journey');
     const journey = await this.#planJourney();
-    if (gen !== this.#gen) return;
+    if (stale()) return;
     this.journey = journey;
     this.#journeyStartActive = this.#activeMs();
     this.#journeyOffsetMin = 0;
@@ -249,10 +260,13 @@ export class DJSession {
     this.#invalidateNext();
     this.#log('info', `New journey: ${journey.label}`);
     await this.#ensurePool(gen, { force: true });
+    if (stale()) return; // a newer setMood owns discovery.hold and the next track now
     // A discovery for the old journey may have been in flight: ask again for the new one.
-    if (gen === this.#gen && this.#discovery.journey !== this.journey) await this.#ensurePool(gen, { force: true });
+    if (this.#discovery.journey !== this.journey) await this.#ensurePool(gen, { force: true });
+    if (stale()) return;
     this.#discovery.hold = false;
-    if (gen === this.#gen) await this.#planNext(gen);
+    await this.#planNext(gen);
+    if (stale()) return;
     this.#emit();
   }
 
@@ -346,18 +360,20 @@ export class DJSession {
   }
 
   async #planJourney() {
-    const opts = { moodId: this.moodId, text: this.text, durationMin: this.durationMin };
+    // Capture the mood now: another setMood() may change it while the planner is thinking.
+    const { moodId, text, durationMin } = { moodId: this.moodId, text: this.text, durationMin: this.durationMin };
+    const opts = { moodId, text, durationMin };
     let spec = null;
     if (this.planner?.planJourney) {
       try {
-        spec = await this.planner.planJourney({ moodId: this.moodId, text: this.text });
+        spec = await this.planner.planJourney({ moodId, text });
       } catch (e) {
         this.#log('warn', `Planner failed, using the built-in planner: ${errText(e)}`);
       }
     }
     if (spec && Array.isArray(spec.segments) && spec.segments.length) return journeyFromSpec(spec, opts);
-    if (this.text) return journeyFromSpec(parseMoodText(this.text), opts);
-    return journeyFromMood(this.moodId, opts);
+    if (text) return journeyFromSpec(parseMoodText(text), opts);
+    return journeyFromMood(moodId, opts);
   }
 
   /** Milliseconds of active (unpaused) session time. */
@@ -597,7 +613,9 @@ export class DJSession {
     if (!this.running || !this.#current || this.#transitioning || this.#next) return Promise.resolve();
     const token = this.#nextToken;
     const cur = this.#current;
-    this.#planning = (async () => {
+    let p = null;
+    let settled = false;
+    p = (async () => {
       try {
         const a = this.#currentForPlanning();
         const pos = this.#position(cur.deck, cur.lastPos);
@@ -624,14 +642,17 @@ export class DJSession {
       } catch (e) {
         this.#log('error', `Planning the next track failed: ${errText(e)}`);
       } finally {
-        this.#planning = null;
+        settled = true;
+        // Only clear our own entry: after a stop/start a newer generation's planning may be in flight.
+        if (this.#planning === p) this.#planning = null;
         // The plan was invalidated while we worked on it (mood/intensity change): plan again.
         if (token !== this.#nextToken && gen === this.#gen && this.#current && !this.#next && !this.#transitioning && !this.#discovery.hold) {
           this.#guard(this.#planNext(gen));
         }
       }
     })();
-    return this.#planning;
+    if (!settled) this.#planning = p; // (a synchronous failure must not leave a settled promise parked here)
+    return p;
   }
 
   async #runTransition(gen) {
@@ -654,6 +675,27 @@ export class DJSession {
         this.#transitioning = false;
         this.#log('warn', `An ad is playing on deck ${next.deck}: transition postponed to ${Math.round(next.plan.outStart)} s`);
         this.#setStatus(`Waiting for an ad to finish before ${describeTransition(next.plan, next.track)}`);
+        return;
+      }
+      if (this.#current === cur && this.#isPlaying(cur.deck)) {
+        // The performers reject a transition when the *incoming* deck fails and leave the outgoing track playing on
+        // purpose: keep it, drop the broken next track and plan another one (a quick mix if time is short).
+        this.#transitioning = false;
+        let setupProblem = false;
+        if (CANCELLED_CODES.has(e?.code)) {
+          this.#log('info', `Transition cancelled (${errText(e)}); keeping the current track`);
+        } else if (e?.code === 'AD' || isSetupError(e)) {
+          setupProblem = isSetupError(e);
+          if (setupProblem) this.#notTheTrack(e); // status + SETUP_RETRY_MS hold; tick() plans again afterwards
+          this.#log('warn', `Transition failed (${errText(e)}); keeping the current track`);
+        } else {
+          this.#markUnplayable(next.track, e);
+        }
+        if (this.#next === next) this.#invalidateNext();
+        if (!setupProblem) {
+          this.#setStatus(`Playing ${[cur.track.title, cur.track.artist].filter(Boolean).join(' – ')}`);
+          this.#guard(this.#planNext(gen));
+        }
         return;
       }
       this.#log('warn', `Transition failed (${errText(e)}); switching directly`);
@@ -690,6 +732,14 @@ export class DJSession {
     if (!this.running) return;
     const gen = this.#gen;
     if (this.#next && deck === this.#next.deck && !this.#transitioning) {
+      if (err && CANCELLED_CODES.has(err.code)) return; // cancelled on purpose: neither the track's nor the deck's fault
+      if (isSetupError(err)) {
+        // The idle deck itself is broken (e.g. DECK_LOST): keep the track eligible, hold loads for SETUP_RETRY_MS
+        // (tick() plans again afterwards).
+        this.#notTheTrack(err);
+        this.#invalidateNext();
+        return;
+      }
       this.#markUnplayable(this.#next.track, err || new Error('playback error'));
       this.#invalidateNext();
       return this.#planNext(gen);
@@ -828,7 +878,7 @@ export class DJSession {
   }
 
   /** Restore played ids/history from an unexpired saved session; the journey too if the mood is unchanged. */
-  #restoreMemory() {
+  #restoreMemory({ durationMin } = {}) {
     if (!this.storage) return {};
     let saved;
     try {
@@ -842,8 +892,54 @@ export class DJSession {
     this.#playedIds = new Set(Array.isArray(saved.playedIds) ? saved.playedIds : []);
     this.#history = Array.isArray(saved.history) ? saved.history.filter((h) => h && h.id !== undefined).slice(-MEMORY_TRACKS) : [];
     const sameMood = saved.moodId === this.moodId && (saved.text ?? undefined) === this.text;
-    const journeyOk = Array.isArray(saved.journey?.segments) && saved.journey.segments.length > 0;
-    if (!sameMood || !journeyOk) return {};
-    return { journey: saved.journey, elapsedMin: Math.max(0, Number(saved.elapsedMin) || 0) };
+    if (!sameMood || !saved.journey) return {};
+    const journey = restoredJourney(saved.journey, durationMin);
+    if (!journey) {
+      this.#log('warn', 'Ignoring the saved journey: it is not in a usable shape');
+      return {};
+    }
+    return { journey, elapsedMin: Math.max(0, Number(saved.elapsedMin) || 0) };
   }
+}
+
+const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+const finitePair = (a) => Array.isArray(a) && a.length >= 2 && finite(a[0]) && finite(a[1]);
+
+/**
+ * Rebuild a journey read from storage (it may be corrupt, hand-edited or from an older build): every field the
+ * engine reads is checked and copied, unknown fields are dropped. Returns null when it is not usable.
+ * `durationMin`, when given, replaces the saved length (the caller asked for a set of that length).
+ */
+function restoredJourney(saved, durationMin) {
+  if (!saved || typeof saved !== 'object' || !Array.isArray(saved.segments) || !saved.segments.length) return null;
+  const segments = [];
+  for (const s of saved.segments) {
+    if (!s || typeof s !== 'object' || !finite(s.from) || !finite(s.to) || !finitePair(s.energy) || !finitePair(s.bpm)) return null;
+    const from = clamp01(s.from);
+    const to = clamp01(s.to);
+    if (to < from) return null;
+    segments.push({
+      from, to,
+      genres: Array.isArray(s.genres) ? s.genres.filter((g) => typeof g === 'string').slice(0, 20) : [],
+      energy: [clamp01(s.energy[0]), clamp01(s.energy[1])],
+      bpm: [Math.max(1, s.bpm[0]), Math.max(1, s.bpm[1])],
+    });
+  }
+  const savedDuration = finite(saved.durationMin) && saved.durationMin > 0 ? saved.durationMin : 60;
+  const journey = {
+    moodId: typeof saved.moodId === 'string' ? saved.moodId : 'custom',
+    label: typeof saved.label === 'string' && saved.label.trim() ? saved.label.slice(0, 60) : 'Saved journey',
+    durationMin: Math.min(24 * 60, Math.max(5, finite(durationMin) && durationMin > 0 ? durationMin : savedDuration)),
+    segments,
+    familiarity: finite(saved.familiarity) ? clamp01(saved.familiarity) : 0.5,
+    searchQueries: Array.isArray(saved.searchQueries) ? saved.searchQueries.filter((q) => typeof q === 'string').slice(0, 20) : [],
+  };
+  if (typeof saved.text === 'string' && saved.text.trim()) journey.text = saved.text.slice(0, 500);
+  try {
+    // Final proof: the engine's own reader must accept it across the timeline.
+    for (const t of [0, journey.durationMin / 2, journey.durationMin * 2]) targetAt(journey, t, 0.5);
+  } catch {
+    return null;
+  }
+  return journey;
 }

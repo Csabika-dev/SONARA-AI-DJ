@@ -593,7 +593,8 @@ table.compare { width: 100%; border-collapse: collapse; min-width: 720px; font-s
   border-radius: var(--radius-sm); padding: 16px 20px; margin: 0 0 1.4em;
   border: 1px solid var(--border); background: var(--surface-1); border-left: 3px solid var(--p-500);
 }
-.callout p:last-child { margin-bottom: 0; }
+.callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+kbd { padding: 0.05em 0.4em; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-1); white-space: nowrap; }
 .callout .callout-title { display: block; font-weight: 700; font-size: 0.8rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--p-100); margin-bottom: 6px; }
 .callout-warning { border-left-color: #e5e7eb; background: #101016; }
 .callout-warning .callout-title { color: #f5f3ff; }

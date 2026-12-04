@@ -365,7 +365,8 @@ export function createLocalPerformer({
   function stopDeck(deck) {
     clearStall(deck);
     cancelGlide(deck);
-    state[deck].automation = null;
+    // Also brings pending master-bus events (drop-build bassPunch) home, so they can't fire over the next track.
+    cancelAutomation(deck);
     state[deck].playing = false;
     deckOf(deck).stop();
     resetDeckNow(deck);
@@ -397,7 +398,12 @@ export function createLocalPerformer({
       );
     } catch (err) {
       if (seq === st.loadSeq) st.loading = false;
-      throw err.code === 'UNPLAYABLE' ? err : unplayable(`Could not load "${track.title || track.id}": ${err.message}`, err);
+      // A newer load (or stop) cancelled this one: pass the cancellation
+      // through instead of blaming the track.
+      if (seq !== st.loadSeq || err?.code === 'SUPERSEDED') {
+        throw Object.assign(new Error(`Load of "${track.title || track.id}" superseded`), { code: 'SUPERSEDED' });
+      }
+      throw err?.code === 'UNPLAYABLE' ? err : unplayable(`Could not load "${track.title || track.id}": ${err.message}`, err);
     }
     if (seq !== st.loadSeq) throw Object.assign(new Error(`Load of "${track.title}" superseded`), { code: 'SUPERSEDED' });
 

@@ -76,6 +76,8 @@ button:disabled { cursor: not-allowed; opacity: 0.4; }
 .boot-card .wordmark { font-size: 2.2rem; margin-bottom: 1.25rem; }
 .boot-card h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
 .boot-card p { color: var(--text-dim); margin: 0; }
+.boot.replaced { background: rgba(5, 5, 10, .86); backdrop-filter: blur(10px); }
+.boot.replaced .btn-secondary { margin-top: 1.25rem; }
 .boot-line { animation: breathe 2.4s var(--ease) infinite; }
 
 /* ---------------------------------------------------------------- top bar */

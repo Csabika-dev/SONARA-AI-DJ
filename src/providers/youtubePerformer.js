@@ -44,7 +44,8 @@ export function loadIframeApi({ window: win, document: doc, timers = globalThis,
       settle(() => {
         win.onYouTubeIframeAPIReady = previous;
         script.remove?.();
-        const error = Object.assign(new Error(message), { code: 'YT_API_UNAVAILABLE' });
+        // setup: the player is missing, not the video (DJSession holds and retries instead of skipping tracks).
+        const error = Object.assign(new Error(message), { code: 'YT_API_UNAVAILABLE', setup: true });
         apiLoads.set(win, { promise: null, error, failedAt: now() });
         reject(error);
       });
@@ -182,7 +183,7 @@ export function createYouTubePerformer({
         }
         wrapper.remove?.();
         if (st.el === wrapper) st.el = null;
-        reject(Object.assign(new Error(message), { code: 'YT_API_UNAVAILABLE' }));
+        reject(Object.assign(new Error(message), { code: 'YT_API_UNAVAILABLE', setup: true }));
       };
       const timer = timers.setTimeout(() => giveUp('The YouTube player did not start.'), loadTimeoutMs);
       const onReady = (e) => {
@@ -263,8 +264,15 @@ export function createYouTubePerformer({
     cancelAuto(deck);
     st.track = null;
 
-    const player = await getPlayer(deck);
-    if (disposed) throw new Error('performer disposed');
+    let player;
+    try {
+      player = await getPlayer(deck);
+    } catch (err) {
+      // The player itself failed (API blocked, offline, never ready): a setup problem, never the track's fault.
+      if (err && typeof err === 'object' && err.code !== 'UNPLAYABLE') err.setup = true;
+      throw err;
+    }
+    if (disposed) throw Object.assign(new Error('performer disposed'), { code: 'DISPOSED' });
     if (seq !== st.loadSeq) throw superseded();
     setGain(deck, 1);
     await new Promise((resolve, reject) => {

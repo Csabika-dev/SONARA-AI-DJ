@@ -106,7 +106,7 @@ describe('static file serving', () => {
     ];
     for (const target of attempts) {
       const res = await rawGet(app.port, target);
-      assert.ok(res.status === 404 || res.status === 400, `${target} â†’ ${res.status}`);
+      assert.ok(res.status === 404 || res.status === 400, `${target} -> ${res.status}`);
       assert.ok(!res.body.includes('TOP SECRET') && !res.body.includes('SECRET=1') && !res.body.includes('tokens'), target);
     }
   });

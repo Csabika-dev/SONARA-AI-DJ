@@ -30,7 +30,7 @@
           <li><a href="../#modes">Music sources</a></li>
           <li><a href="./" aria-current="page">Setup guide</a></li>
           <li><a href="../#faq">FAQ</a></li>
-          <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></li>
+          <li><a data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener">GitHub</a></li>
         </ul>
         <a class="btn btn-primary btn-sm" href="../#download">Download</a>
       </nav>
@@ -53,8 +53,8 @@
         <p class="nav-group-title" id="nav-g2">Devices</p>
         <ul aria-labelledby="nav-g2">
           <li><a href="#phone">5. Pair the phone</a></li>
-          <li><a href="#capture">6. Connect decks (soon)</a></li>
-          <li><a href="#output">7. Output device (soon)</a></li>
+          <li><a href="#capture">6. Connect decks</a></li>
+          <li><a href="#output">7. Output device</a></li>
         </ul>
       </div>
       <div class="group">
@@ -78,7 +78,7 @@
         <ul>
           <li><strong>A computer</strong> running Windows, macOS or Linux. It is the DJ: the server, the analysis and the audio all run there.</li>
           <li><strong>Node.js 22 or newer.</strong></li>
-          <li><strong>A Chromium-based browser</strong> (Chrome, Edge, Brave). <strong>Chrome</strong> is required for YouTube Music capture mode.</li>
+          <li><strong>A modern browser:</strong> Chrome, Edge or Firefox. Full mixing on YouTube Music (<a href="#capture">capture mode</a>) needs <strong>Chrome or Chromium 116+</strong>, and choosing the <a href="#output">output device</a> needs Chrome or Edge.</li>
           <li><strong>Music:</strong> a folder of MP3, FLAC, WAV, OGG, M4A, AAC or Opus files, and/or YouTube Music.</li>
           <li><em>Optional:</em> an Android phone on the same Wi-Fi, an Anthropic API key for Claude mood planning, a YouTube Data API key.</li>
         </ul>
@@ -116,9 +116,11 @@ nvm use 22</code></pre>
 <pre><code>node --version   <span class="c"># v22.x or newer</span></code></pre>
 
         <h3><span class="num">1.2</span>Get SONARA</h3>
-        <p>Download or clone the source from the <a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">repository <span class="soon-tag">Coming soon</span></a>, then install the dependencies in the project folder:</p>
-<pre><code>cd sonara
+        <p>Clone the source from the <a data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener">repository</a>, then install the dependencies in the project folder:</p>
+<pre><code>git clone https://github.com/Csabika-dev/SONARA-AI-DJ.git
+cd SONARA-AI-DJ
 npm install</code></pre>
+        <p>No Git? Download the ZIP from the repository page instead. It unpacks to a folder named <code>SONARA-AI-DJ-main</code>: open a terminal there and run <code>npm install</code>.</p>
         <div class="callout">
           <span class="callout-title">Info</span>
           <p>The only runtime dependencies are the Anthropic SDK and zod. There's no build step.</p>
@@ -155,7 +157,7 @@ npm install</code></pre>
         </ol>
         <div class="callout">
           <span class="callout-title">Info</span>
-          <p>No music files? Choose <strong>YouTube Music</strong> as the source to play from YouTube's official player (volume crossfades only), Full mixing for YouTube Music (<a href="#capture">capture mode</a>) is in development.</p>
+          <p>No music files? Choose <strong>YouTube Music</strong> as the source to play from YouTube's official player (volume crossfades only), or <strong>YouTube Music (full mixing)</strong> for beatmatching, EQ and effects on YouTube Music (<a href="#capture">capture mode</a>, Chrome only).</p>
         </div>
       </section>
 
@@ -219,10 +221,15 @@ npx expo start</code></pre>
 
       <section aria-labelledby="capture">
         <h2 id="capture"><span class="num">6</span>Connect decks: YouTube Music capture</h2>
-        <p>Capture mode turns two YouTube Music tabs into Deck A and Deck B, so SONARA can beatmatch, EQ and add effects. Audio is processed live for you only; nothing is downloaded or saved. <span class="badge badge-dev">In development</span></p>
-        <div class="callout callout-warning">
-          <span class="callout-title">Not available yet</span>
-          <p>Capture mode is still being built. The desktop app doesn't offer the capture source yet, so the steps below describe the <strong>planned</strong> flow. Use <strong>Your music</strong> or <strong>YouTube Music</strong> (basic) for now.</p>
+        <p>Capture mode turns two YouTube Music tabs into Deck A and Deck B, so SONARA can beatmatch, EQ and add effects. Audio is processed live for you only; nothing is downloaded or saved.</p>
+        <div class="callout">
+          <span class="callout-title">What you need</span>
+          <ul>
+            <li><strong>Chrome or Chromium 116 or newer.</strong> Firefox and Safari can't capture tab audio.</li>
+            <li>The <strong>SONARA Capture</strong> extension from the <code>extension</code> folder (step 6.1).</li>
+            <li>SONARA opened on <code>http://localhost</code> or <code>http://127.0.0.1</code> (for example <code>http://localhost:4870</code>). The extension only talks to those addresses.</li>
+            <li><strong>One click per deck</strong> each browser session: Chrome only lets the extension capture a tab after you activate it on that tab.</li>
+          </ul>
         </div>
 
         <h3><span class="num">6.1</span>Load the extension</h3>
@@ -230,14 +237,15 @@ npx expo start</code></pre>
           <li>Open <code>chrome://extensions</code> in Chrome.</li>
           <li>Turn on <strong>Developer mode</strong> (top right).</li>
           <li>Click <strong>Load unpacked</strong> and choose the <code>extension</code> folder inside the SONARA project.</li>
+          <li>Reload the SONARA page.</li>
         </ol>
 
         <h3><span class="num">6.2</span>Open and connect the decks</h3>
         <ol>
-          <li>In SONARA's Start view, choose the capture source for YouTube Music.</li>
-          <li>The setup panel checks three things in order: the extension is detected, the decks are open, capture is connected. Follow its prompts for anything that's missing.</li>
-          <li>The two deck tabs open pinned, as “SONARA Deck A” and “SONARA Deck B”. Sign in to YouTube Music there if you aren't already.</li>
-          <li>When capture is connected, press <strong>START</strong>. Leave the deck tabs open while the set runs.</li>
+          <li>In SONARA's Start view, choose <strong>YouTube Music (full mixing)</strong> as the source. A setup checklist appears under the source switch and shows the extension as detected.</li>
+          <li>Click <strong>Open decks</strong>. Two pinned YouTube Music tabs open, titled “SONARA Deck A” and “SONARA Deck B”. Sign in to YouTube Music there if it asks.</li>
+          <li>Click <strong>Connect decks</strong>. Chrome brings “SONARA Deck A” to the front: click the <strong>SONARA icon</strong> in the toolbar, press <kbd>Alt+Shift+S</kbd>, or right-click the page and choose <strong>Connect as SONARA deck</strong>. Then do the same on “SONARA Deck B”. This is needed once per deck each browser session.</li>
+          <li>When both decks show as connected, pick a mood and press <strong>START</strong>. Leave the deck tabs open and at full volume while the set runs; you hear them through SONARA.</li>
         </ol>
         <div class="callout callout-warning">
           <span class="callout-title">Before you use it</span>
@@ -245,13 +253,22 @@ npx expo start</code></pre>
         </div>
         <div class="callout callout-check">
           <span class="callout-title">Verify it works</span>
-          <p>The setup panel shows all three checks as done, and after Start the Sound controls (EQ, effects) are active rather than greyed out.</p>
+          <p>The setup checklist shows every step as done (“Ready to mix”), and after Start the Sound controls (EQ, effects) are active rather than greyed out.</p>
         </div>
       </section>
 
       <section aria-labelledby="output">
-        <h2 id="output"><span class="num">7</span>Choose the output device <span class="badge badge-dev">Coming soon</span></h2>
-        <p>An output device picker in <strong>Settings</strong> is planned, so you can send the mix to an audio interface, a Bluetooth speaker or HDMI. It isn't in the app yet. For now SONARA plays through the browser's default output: change it in your system's sound settings.</p>
+        <h2 id="output"><span class="num">7</span>Choose the output device</h2>
+        <p>Open <strong>Settings → Audio output</strong> and pick the speakers or headphones SONARA plays through, such as a USB DJ interface, a Bluetooth speaker or HDMI. You don't need to change your system's default output.</p>
+        <ul>
+          <li>The choice is remembered and applied again on every start. If the device is unplugged, SONARA falls back to the system default and switches back when it returns.</li>
+          <li>If the list only shows “Output device 1, 2…”, click <strong>Show device names</strong>. Chrome reveals device names only after a one-time microphone permission; SONARA stops the microphone immediately and uses it for nothing else.</li>
+          <li>The paired phone can switch the output too.</li>
+        </ul>
+        <div class="callout">
+          <span class="callout-title">Info</span>
+          <p>The picker works in Chrome and Edge. Basic <strong>YouTube Music</strong> mode can't be routed, because YouTube's players are outside SONARA's mixer: it always plays through the browser's default output.</p>
+        </div>
       </section>
 
       <section aria-labelledby="troubleshooting">
@@ -282,7 +299,7 @@ npx expo start</code></pre>
           </div>
           <div class="cta-row">
             <a class="btn btn-ghost btn-sm" href="../#faq">Read the FAQ</a>
-            <a class="btn btn-primary btn-sm is-soon" data-link="issues" role="link" aria-disabled="true" title="Coming soon">Open an issue <span class="soon-tag">Coming soon</span></a>
+            <a class="btn btn-primary btn-sm" data-link="issues" href="https://github.com/Csabika-dev/SONARA-AI-DJ/issues" rel="noopener">Open an issue</a>
           </div>
         </div>
       </section>
@@ -291,7 +308,7 @@ npx expo start</code></pre>
         <h2 id="contributing">Contributing</h2>
         <p>SONARA is plain JavaScript ES modules with no build step. Start with <code>docs/ARCHITECTURE.md</code> and the module contracts in <code>docs/CONTRACTS.md</code>, then run the tests:</p>
 <pre><code>npm test</code></pre>
-        <p>Bug reports and pull requests are welcome on <a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a>.</p>
+        <p>Bug reports and pull requests are welcome on <a data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener">GitHub</a>.</p>
       </section>
 
       <nav class="pager" aria-label="Previous and next">
@@ -314,7 +331,7 @@ npx expo start</code></pre>
         <li><a href="#troubleshooting">Troubleshooting</a></li>
         <li><a href="#contributing">Contributing</a></li>
       </ul>
-      <div class="edit"><a data-link="edit" class="is-soon" role="link" aria-disabled="true" title="Coming soon">Edit this page on GitHub <span class="soon-tag">Coming soon</span></a></div>
+      <div class="edit"><a data-link="edit" href="https://github.com/Csabika-dev/SONARA-AI-DJ/edit/main/site/docs/index.html" rel="noopener">Edit this page on GitHub</a></div>
     </aside>
   </div>
 
@@ -322,7 +339,7 @@ npx expo start</code></pre>
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
         <span>SONARA v<span data-version>0.1.0</span> · <span data-license-short>License not chosen yet</span></span>
-        <span><a href="../">Home</a> · <a href="../#download">Download</a> · <a href="../#faq">FAQ</a> · <a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></span>
+        <span><a href="../">Home</a> · <a href="../#download">Download</a> · <a href="../#faq">FAQ</a> · <a data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener">GitHub</a></span>
       </div>
     </div>
   </footer>

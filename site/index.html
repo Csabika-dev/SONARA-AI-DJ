@@ -30,7 +30,7 @@
           <li><a href="#modes">Music sources</a></li>
           <li><a href="docs/">Setup guide</a></li>
           <li><a href="#faq">FAQ</a></li>
-          <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></li>
+          <li><a data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener">GitHub</a></li>
         </ul>
         <a class="btn btn-primary btn-sm" href="#download">Download</a>
       </nav>
@@ -59,7 +59,7 @@
           <ul class="platforms" aria-label="Available as">
             <li class="badge">Desktop: Windows · macOS · Linux</li>
             <li class="badge">Android remote</li>
-            <li class="badge badge-dev">Chrome extension: in development</li>
+            <li class="badge">Chrome extension for YouTube Music</li>
           </ul>
         </div>
 
@@ -179,14 +179,14 @@
 
           <article class="card">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="14" rx="2"/><path d="M2.5 8h19M7 21h10"/><path d="M8 13l2-2 2 3 2-4 2 3"/></svg>
-            <h3>YouTube Music capture <span class="badge badge-dev">In development</span></h3>
-            <p>Planned: with the SONARA Capture Chrome extension, two YouTube Music tabs become Deck A and Deck B. Their audio is captured live, so beatmatching, EQ and effects work there too. Nothing is downloaded or saved.</p>
+            <h3>YouTube Music full mixing</h3>
+            <p>With the SONARA Capture extension for Chrome 116+, two YouTube Music tabs become Deck A and Deck B. Their audio is captured live, so beatmatching, EQ and effects work there too. Nothing is downloaded or saved. Chrome asks for one click per deck each browser session.</p>
           </article>
 
           <article class="card">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><circle cx="12" cy="7.5" r="1"/></svg>
-            <h3>Output device picker <span class="badge badge-dev">Coming soon</span></h3>
-            <p>Planned: send the mix to the speakers you choose, such as an audio interface, a Bluetooth speaker or HDMI. Until then, SONARA plays through your browser's default output.</p>
+            <h3>Output device picker</h3>
+            <p>Send the mix to the speakers you choose in <strong>Settings → Audio output</strong>, such as a USB DJ interface, a Bluetooth speaker or HDMI, without changing your system default. SONARA remembers the choice and falls back to the default output if the device is unplugged. Works in Chrome and Edge.</p>
           </article>
 
           <article class="card card-wide">
@@ -287,7 +287,7 @@
         <div class="section-head">
           <span class="eyebrow">Music sources</span>
           <h2 id="modes-title">Three ways to play. Honestly compared.</h2>
-          <p>How much SONARA can do depends on how much of the audio it can actually reach. Here's what each source gives you, including capture mode, which is still in development.</p>
+          <p>How much SONARA can do depends on how much of the audio it can actually reach. Here's what each source gives you.</p>
         </div>
 
         <p class="swipe-hint" aria-hidden="true">Swipe the table sideways to compare all three sources →</p>
@@ -300,7 +300,7 @@
               <tr>
                 <td></td>
                 <th scope="col" class="featured">Your music files<small>MP3, FLAC, WAV, OGG, M4A, AAC, Opus</small></th>
-                <th scope="col">YouTube Music capture<small>Chrome + SONARA Capture extension · planned</small></th>
+                <th scope="col">YouTube Music (full mixing)<small>Chrome 116+ with the SONARA Capture extension</small></th>
                 <th scope="col">YouTube Music basic<small>Official embedded player</small></th>
               </tr>
             </thead>
@@ -326,26 +326,26 @@
               <tr>
                 <th scope="row">BPM, key and structure</th>
                 <td class="featured"><span class="yes">Measured, cached on disk</span></td>
-                <td><span class="yes">Planned: measured by a quick 2× pre-listen</span></td>
+                <td><span class="yes">Measured by a quick 2× pre-listen</span></td>
                 <td><span class="part">Estimated from genre</span></td>
               </tr>
               <tr>
                 <th scope="row">What you need</th>
                 <td class="featured">A folder of music on your computer</td>
-                <td>Chrome, two YouTube Music tabs (opened for you). YouTube Music Premium recommended, because ads break the flow.</td>
+                <td>Chrome or Chromium 116+, the SONARA Capture extension, SONARA opened on <code>localhost</code>, two YouTube Music tabs (opened for you) and one click per deck each browser session. YouTube Music Premium recommended, because ads break the flow.</td>
                 <td>Any modern browser and an internet connection</td>
               </tr>
               <tr>
                 <th scope="row">Status</th>
                 <td class="featured"><span class="badge badge-ready badge-dot">Ready</span></td>
-                <td><span class="badge badge-dev">In development</span></td>
+                <td><span class="badge badge-ready badge-dot">Ready</span></td>
                 <td><span class="badge badge-ready badge-dot">Ready</span></td>
               </tr>
             </tbody>
           </table>
         </div>
         </div>
-        <p class="table-note">Why the difference? The official YouTube player runs in a separate, locked frame, so a web page can only change its volume. Capture mode, once it ships, gets around that by capturing the audio of two real YouTube Music tabs in your own browser. Read the <a href="#faq-legal">FAQ on what's allowed</a> before you use it.</p>
+        <p class="table-note">Why the difference? The official YouTube player runs in a separate, locked frame, so a web page can only change its volume. Full mixing gets around that by capturing the audio of two real YouTube Music tabs in your own browser. Read the <a href="#faq-legal">FAQ on what's allowed</a> before you use it.</p>
       </div>
     </section>
 
@@ -369,11 +369,14 @@
             <p>The DJ itself: a small local server plus the app in your browser. Windows, macOS and Linux.</p>
             <ol>
               <li>Install Node.js 22 or newer</li>
-              <li>Get the source and run <code>npm install</code></li>
+              <li>Get the source and install it:
+<pre class="cmd"><code>git clone https://github.com/Csabika-dev/SONARA-AI-DJ.git
+cd SONARA-AI-DJ
+npm install</code></pre></li>
               <li>Run <code>npm start</code> and open <code>http://localhost:4870</code></li>
             </ol>
             <div class="actions">
-              <a class="btn btn-primary btn-sm is-soon" data-link="repo" role="link" aria-disabled="true" title="Coming soon">Get the source <span class="soon-tag">Coming soon</span></a>
+              <a class="btn btn-primary btn-sm" data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener">Get the source</a>
               <a class="btn btn-ghost btn-sm" href="docs/#install">Install guide</a>
             </div>
           </article>
@@ -404,18 +407,18 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
           <article class="card download" data-platform="extension">
             <div class="head">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3a2 2 0 1 0 4 0h2v6h-3a2 2 0 1 0 0 4h3v5H3V6h6V3z"/></svg>
-              <span class="badge badge-dev">In development</span>
+              <span class="badge badge-ready badge-dot">Chrome 116+</span>
             </div>
             <span class="recommend-note">Suggested for this device</span>
             <h3>Chrome extension</h3>
-            <p>SONARA Capture, for full mixing on YouTube Music. It is still being built: the desktop app doesn't offer the capture source yet. Once it does, you'll load the extension from the source folder like this:</p>
+            <p>SONARA Capture, for full mixing on YouTube Music. It isn't in the Chrome Web Store yet: load it from the source folder in Chrome or Chromium 116+, with SONARA open on <code>http://localhost:4870</code>.</p>
             <ol>
-              <li>Open <code>chrome://extensions</code> and turn on Developer mode</li>
-              <li>Click <strong>Load unpacked</strong> and pick the <code>extension</code> folder</li>
-              <li>Choose the capture source in SONARA's Start view</li>
+              <li>Open <code>chrome://extensions</code>, turn on Developer mode, click <strong>Load unpacked</strong> and pick the <code>extension</code> folder</li>
+              <li>In SONARA's Start view, choose <strong>YouTube Music (full mixing)</strong> and click <strong>Open decks</strong></li>
+              <li>Click <strong>Connect decks</strong>, then on each deck tab click the SONARA icon or press <kbd>Alt+Shift+S</kbd> (once per deck each browser session)</li>
             </ol>
             <div class="actions">
-              <a class="btn btn-primary btn-sm is-soon" data-link="extension" role="link" aria-disabled="true" title="Coming soon">Get the extension <span class="soon-tag">Coming soon</span></a>
+              <a class="btn btn-primary btn-sm" data-link="extension" href="https://github.com/Csabika-dev/SONARA-AI-DJ/tree/main/extension" rel="noopener">Get the extension</a>
               <a class="btn btn-ghost btn-sm" href="docs/#capture">Capture guide</a>
             </div>
           </article>
@@ -432,11 +435,11 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
           <p>The full walkthrough covers every platform, the phone, capture mode and troubleshooting.</p>
         </div>
         <ol class="quickstart">
-          <li><span class="n">01</span><strong>Requirements</strong><span>Node.js 22+, a Chromium browser, a music folder</span></li>
-          <li><span class="n">02</span><strong>Install</strong><span><code>npm install</code> in the project folder</span></li>
+          <li><span class="n">01</span><strong>Requirements</strong><span>Node.js 22+, Chrome, Edge or Firefox, a music folder</span></li>
+          <li><span class="n">02</span><strong>Install</strong><span>Clone the repository, then <code>npm install</code> in the <code>SONARA-AI-DJ</code> folder</span></li>
           <li><span class="n">03</span><strong>Run</strong><span><code>npm start</code>, open localhost:4870</span></li>
           <li><span class="n">04</span><strong>Pair the phone</strong><span>Enter the address and the 6-digit code</span></li>
-          <li><span class="n">05</span><strong>Connect decks</strong><span>Later: capture mode for YouTube Music (in development)</span></li>
+          <li><span class="n">05</span><strong>Connect decks</strong><span>Optional: full mixing on YouTube Music with the Chrome extension</span></li>
         </ol>
         <a class="btn btn-primary" href="docs/">Open the setup guide</a>
       </div>
@@ -458,7 +461,7 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
               <div class="answer">
                 <p><strong>Your own music files:</strong> SONARA plays and mixes files you already have on your computer, for your own listening. That is the mode we recommend, and every feature works in it.</p>
                 <p><strong>YouTube Music basic:</strong> plays through YouTube's official embedded player. SONARA only changes each player's volume and timing.</p>
-                <p><strong>YouTube Music capture</strong> (in development): SONARA processes the audio of two YouTube Music tabs in your browser, live, for you only. Nothing is downloaded, recorded to disk or shared. Be aware that YouTube's Terms of Service restrict changing or separating their audio outside their player, so this mode may not be in line with those terms. Whether you use it is your decision.</p>
+                <p><strong>YouTube Music (full mixing)</strong>: SONARA processes the audio of two YouTube Music tabs in your browser, live, for you only. Nothing is downloaded, recorded to disk or shared. Be aware that YouTube's Terms of Service restrict changing or separating their audio outside their player, so this mode may not be in line with those terms. Whether you use it is your decision.</p>
                 <p><strong>Playing in public</strong> (a bar, a shop, an event) needs the usual public-performance licences, whatever the source. This is general information, not legal advice.</p>
               </div>
             </details>
@@ -471,7 +474,7 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
             <details>
               <summary>Do I need YouTube Music Premium?</summary>
               <div class="answer">
-                <p>Not for your own files or for basic YouTube mode. For capture mode (in development) it will be recommended: SONARA detects ads in a deck, never mixes into one and moves on if the live deck hits one, but ads still break the flow of a set.</p>
+                <p>Not for your own files or for basic YouTube mode. For full mixing on YouTube Music it is recommended: SONARA detects ads in a deck, never mixes into one and moves on if the live deck hits one, but ads still break the flow of a set.</p>
               </div>
             </details>
           </div>
@@ -506,7 +509,7 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
           <div class="faq">
             <details>
               <summary>Is there an iPhone app?</summary>
-              <div class="answer"><p>Not yet. The remote is an Android app. The desktop app runs in any modern Chromium-based browser on Windows, macOS and Linux.</p></div>
+              <div class="answer"><p>Not yet. The remote is an Android app. The desktop app runs on Windows, macOS and Linux in Chrome, Edge or Firefox. Full mixing on YouTube Music needs Chrome or Chromium 116+, and choosing the output device needs Chrome or Edge.</p></div>
             </details>
             <details>
               <summary>Why do I have to build or load things myself?</summary>
@@ -522,7 +525,7 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
           </div>
           <div class="cta-row">
             <a class="btn btn-ghost btn-sm" href="docs/#troubleshooting">Troubleshooting</a>
-            <a class="btn btn-primary btn-sm is-soon" data-link="issues" role="link" aria-disabled="true" title="Coming soon">Open an issue <span class="soon-tag">Coming soon</span></a>
+            <a class="btn btn-primary btn-sm" data-link="issues" href="https://github.com/Csabika-dev/SONARA-AI-DJ/issues" rel="noopener">Open an issue</a>
           </div>
         </div>
       </div>
@@ -537,7 +540,7 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
           <p class="lede">Plain JavaScript, no build step, tested with Node's own test runner. Read the architecture, run the tests, send a fix.</p>
         </div>
         <ul class="oss-list">
-          <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon"><span>Source code<small>Desktop app, server, Android remote, extension</small></span> <span class="soon-tag">Coming soon</span></a></li>
+          <li><a data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener"><span>Source code<small>Desktop app, server, Android remote, extension</small></span></a></li>
           <li><a data-link="contributing" class="is-soon" role="link" aria-disabled="true" title="Coming soon"><span>How to contribute<small>Issues, pull requests and the module contracts</small></span> <span class="soon-tag">Coming soon</span></a></li>
           <li><a data-link="roadmap" class="is-soon" role="link" aria-disabled="true" title="Coming soon"><span>Roadmap<small>What's planned next</small></span> <span class="soon-tag">Coming soon</span></a></li>
           <li><div class="row"><span>License<small data-license-text>Not chosen yet. Until a license is published, all rights are reserved.</small></span></div></li>
@@ -575,9 +578,9 @@ npx eas-cli@latest build -p android --profile preview</code></pre></li>
         <nav aria-label="Project">
           <h2>Project</h2>
           <ul>
-            <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></li>
-            <li><a data-link="releases" class="is-soon" role="link" aria-disabled="true" title="Coming soon">Releases <span class="soon-tag">Coming soon</span></a></li>
-            <li><a data-link="issues" class="is-soon" role="link" aria-disabled="true" title="Coming soon">Issues <span class="soon-tag">Coming soon</span></a></li>
+            <li><a data-link="repo" href="https://github.com/Csabika-dev/SONARA-AI-DJ" rel="noopener">GitHub</a></li>
+            <li><a data-link="releases" href="https://github.com/Csabika-dev/SONARA-AI-DJ/releases" rel="noopener">Releases</a></li>
+            <li><a data-link="issues" href="https://github.com/Csabika-dev/SONARA-AI-DJ/issues" rel="noopener">Issues</a></li>
           </ul>
         </nav>
       </div>

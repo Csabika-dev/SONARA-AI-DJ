@@ -130,6 +130,22 @@ DJState = {
 
 Server → client: `{ "type": "hello", "role" }`, `{ "type": "hostStatus", "connected": bool }`.
 
+Server → host only: `{ "type": "pairingCode", "pairingCode", "reason": "regenerated"|"too-many-failures" }` whenever the
+pairing code is replaced (after 20 wrong codes within 15 minutes, or on regenerate), so the Settings view can show the
+current code. Hosts that don't know the message ignore it.
+
+Close codes sent by the server:
+
+| Code | Meaning | Client should |
+|---|---|---|
+| `4000` | Host replaced by a newer host connection | stop (another tab took over) |
+| `4001` | Pairing revoked ("Forget paired phones") | ask the user to pair again |
+| `4401` | Missing, unknown or revoked remote token (sent right after the handshake) | ask the user to pair again |
+| `1013` | Server at capacity (more than 16 remotes) | back off and retry; the token is still valid |
+| `1001` | Server shutting down | retry later |
+
+Only `4001` and `4401` (plus `1008`, `4003`, `4403`, reserved for auth) mean "pair again"; any other code means "reconnect later".
+
 ## 5. Transition strategies
 
 | Strategy | When | What happens |

@@ -56,6 +56,29 @@ test('peak above the ceiling counts as clipping', () => {
   assert.equal(m.update({ peak: -3.2, rms: -14, clippedRatio: 0, dt: 0.1 }).clipping, false);
 });
 
+test('setCeiling changes the ceiling in place and keeps the current trim', () => {
+  const m = createSafetyMonitor({ ceilingDb: -1 });
+  for (let i = 0; i < 30; i++) m.update({ peak: 0, rms: -10, clippedRatio: 0.01, dt: 0.1 });
+  const trimmed = m.trimDb;
+  assert.ok(trimmed <= -8, `trim ${trimmed}`);
+  m.setCeiling(-3);
+  assert.equal(m.ceilingDb, -3);
+  assert.equal(m.trimDb, trimmed, 'no jump back to 0 dB on a ceiling change');
+  // Clean signal: still only the slow 0.5 dB / 5 s recovery.
+  const r = m.update({ peak: -6, rms: -18, clippedRatio: 0, dt: 0.1 });
+  assert.equal(r.trimDb, trimmed);
+  assert.equal(m.update({ peak: -2, rms: -14, clippedRatio: 0, dt: 0.1 }).clipping, true, 'new ceiling applies');
+  m.setCeiling(NaN);
+  assert.equal(m.ceilingDb, -3);
+});
+
+test('initial trim option is clamped to [-12, 0]', () => {
+  assert.equal(createSafetyMonitor({ trimDb: -5 }).trimDb, -5);
+  assert.equal(createSafetyMonitor({ trimDb: -40 }).trimDb, -12);
+  assert.equal(createSafetyMonitor({ trimDb: 3 }).trimDb, 0);
+  assert.equal(createSafetyMonitor({ trimDb: NaN }).trimDb, 0);
+});
+
 test('distortion is detected from a collapsed crest factor (loud signals only)', () => {
   const m = createSafetyMonitor();
   let r;

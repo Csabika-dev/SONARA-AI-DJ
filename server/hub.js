@@ -4,7 +4,16 @@
 //   host connect/disconnect → `hostStatus` to every remote
 // A connection is anything with send(text), close(code, reason) and 'message'/'close' events.
 
-const MAX_REMOTES = 16;
+export const MAX_REMOTES = 16;
+
+// WebSocket close codes the server uses (documented in ARCHITECTURE §4). Clients treat only the
+// auth codes as "pair again"; everything else means "reconnect later".
+export const CLOSE_CODES = {
+  HOST_REPLACED: 4000, // a newer host connection took over
+  PAIRING_REVOKED: 4001, // "Forget paired phones"
+  INVALID_TOKEN: 4401, // missing, unknown or revoked token (sent right after the handshake)
+  TRY_AGAIN_LATER: 1013, // server at capacity: not an auth failure
+};
 const MAX_PENDING = 1000;
 const PENDING_TTL_MS = 60_000;
 const MAX_ID_LENGTH = 128;
@@ -42,7 +51,7 @@ export function createHub({ now = Date.now, log = () => {} } = {}) {
   // ---- host ----
 
   function addHost(conn) {
-    if (host) host.close(4000, 'Replaced by a newer host connection');
+    if (host) host.close(CLOSE_CODES.HOST_REPLACED, 'Replaced by a newer host connection');
     host = conn;
     send(conn, { type: 'hello', role: 'host' });
     broadcast({ type: 'hostStatus', connected: true });
@@ -87,7 +96,8 @@ export function createHub({ now = Date.now, log = () => {} } = {}) {
 
   function addRemote(conn) {
     if (remotes.size >= MAX_REMOTES) {
-      conn.close(1008, 'Too many remotes connected');
+      // Capacity, not auth: 1008 would tell phones their pairing was revoked.
+      conn.close(CLOSE_CODES.TRY_AGAIN_LATER, 'Too many remotes connected; try again later');
       return;
     }
     remotes.add(conn);
@@ -129,8 +139,12 @@ export function createHub({ now = Date.now, log = () => {} } = {}) {
       else addRemote(conn);
       log('info', `${role} connected (${remotes.size} remote${remotes.size === 1 ? '' : 's'})`);
     },
+    /** Tells the host page the pairing code changed (e.g. rotated after too many wrong tries). */
+    notifyPairingCode(pairingCode, reason) {
+      if (host) send(host, { type: 'pairingCode', pairingCode, reason });
+    },
     /** Closes every remote (used after "Forget paired phones"). */
-    disconnectRemotes(code = 4001, reason = 'Pairing revoked') {
+    disconnectRemotes(code = CLOSE_CODES.PAIRING_REVOKED, reason = 'Pairing revoked') {
       for (const r of [...remotes]) r.close(code, reason);
     },
     /** Closes everything (server shutdown). */

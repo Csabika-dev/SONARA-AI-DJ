@@ -11,7 +11,7 @@ import { createPlanner } from './ai.js';
 import { createApi, lanUrls } from './api.js';
 import { createAuth } from './auth.js';
 import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.js';
-import { createHub } from './hub.js';
+import { CLOSE_CODES, createHub } from './hub.js';
 import { createLibrary } from './library.js';
 import { serveStatic } from './static.js';
 import { DEFAULT_MAX_PAYLOAD, acceptWebSocket, rejectUpgrade } from './ws.js';
@@ -71,7 +71,13 @@ function createUpgradeHandler({ auth, hub, sockets }) {
       if (!isLocalRequest(req)) return rejectUpgrade(socket, 403, 'The host must run on this computer');
       if (!auth.isHostToken(token)) return rejectUpgrade(socket, 401, 'Host token required');
     } else if (!auth.isValidToken(token)) {
-      return rejectUpgrade(socket, 401, 'Missing or invalid token');
+      // Finish the handshake and close with an auth code: a refused HTTP upgrade reaches browser and
+      // React Native clients only as close code 1006, which looks like a network drop, so a phone
+      // whose token was revoked while it was offline would retry forever instead of pairing again.
+      // The connection is never attached to the hub and receives no messages.
+      const rejected = acceptWebSocket(req, socket, head, { maxPayload: 1024, heartbeatMs: 0 });
+      rejected?.close(CLOSE_CODES.INVALID_TOKEN, 'Missing or invalid token');
+      return undefined;
     }
     const conn = acceptWebSocket(req, socket, head, { maxPayload: DEFAULT_MAX_PAYLOAD });
     if (conn) hub.attach(conn, role);
@@ -99,9 +105,18 @@ export async function createServer({
   const config = await readConfig(dataDir);
   const initialMusicDir = musicDir ?? config.musicDir ?? process.env.MUSIC_DIR ?? defaultMusicDir();
 
-  const auth = createAuth({ dataDir });
-  await auth.load();
   const hub = createHub({ log });
+  const auth = createAuth({
+    dataDir,
+    onPairingCodeChange: (code, reason) => {
+      if (reason === 'too-many-failures') {
+        // The startup banner showed the old code; print the new one so the terminal stays correct.
+        log('warn', `Too many wrong pairing attempts: the pairing code is now ${code}`);
+      }
+      hub.notifyPairingCode(code, reason);
+    },
+  });
+  await auth.load();
   const library = createLibrary({ dataDir, musicDir: initialMusicDir, log });
   await library.init();
   const planner = createPlanner({ client: anthropicClient, log });

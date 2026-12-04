@@ -181,9 +181,10 @@ export function detectTempo(samples, sampleRate, opts = {}) {
     if (s > barBest + 1e-12) { barBest = s; barPhase = k; }
   }
   const beatInterval = 60 / bpm;
-  // The flux peak of an onset lands on the frame whose centre is closest to it (checked on synthetic kicks:
-  // < 10 ms bias), so the frame-centre time is used directly.
-  let beatOffset = f.frameTime(phase + barPhase * period);
+  // flux[t] is the change from frame t-1 to frame t, so an onset's flux peak is reported at frame t's centre,
+  // about half a hop after the transient (~17 ms late on synthetic kicks at 22.05 kHz without correction).
+  // Using the midpoint of the two compared frames (t - 0.5) removes that systematic lag.
+  let beatOffset = f.frameTime(phase + barPhase * period - 0.5);
   while (beatOffset < 0) beatOffset += beatInterval * 4;
   while (beatOffset >= beatInterval * 4) beatOffset -= beatInterval * 4;
 

@@ -102,20 +102,28 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
 
   // ---- handlers ----
   async function health(req, res) {
-    sendJson(res, 200, {
+    const body = {
       ok: true,
       version,
       claude: await planner.available(),
       youtubeApi: youtube.mode === 'data-api',
-      musicDir: library.musicDir,
       tracks: library.size,
-    });
+    };
+    // The absolute music path usually contains the OS account name, so only this computer sees it
+    // (the desktop Settings panel reads it from here; LAN devices use the token-gated /api/library).
+    if (isLocalRequest(req)) body.musicDir = library.musicDir;
+    sendJson(res, 200, body);
   }
 
   function hostToken(req, res) {
     if (!isLocalRequest(req)) throw new HttpError(403, 'Only available on this computer');
     // lanUrls (extra): where phones on the same network reach this server; shown next to the pairing code.
-    sendJson(res, 200, { token: auth.hostToken, pairingCode: auth.pairingCode, lanUrls: lanUrls(req.socket.localPort) });
+    sendJson(res, 200, {
+      token: auth.hostToken,
+      pairingCode: auth.pairingCode,
+      lanUrls: lanUrls(req.socket.localPort),
+      musicDir: library.musicDir,
+    });
   }
 
   async function pair(req, res) {
@@ -126,7 +134,10 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     if (result.status === 429) {
       throw new HttpError(429, 'Too many pairing attempts; wait a minute', { 'Retry-After': String(result.retryAfterSec) });
     }
-    throw new HttpError(401, 'Wrong pairing code');
+    if (result.codeRotated) {
+      throw new HttpError(401, 'Wrong pairing code. After too many wrong tries a new code was made: read it again in Settings on the computer');
+    }
+    throw new HttpError(401, 'Wrong pairing code. If it keeps failing, check the current code in Settings on the computer');
   }
 
   function regeneratePairing(req, res, url) {

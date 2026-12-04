@@ -149,6 +149,77 @@ describe('dispatch: session commands', () => {
   });
 });
 
+describe('long-running start / setMood are acked in time', () => {
+  const flushMicrotasks = () => new Promise((r) => setImmediate(r));
+
+  test('a start that never finishes is still acked ok before the phone gives up (5 s)', async () => {
+    const { controller, session, socket, time } = setup();
+    session.start = (opts) => { session.record('start', opts); session.change({ running: true }); return new Promise(() => {}); };
+    const handled = controller.handleMessage({ type: 'command', id: 's1', cmd: 'start', args: { mood: 'techno' } });
+    await flushMicrotasks();
+    assert.equal(socket.sent.filter((m) => m.type === 'ack').length, 0, 'not acked before the window');
+    time.advance(2500);
+    await handled;
+    assert.deepEqual(socket.sent.filter((m) => m.type === 'ack'), [{ type: 'ack', id: 's1', ok: true }]);
+    assert.equal(callsNamed(session, 'start').length, 1);
+    assert.equal(controller.getState().running, true);
+  });
+
+  test('a quick failure is still ack ok:false; a failure after the ack goes to onError', async () => {
+    const errors = [];
+    const session = new FakeSession();
+    const socket = fakeSocket();
+    const time = manualTime(10_000);
+    const controller = createController({
+      session, engine: fakeEngine(), storage: memoryStorage(), socket, profiles: fakeProfiles(), clock: time.clock, timers: time.timers,
+      onError: (m) => errors.push(m),
+    });
+    let rejectLater;
+    session.start = () => new Promise((_, reject) => { rejectLater = reject; });
+    const pending = controller.dispatch('start', { mood: 'club' });
+    await flushMicrotasks();
+    time.advance(2500);
+    assert.deepEqual(await pending, { ok: true });
+    rejectLater(new Error('No tracks found'));
+    await flushMicrotasks();
+    assert.deepEqual(errors, ["Couldn't start: No tracks found"]);
+  });
+
+  test('setMood waits for the re-plan only up to the ack window', async () => {
+    const { controller, session, socket, time } = setup();
+    await controller.dispatch('start', { mood: 'house' });
+    session.setMood = (opts) => { session.record('setMood', opts); return new Promise(() => {}); };
+    const handled = controller.handleMessage({ type: 'command', id: 'm1', cmd: 'setMood', args: { mood: 'techno' } });
+    await flushMicrotasks();
+    time.advance(2500);
+    await handled;
+    assert.deepEqual(socket.sent.filter((m) => m.type === 'ack'), [{ type: 'ack', id: 'm1', ok: true }]);
+    assert.equal(controller.prefs.moodId, 'techno');
+  });
+});
+
+describe('DJState carries no credentials', () => {
+  test('the host token is stripped from /api/ artwork URLs in track and upcoming', async () => {
+    const { controller, session, socket } = setup();
+    await controller.dispatch('start', { mood: 'techno' });
+    session.change({
+      track: { title: 'A', artist: 'X', artwork: '/api/artwork/abc?token=HOSTSECRET', position: 1, duration: 200 },
+      upcoming: [
+        { title: 'B', artist: 'Y', artwork: '/api/artwork/def?s=1&token=HOSTSECRET' },
+        { title: 'C', artist: 'Z', artwork: 'http://192.168.1.4:4870/api/artwork/ghi?Token=HOSTSECRET' },
+        { title: 'D', artist: 'W', artwork: 'https://i.ytimg.com/vi/x/hq.jpg' },
+      ],
+    });
+    controller.broadcastNow();
+    const s = controller.getState();
+    assert.equal(s.track.artwork, '/api/artwork/abc');
+    assert.deepEqual(s.upcoming.map((u) => u.artwork), [
+      '/api/artwork/def?s=1', 'http://192.168.1.4:4870/api/artwork/ghi', 'https://i.ytimg.com/vi/x/hq.jpg',
+    ]);
+    for (const m of socket.sent) assert.doesNotMatch(JSON.stringify(m), /token=|HOSTSECRET/i);
+  });
+});
+
 describe('dispatch: sound commands', () => {
   test('setVolume / setEq / setBassBoost / setFx update the engine and the state', async () => {
     const { controller, engine } = setup();
@@ -456,6 +527,21 @@ describe('broadcasting', () => {
       { title: 'A', artist: 'X', energy: 0.5, elapsed: 2 },
       { title: 'B', artist: 'X', energy: 0.6, elapsed: 298 },
     ]);
+  });
+
+  test('a new journey (mood change mid-set) starts a fresh played log with the current track', async () => {
+    const { controller, session } = setup();
+    session.journey = { label: 'Old' };
+    await controller.dispatch('start', { mood: 'house' });
+    session.change({ track: { title: 'A', artist: 'X', energy: 0.5, position: 10, duration: 300 }, session: { startedAt: 1, elapsed: 12, tracksPlayed: 1 } });
+    controller.broadcastNow();
+    session.change({ track: { title: 'B', artist: 'X', energy: 0.6, position: 0, duration: 300 }, session: { startedAt: 1, elapsed: 300, tracksPlayed: 2 } });
+    controller.broadcastNow();
+    assert.equal(controller.playedLog.length, 2);
+    session.journey = { label: 'New' };
+    session.change({ track: { title: 'B', artist: 'X', energy: 0.6, position: 60, duration: 300 }, session: { startedAt: 1, elapsed: 360, tracksPlayed: 2 } });
+    controller.broadcastNow();
+    assert.deepEqual(controller.playedLog, [{ title: 'B', artist: 'X', energy: 0.6, elapsed: 300 }]);
   });
 });
 

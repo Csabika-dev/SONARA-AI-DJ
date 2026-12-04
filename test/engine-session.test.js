@@ -748,3 +748,157 @@ describe('session: capture-mode setup errors and ads', () => {
     assert.ok(env.performer.log.some((l) => l[0] === 'play' && l[1] === 'B'));
   });
 });
+
+describe('session: review fixes (races, failed transitions, idle-deck setup errors, saved memory)', () => {
+  test('runTransition rejects UNPLAYABLE (incoming deck failed) → the healthy outgoing track keeps playing, the broken one is dropped', async () => {
+    const env = setup();
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    const first = env.session.getState().track.title;
+    const bad = env.session.getState().upcoming[0].title;
+    const badId = env.performer.decks.B.track.id;
+    env.performer.runTransition = (plan, decks) => {
+      env.performer.transitions.push({ plan, ...decks });
+      return Promise.reject(unplayable('incoming audio failed to start'));
+    };
+    const before = env.performer.log.length;
+    playTo(env, 240);
+    await flush();
+    const st = env.session.getState();
+    assert.equal(st.track.title, first, 'still on the healthy track');
+    assert.equal(env.performer.decks.A.playing, true);
+    const after = env.performer.log.slice(before);
+    assert.ok(!after.some((l) => l[0] === 'stop' && l[1] === 'A'), 'deck A not stopped');
+    assert.ok(!after.some((l) => l[0] === 'play' && l[1] === 'B'), 'no hard switch into the broken deck');
+    assert.equal(st.session.tracksPlayed, 1);
+    assert.ok(env.logs.some((l) => /Skipping/.test(l.message) && l.message.includes(bad)), 'broken track marked unplayable');
+    assert.ok(st.upcoming.length >= 1 && st.upcoming[0].title !== bad, 'another track is planned');
+    assert.notEqual(env.performer.decks.B.track.id, badId);
+    assert.ok(st.transition.inSeconds <= 30, `quick re-planned mix (${st.transition.inSeconds} s)`);
+  });
+
+  test('runTransition rejects with a setup error → keeps the current track, does not blacklist the next one', async () => {
+    const env = setup();
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    const first = env.session.getState().track.title;
+    env.performer.runTransition = () => Promise.reject(Object.assign(new Error('Deck B tab is gone'), { code: 'DECK_LOST' }));
+    playTo(env, 240);
+    await flush();
+    assert.equal(env.session.getState().track.title, first);
+    assert.equal(env.performer.decks.A.playing, true);
+    assert.ok(!env.logs.some((l) => /Skipping/.test(l.message)));
+    assert.match(env.session.getState().status, /tab is gone/);
+  });
+
+  test('a stale #planNext from before stop/start does not clear the new generation\'s planning', async () => {
+    const env = setup();
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    const held = [];
+    const realPrepare = env.catalog.prepare.bind(env.catalog);
+    env.catalog.prepare = (track) => new Promise((resolve, reject) => {
+      held.push(() => realPrepare(track).then(resolve, reject));
+    });
+    env.session.setIntensity(0.9); // P1: prepare held
+    await flush();
+    assert.equal(held.length, 1);
+    env.session.stop();
+    const starting = env.session.start({ moodId: 'techno' });
+    await flush();
+    assert.equal(held.length, 2, 'first track of the new session');
+    held[1]();
+    assert.equal(await starting, true);
+    await flush();
+    assert.equal(held.length, 3, 'P2: next track of the new session');
+    held[0](); // the stale P1 settles
+    await flush();
+    env.session.tick();
+    await flush();
+    assert.equal(held.length, 3, 'no second concurrent planning');
+    held[2]();
+    await flush();
+    assert.ok(env.session.getState().upcoming.length >= 1);
+  });
+
+  test('overlapping setMood calls: an older, slower planner reply never overrides the newer mood', async () => {
+    const replies = [];
+    const planner = {
+      manual: false,
+      planJourney({ moodId }) {
+        const spec = { label: `${moodId} plan`, segments: [{ share: 1, genres: ['techno'], energyStart: 0.6, energyEnd: 0.7 }] };
+        if (!this.manual) return Promise.resolve(spec);
+        return new Promise((resolve) => replies.push({ moodId, resolve: () => resolve(spec) }));
+      },
+    };
+    const env = setup({ planner });
+    await env.session.start({ moodId: 'club' });
+    await flush();
+    planner.manual = true;
+    const a = env.session.setMood({ moodId: 'techno' });
+    const b = env.session.setMood({ moodId: 'chill' });
+    assert.deepEqual(replies.map((r) => r.moodId), ['techno', 'chill']);
+    replies[1].resolve();
+    await b;
+    await flush();
+    replies[0].resolve();
+    await a;
+    await flush();
+    const st = env.session.getState();
+    assert.equal(st.mood.id, 'chill');
+    assert.equal(st.journey.label, 'chill plan', 'the newest mood\'s journey wins');
+    assert.ok(st.upcoming.length >= 1, 'discovery not left on hold');
+  });
+
+  test('a setup error on the idle deck (DECK_LOST) does not blacklist the cued track; re-planned after the hold', async () => {
+    const env = setup();
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    const cued = env.performer.decks.B.track.id;
+    env.performer.errorFn('B', Object.assign(new Error('Deck B stopped responding'), { code: 'DECK_LOST' }));
+    await flush();
+    assert.ok(!env.logs.some((l) => /Skipping/.test(l.message)), 'not marked unplayable');
+    assert.equal(env.session.getState().upcoming.length, 0, 'the cue is dropped');
+    assert.match(env.session.getState().status, /stopped responding/);
+    env.session.tick();
+    await flush();
+    assert.equal(env.session.getState().upcoming.length, 0, 'held for SETUP_RETRY_MS');
+    env.clock.advance(SETUP_RETRY_MS + 1);
+    env.session.tick();
+    await flush();
+    assert.ok(env.session.getState().upcoming.length >= 1);
+    assert.equal(env.performer.decks.B.track.id, cued, 'the same track is still eligible');
+    // A cancelled job on the idle deck is ignored entirely.
+    env.performer.errorFn('B', Object.assign(new Error('superseded'), { code: 'SUPERSEDED' }));
+    await flush();
+    assert.ok(env.session.getState().upcoming.length >= 1);
+  });
+
+  test('memory: a corrupt saved journey is ignored instead of breaking start() and getState()', async () => {
+    const storage = new FakeStorage();
+    const env = setup({ storage });
+    storage.set(STORAGE_KEY, JSON.stringify({ savedAt: env.clock.t - 1000, moodId: 'club', journey: { segments: [{ from: 0, to: 1 }] } }));
+    assert.equal(await env.session.start({ moodId: 'club' }), true);
+    const st = env.session.getState();
+    assert.ok(st.journey.segments.every((s) => Array.isArray(s.energy) && Array.isArray(s.bpm)));
+    assert.ok(st.journey.elapsedMin < 0.01, 'fresh timeline');
+    assert.ok(env.logs.some((l) => /saved journey/.test(l.message)));
+    env.session.stop();
+    const saved = JSON.parse(storage.get(STORAGE_KEY));
+    assert.ok(Array.isArray(saved.journey.segments[0].energy), 'the bad journey is not written back');
+  });
+
+  test('memory: a valid saved journey is restored with the requested durationMin', async () => {
+    const storage = new FakeStorage();
+    const first = setup({ storage });
+    await first.session.start({ moodId: 'techno' });
+    first.clock.advance(10 * 60_000);
+    first.session.stop();
+    const second = setup({ storage });
+    second.clock.t = first.clock.t + 60_000;
+    await second.session.start({ moodId: 'techno', durationMin: 90 });
+    const st = second.session.getState();
+    assert.equal(st.journey.durationMin, 90);
+    assert.ok(Math.abs(st.journey.elapsedMin - 10) < 1e-6, 'timeline continues');
+  });
+});

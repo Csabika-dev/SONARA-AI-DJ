@@ -11,6 +11,9 @@ import { createSettingsPanel } from './ui/settingsPanel.js';
 import { createCaptureSetupPanel } from './ui/captureSetupPanel.js';
 import { createOutputManager } from './output.js';
 import { createCaptureSetup } from './captureSetup.js';
+import { createHostSocket } from './hostSocket.js';
+import { setArtworkResolver } from './ui/artwork.js';
+import { journeyClockOffset } from './ui/journeyCurve.js';
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -37,50 +40,6 @@ async function fetchJson(path, init) {
 }
 
 const fetchHostInfo = () => fetchJson('/api/host-token', { cache: 'no-store' });
-
-/**
- * Host WebSocket with reconnect + exponential backoff (0.5 s … 10 s, with jitter). The host token is fetched again
- * before every attempt, because the server issues a new one each time it restarts.
- */
-function createHostSocket({ getToken, onMessage, onStatus }) {
-  let ws = null;
-  let attempt = 0;
-  let timer = null;
-
-  async function connect() {
-    clearTimeout(timer);
-    let token;
-    try { token = await getToken(); } catch { scheduleReconnect(); return; }
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${proto}//${location.host}/ws?role=host&token=${encodeURIComponent(token)}`);
-    ws = socket;
-    socket.addEventListener('open', () => { attempt = 0; onStatus('connected'); });
-    socket.addEventListener('message', (e) => {
-      let msg;
-      try { msg = JSON.parse(e.data); } catch { return; }
-      onMessage(msg);
-    });
-    socket.addEventListener('close', () => {
-      if (ws !== socket) return;
-      ws = null;
-      onStatus('reconnecting');
-      scheduleReconnect();
-    });
-  }
-
-  function scheduleReconnect() {
-    const delay = Math.min(10_000, 500 * 2 ** attempt) * (0.8 + Math.random() * 0.4);
-    attempt += 1;
-    timer = setTimeout(connect, delay);
-  }
-
-  return {
-    connect,
-    send(message) {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
-    },
-  };
-}
 
 function showBootError(title, detail) {
   const boot = document.getElementById('boot');
@@ -126,6 +85,9 @@ async function boot() {
     if (info.token !== token) { token = info.token; apiImpl = mods.createApi({ token }); }
     return token;
   };
+  // DJState carries bare /api/artwork/<id> paths (it is broadcast to phones, so it must not hold the host token):
+  // this page adds its current token only where an <img> loads the cover.
+  setArtworkResolver((src) => (src.startsWith('/api/') ? api.withToken(src) : src));
 
   const engine = mods.createAudioEngine();
   const analyzer = mods.createAnalyzer({ api });
@@ -227,11 +189,17 @@ async function boot() {
   }
   const socket = createHostSocket({
     getToken: refreshToken,
-    onMessage: (msg) => controller.handleMessage(msg),
+    onMessage: (msg) => {
+      // The server pushes a new pairing code when it rotates (server/hub.js notifyPairingCode).
+      if (msg && msg.type === 'pairingCode') { try { settings.setPairingCode(msg.pairingCode); } catch { /* panel not built yet: it fetches the code when opened */ } return; }
+      controller.handleMessage(msg);
+    },
     onStatus: (s) => setLinkStatus(s),
   });
   const controller = createController({
     session: firstSession, engine, storage, socket, profiles: mods.profiles, output,
+    // start/setMood are acked before a slow boot finishes: a later failure is shown here.
+    onError: (message) => errorToast(message),
     // Phones can press START too: refuse with the same plain reason the Start view shows.
     startGuard: () => (source === CAPTURE ? captureBlock() : null),
   });
@@ -266,10 +234,10 @@ async function boot() {
   function journeyFor(state) {
     const own = controller.session?.journey;
     if (own && Array.isArray(own.segments)) {
-      // A restored session continues its journey timeline, so the journey clock can run ahead of the session clock.
+      // The journey clock differs from the session clock: a restored session continues its journey (ahead), and a
+      // mid-set mood change restarts the new journey at minute 0 (behind).
       const journeyMin = controller.session.getState?.().journey?.elapsedMin;
-      const offsetMin = Number.isFinite(journeyMin) ? Math.max(0, journeyMin - state.session.elapsed / 60) : 0;
-      return { journey: own, targetAt: mods.journey.targetAt, offsetMin };
+      return { journey: own, targetAt: mods.journey.targetAt, offsetMin: journeyClockOffset(journeyMin, state.session.elapsed) };
     }
     if (!state.mood.id) return null;
     const key = `${state.mood.id}|${state.mood.text || ''}`;
@@ -343,10 +311,29 @@ async function boot() {
     tabLive.setAttribute('aria-selected', String(name === 'live'));
   }
 
+  // Shown when another SONARA tab took over the host role (the hub closes this tab's socket with code 4000).
+  const takeOverBtn = h('button.btn-secondary', { type: 'button', onclick: () => { replacedEl.hidden = true; socket.takeOver(); } }, 'Use this tab');
+  const replacedEl = h('div.boot.replaced', { role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'replaced-title', hidden: true },
+    h('div.boot-card', {},
+      h('div.wordmark', {}, 'SONARA'),
+      h('h1#replaced-title', {}, 'SONARA is open in another tab'),
+      h('p', {}, 'Only one tab can be the DJ. This tab is paused, and phones now control the other tab.'),
+      takeOverBtn));
+  document.body.append(replacedEl);
+
   function setLinkStatus(s) {
     linkEl.dataset.state = s;
-    linkEl.textContent = s === 'connected' ? 'Remote ready' : 'Reconnecting…';
-    linkEl.title = s === 'connected' ? 'Phones can control this session' : 'Lost the connection to the SONARA server; retrying';
+    linkEl.textContent = s === 'connected' ? 'Remote ready' : s === 'replaced' ? 'Open in another tab' : 'Reconnecting…';
+    linkEl.title = s === 'connected' ? 'Phones can control this session'
+      : s === 'replaced' ? 'Another SONARA tab is the DJ now' : 'Lost the connection to the SONARA server; retrying';
+    if (s === 'replaced') {
+      // Two tabs must not play at once: pause this tab's set (it can resume after "Use this tab").
+      if (controller.getState().running && !controller.getState().paused) controller.dispatch('pause');
+      if (sound.isOpen()) sound.close();
+      if (settings.el.open) settings.el.close();
+      replacedEl.hidden = false;
+      takeOverBtn.focus();
+    }
   }
 
   function render(state) {
@@ -376,7 +363,7 @@ async function boot() {
   }
 
   controller.subscribe(render);
-  installKeyboard({ controller, live, sound });
+  installKeyboard({ controller, live, sound, isBlocked: () => socket.replaced });
   document.addEventListener('pointerdown', () => engine.resume?.(), { once: true }); // unlock audio on first gesture
 
   document.getElementById('boot').hidden = true;
@@ -491,9 +478,9 @@ function createLibraryWatcher({ api, analyzer, controller, isAnalysed, isActive,
 }
 
 /** Space = pause/resume, → = skip, Escape closes the Sound drawer. Ignored while typing or on focused controls. */
-function installKeyboard({ controller, live, sound }) {
+function installKeyboard({ controller, live, sound, isBlocked = () => false }) {
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || isBlocked()) return;
     const t = e.target;
     const typing = t instanceof HTMLElement && (t.isContentEditable || t.closest('input, textarea, select, button, [role="switch"], dialog'));
     if (e.key === 'Escape' && sound.isOpen()) { sound.close(); return; }

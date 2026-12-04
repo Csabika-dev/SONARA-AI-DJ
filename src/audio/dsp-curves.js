@@ -41,6 +41,44 @@ export function softClipCurve(samples = 4096, { knee = 0.9, range = 4 } = {}) {
 }
 
 /**
+ * Automatic makeup gain (dB, ≥ 0) that a Web Audio DynamicsCompressorNode adds to its whole output.
+ * The spec (and Chrome's DynamicsCompressorKernel) apply (1 / fullRangeGain)^0.6, where fullRangeGain is the
+ * static curve's gain for a 0 dBFS input; there is no way to switch it off. For a hard knee (knee 0) the curve
+ * maps 0 dBFS to T·(1 − 1/ratio) dB, so the makeup is 0.6 · |T| · (1 − 1/ratio).
+ */
+export function compressorMakeupDb(thresholdDb, ratio) {
+  const t = Math.min(0, Number.isFinite(thresholdDb) ? thresholdDb : 0);
+  const r = Math.max(1, Number.isFinite(ratio) ? ratio : 1);
+  const db = -0.6 * t * (1 - 1 / r);
+  return db === 0 ? 0 : db; // avoid -0
+}
+
+/**
+ * Gains around the output stage so it really holds `ceilingDb`:
+ * - `makeup`: fixed gain after the limiter that cancels the compressor's automatic makeup gain, so a peak at the
+ *   threshold leaves the limiter at the threshold (= ceiling) instead of 0.57·|ceiling| dB above it.
+ * - `clipIn` / `clipOut`: scale the soft clipper so its knee and asymptote follow the ceiling (the curve itself is
+ *   built for full scale; `clipIn` maps ceiling → curve input 1/range, `clipOut` maps curve output 1 → ceiling).
+ */
+export function ceilingStageGains(ceilingDb, { ratio = 20, range = 4 } = {}) {
+  const ceiling = dbToGain(Math.min(0, ceilingDb));
+  return {
+    makeup: dbToGain(-compressorMakeupDb(ceilingDb, ratio)),
+    clipIn: 1 / (range * ceiling),
+    clipOut: ceiling,
+  };
+}
+
+/**
+ * Static (steady-state) output level in dBFS of a Web Audio hard-knee compressor for a constant input level,
+ * including its automatic makeup gain. Used to check the limiter stage arithmetic in tests.
+ */
+export function compressorStaticOutputDb(inputDb, thresholdDb, ratio) {
+  const curve = inputDb <= thresholdDb ? inputDb : thresholdDb + (inputDb - thresholdDb) / ratio;
+  return curve + compressorMakeupDb(thresholdDb, ratio);
+}
+
+/**
  * Bass-enhancer saturation: normalised tanh. Applied only to the low-passed band, it
  * generates odd harmonics (3rd, 5th) of the kick/bass fundamentals so the bass is
  * perceived on speakers that can't reproduce the fundamental, without adding much energy.

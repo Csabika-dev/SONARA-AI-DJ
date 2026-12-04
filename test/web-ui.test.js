@@ -8,7 +8,45 @@ import {
   formatTime, transitionSentence, trackMeta, formatDb, formatHz, gradientArt, initials, hashString,
   sliderToFreq, freqToSlider, meterFill, analysisStatus, hexToRgbTriplet, sessionSeconds,
 } from '../web/ui/format.js';
-import { sampleJourney, makeScale, energyAt, drawJourney } from '../web/ui/journeyCurve.js';
+import { sampleJourney, makeScale, energyAt, drawJourney, journeyClockOffset, playedOnJourney } from '../web/ui/journeyCurve.js';
+import { moodAfterVibeInput } from '../web/ui/startView.js';
+import { artworkSrc, setArtworkResolver } from '../web/ui/artwork.js';
+
+describe('journey clock', () => {
+  test('the offset may be negative after a mid-set mood change', () => {
+    assert.equal(journeyClockOffset(0, 40 * 60), -40, 'new journey at minute 0, 40 min into the set');
+    assert.equal(journeyClockOffset(25, 5 * 60), 20, 'restored session runs ahead');
+    assert.equal(journeyClockOffset(undefined, 600), 0);
+  });
+
+  test('played dots shift with the offset and never fall before the journey start', () => {
+    assert.deepEqual(playedOnJourney([{ elapsed: 2390, energy: 0.5 }, { elapsed: 2500, energy: 0.6 }], -40),
+      [{ elapsed: 0, energy: 0.5 }, { elapsed: 100, energy: 0.6 }]);
+    assert.deepEqual(playedOnJourney([{ elapsed: 60 }], 20), [{ elapsed: 1260 }]);
+    assert.deepEqual(playedOnJourney(null, 1), []);
+  });
+});
+
+describe('start view mood selection', () => {
+  test('clearing the vibe text returns to the tile the user picked, not the saved mood', () => {
+    assert.equal(moodAfterVibeInput({ text: 'warehouse', selected: 'techno', lastTileId: 'techno' }), 'custom');
+    assert.equal(moodAfterVibeInput({ text: '', selected: 'custom', lastTileId: 'techno' }), 'techno');
+    assert.equal(moodAfterVibeInput({ text: '   ', selected: 'custom', lastTileId: null }), 'club');
+    assert.equal(moodAfterVibeInput({ text: '', selected: 'house', lastTileId: 'techno' }), 'house');
+  });
+});
+
+describe('artwork src', () => {
+  test('the host resolver adds its token at render time only', () => {
+    assert.equal(artworkSrc('/api/artwork/a'), '/api/artwork/a');
+    setArtworkResolver((src) => (src.startsWith('/api/') ? `${src}?token=t` : src));
+    try {
+      assert.equal(artworkSrc('/api/artwork/a'), '/api/artwork/a?token=t');
+      assert.equal(artworkSrc('https://i.ytimg.com/x.jpg'), 'https://i.ytimg.com/x.jpg');
+      assert.equal(artworkSrc(null), null);
+    } finally { setArtworkResolver(null); }
+  });
+});
 
 describe('format helpers', () => {
   test('formatTime', () => {

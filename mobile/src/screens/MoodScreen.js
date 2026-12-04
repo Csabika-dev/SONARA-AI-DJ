@@ -21,8 +21,10 @@ export function MoodScreen({ onDone }) {
       await command(running ? 'setMood' : 'start', args);
       notify(running ? 'Mood changed. The DJ will move there smoothly.' : 'Starting…', 'ok');
       if (onDone) onDone();
-    } catch {
-      /* toast already shown */
+    } catch (err) {
+      // Toast already shown. A timeout here means the DJ is still planning/loading: show the Play tab,
+      // which updates when the session is ready.
+      if (err && err.kind === 'timeout' && onDone) onDone();
     } finally {
       setBusy(null);
     }

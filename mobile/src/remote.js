@@ -1,7 +1,7 @@
 // React glue around the pure client module: one shared client, a context and hooks.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { createRemoteClient, pair, throttle } from './client';
+import { createRemoteClient, isLongCommand, pair, throttle } from './client';
 import { loadPairing, savePairing, forgetToken } from './storage';
 
 const RemoteContext = createContext(null);
@@ -68,7 +68,9 @@ export function RemoteProvider({ children }) {
   const command = useCallback(
     (cmd, args) =>
       client.send(cmd, args).catch((err) => {
-        notify(err && err.message ? err.message : 'Something went wrong.');
+        // A slow start/mood change/skip is not an error: the DJ is still working and the next state shows it.
+        const stillWorking = err && err.kind === 'timeout' && isLongCommand(cmd);
+        notify(err && err.message ? err.message : 'Something went wrong.', stillWorking ? 'info' : 'error');
         throw err;
       }),
     [client, notify]

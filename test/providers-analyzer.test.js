@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAnalyzer } from '../src/providers/analyzerClient.js';
+import { createAnalyzer, createWorkerRunner } from '../src/providers/analyzerClient.js';
 
 const RATE = 22050;
 
@@ -98,6 +98,38 @@ test('analyzer: worker errors reject; a timed-out worker is terminated and repla
   mode = 'ok';
   assert.equal((await analyzer.analyze({ id: '4' })).bpm, 120);
   assert.equal(createWorker.created.length, 3, 'fresh worker after each fatal failure');
+});
+
+test('analyzer: a stalled download times out, aborts the fetch and frees the queue', async () => {
+  const api = fakeApi();
+  let seenSignal = null;
+  api.raw = (path, opts = {}) => {
+    api.calls.push(['RAW', path]);
+    if (path.endsWith('/stuck')) {
+      seenSignal = opts.signal;
+      return new Promise(() => {}); // the server never answers
+    }
+    return Promise.resolve({ arrayBuffer: async () => new ArrayBuffer(16) });
+  };
+  const analyzer = createAnalyzer({ api, createWorker: fakeWorkers(ok), createOfflineContext: fakeOfflineContexts([]), decodeTimeoutMs: 30 });
+  const stuck = analyzer.analyze({ id: 'stuck', title: 'Stuck' });
+  const next = analyzer.analyze({ id: 'next' });
+  await assert.rejects(stuck, (e) => e.code === 'ANALYSIS_TIMEOUT' && /timed out/.test(e.message));
+  assert.equal(seenSignal?.aborted, true, 'the download was aborted');
+  assert.equal((await next).bpm, 120, 'the queue moved on');
+});
+
+test('createWorkerRunner: analyses samples in the worker, transferring the buffer', async () => {
+  const createWorker = fakeWorkers(ok);
+  const runner = createWorkerRunner({ createWorker, workerUrl: '/w.js' });
+  const samples = new Float32Array(RATE);
+  const result = await runner.run(samples, RATE);
+  assert.deepEqual(result, { bpm: 120, duration: 1 });
+  assert.equal(createWorker.created.length, 1);
+  runner.dispose();
+  assert.equal(createWorker.created[0].terminated, true);
+  const failing = createWorkerRunner({ createWorker: () => { throw new Error('no workers here'); } });
+  await assert.rejects(failing.run(new Float32Array(4), RATE), /no workers here/);
 });
 
 test('analyzer: library queue stores results, reports progress and lets foreground jobs jump ahead', async () => {

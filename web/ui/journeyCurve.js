@@ -2,6 +2,26 @@
 // Geometry is pure (Node-testable); drawJourney only needs a CanvasRenderingContext2D.
 
 /**
+ * Minutes the journey clock is ahead of (positive) or behind (negative) the session clock. A restored session
+ * continues its journey (ahead); a mid-set mood change restarts the new journey at minute 0 (behind).
+ * `journeyElapsedMin` is DJSession.getState().journey.elapsedMin, `sessionElapsedSec` is DJState.session.elapsed.
+ */
+export function journeyClockOffset(journeyElapsedMin, sessionElapsedSec) {
+  if (!Number.isFinite(journeyElapsedMin)) return 0;
+  const sessionMin = Number.isFinite(sessionElapsedSec) ? sessionElapsedSec / 60 : 0;
+  return journeyElapsedMin - sessionMin;
+}
+
+/**
+ * Played-track dots on the journey timeline: session times shifted by the clock offset. A track that started before
+ * the current journey began (it was playing during a mood change) sits at the journey's start.
+ */
+export function playedOnJourney(played, offsetMin = 0) {
+  const shift = Number.isFinite(offsetMin) ? offsetMin * 60 : 0;
+  return (Array.isArray(played) ? played : []).map((p) => ({ ...p, elapsed: Math.max(0, p.elapsed + shift) }));
+}
+
+/**
  * Samples the planned energy over the visible time window.
  * `targetAt(journey, minutes, intensity)` is engine/journey.js targetAt. The window extends past the planned
  * duration once the set runs longer (the journey keeps a gentle wave there).

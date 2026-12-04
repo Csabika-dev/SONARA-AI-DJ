@@ -153,9 +153,9 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
 | Route | Auth | Notes |
 |---|---|---|
 | `GET /` , `/web/*`, `/src/*` | none | static files (correct MIME, no directory traversal) |
-| `GET /api/health` | none | `{ ok, version, claude: bool, youtubeApi: bool, musicDir, tracks }` |
-| `GET /api/host-token` | loopback only | `{ token, pairingCode }` |
-| `POST /api/pair` `{ code }` | none, rate-limited (5 tries / min / IP) | `{ token }` or 401 |
+| `GET /api/health` | none | `{ ok, version, claude: bool, youtubeApi: bool, tracks }`; `musicDir` is added only for loopback requests (the path usually contains the OS account name) |
+| `GET /api/host-token` | loopback only | `{ token, pairingCode, lanUrls, musicDir }` |
+| `POST /api/pair` `{ code }` | none, rate-limited (5 tries / min / IP) | `{ token }` or 401. 20 wrong codes (any address) within 15 min replace the code: that 401 says so, the terminal prints the new code and the host page gets `{ type: 'pairingCode' }` (ARCHITECTURE §4) |
 | `POST /api/pairing/regenerate`, `POST /api/tokens/revoke-all` | host token | |
 | `GET /api/library` | token | `{ tracks: [Track (with cached analysis merged)], musicDir }` |
 | `POST /api/library/path` `{ path }` | host token, loopback | sets music folder, rescans |
@@ -164,7 +164,7 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
 | `GET`/`PUT /api/analysis/:id` | token | analysis cache JSON (validated, ≤ 256 KB) |
 | `GET /api/yt/search?q=&limit=` | token | `[{ id, title, artist, album, duration, artwork, popularity }]` — Data API v3 when `YOUTUBE_API_KEY` set, otherwise YouTube Music web search (`WEB_REMIX` client, songs filter `EgWKAQIIAWoMEA4QChADEAQQCRAF`); 1 h in-memory cache |
 | `POST /api/plan` `{ moodId, text }` | token | `{ spec: JourneySpec }` from Claude, or `{ spec: null }` when Claude is unavailable/failed |
-| `GET /ws?role=host|remote&token=` | token (host role requires the host token) | WebSocket hub per ARCHITECTURE §4 |
+| `GET /ws?role=host|remote&token=` | token (host role requires the host token) | WebSocket hub per ARCHITECTURE §4. A bad host token is refused at the upgrade (HTTP 401/403); a missing or invalid remote token completes the handshake and is closed at once with code 4401 (close codes: ARCHITECTURE §4) |
 
 - `server/ws.js` — minimal RFC 6455: handshake, masked client frames, text/close/ping/pong, fragmentation, 64-bit lengths, 1 MB max message.
 - `server/hub.js` — routing: remote `command` → host (track which remote sent which id → route `ack` back); host `state` → cache + broadcast to remotes; `hostStatus` on host connect/disconnect; new remote gets `hello`, `hostStatus` and the cached state immediately.

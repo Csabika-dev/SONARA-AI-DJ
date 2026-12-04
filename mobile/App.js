@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { RemoteProvider, useRemote } from './src/remote';
+import { TOO_MANY_REMOTES_CLOSE_CODE } from './src/client';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { PlayScreen } from './src/screens/PlayScreen';
 import { MoodScreen } from './src/screens/MoodScreen';
@@ -46,6 +47,9 @@ function ConnectionBanners() {
     return (
       <Banner text="SONARA isn't open on your computer. Open it in the browser there and this connects by itself." />
     );
+  }
+  if (snapshot.status === 'reconnecting' && snapshot.lastCloseCode === TOO_MANY_REMOTES_CLOSE_CODE) {
+    return <Banner text="Too many phones are connected to SONARA. Close it on another device; this connects by itself." />;
   }
   if (snapshot.status === 'reconnecting') {
     return (

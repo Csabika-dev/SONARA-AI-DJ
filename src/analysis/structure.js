@@ -93,9 +93,12 @@ export function detectStructure(samples, sampleRate, opts = {}) {
     if (e - b + 1 >= minBars) {
       let start = barStart(b), end = barEnd(e);
       // Drop: energy and bass come back right after the breakdown.
-      const after = e + 1;
-      const back = after <= last && median(win(after, after + 2)) >= body - BODY_RANGE_DB / 1.5 && L[after] >= bodyLow - BREAK_LOW_DB / 2;
-      if (back) {
+      // A breakdown that ends mid-bar leaves one mixed bar (part breakdown, part body) that is neither clearly
+      // low nor clearly back; then the drop is the next bar. (Neither e+1 nor e+2 is low, or the run would
+      // have been extended.)
+      const isBack = (a) => a <= last && median(win(a, a + 2)) >= body - BODY_RANGE_DB / 1.5 && L[a] >= bodyLow - BREAK_LOW_DB / 2;
+      const after = isBack(e + 1) ? e + 1 : isBack(e + 2) ? e + 2 : -1;
+      if (after >= 0) {
         let drop = barStart(after);
         if (gridded) {
           const k = Math.round((drop - tempo.beatOffset) / phraseLen);

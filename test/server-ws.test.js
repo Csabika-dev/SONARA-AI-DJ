@@ -5,6 +5,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import { CLOSE_CODES, MAX_REMOTES, createHub } from '../server/hub.js';
 import { createServer } from '../server/index.js';
 import { acceptKey, encodeFrame } from '../server/ws.js';
 
@@ -156,17 +158,65 @@ describe('WebSocket hub over a real server', () => {
     await Promise.all([host.closed, remote.closed]);
   });
 
-  test('rejects bad tokens and roles at the handshake', async () => {
+  test('rejects bad host tokens and roles at the handshake', async () => {
     const attempts = [
-      `${wsBase}?role=remote&token=wrong`,
-      `${wsBase}?role=remote`,
       `${wsBase}?role=host&token=${remoteToken}`,
+      `${wsBase}?role=host`,
       `${wsBase}?role=admin&token=${hostToken}`,
     ];
     for (const url of attempts) {
       const c = connect(url);
       await assert.rejects(c.opened);
     }
+  });
+
+  test('closes remotes with a missing or unknown token with 4401 and never attaches them', async () => {
+    for (const url of [`${wsBase}?role=remote&token=wrong`, `${wsBase}?role=remote`]) {
+      const c = connect(url);
+      const closeEvent = await c.closed;
+      assert.equal(closeEvent.code, 4401, url);
+      assert.equal(closeEvent.reason, 'Missing or invalid token');
+      assert.deepEqual(c.inbox, [], 'no hello or state for an unauthenticated remote');
+      assert.equal(app.hub.remoteCount, 0);
+    }
+  });
+});
+
+describe('hub capacity', () => {
+  /** Minimal in-memory connection for the hub. */
+  function fakeConn() {
+    const conn = new EventEmitter();
+    conn.sent = [];
+    conn.closedWith = null;
+    conn.send = (text) => conn.sent.push(JSON.parse(text));
+    conn.close = (code, reason) => { conn.closedWith = { code, reason }; };
+    return conn;
+  }
+
+  test('a remote over the limit is closed with a non-auth code so it retries later', () => {
+    const hub = createHub();
+    const conns = Array.from({ length: MAX_REMOTES }, () => fakeConn());
+    for (const c of conns) hub.attach(c, 'remote');
+    assert.equal(hub.remoteCount, MAX_REMOTES);
+    const extra = fakeConn();
+    hub.attach(extra, 'remote');
+    assert.equal(hub.remoteCount, MAX_REMOTES);
+    assert.equal(extra.closedWith.code, 1013);
+    assert.equal(extra.closedWith.code, CLOSE_CODES.TRY_AGAIN_LATER);
+    // Must never be mistaken for a revoked pairing by clients.
+    assert.ok(![1008, 4001, 4003, 4401, 4403].includes(extra.closedWith.code));
+    assert.deepEqual(extra.sent, []);
+  });
+
+  test('notifyPairingCode reaches the host only', () => {
+    const hub = createHub();
+    const host = fakeConn();
+    const remote = fakeConn();
+    hub.attach(host, 'host');
+    hub.attach(remote, 'remote');
+    hub.notifyPairingCode('123456', 'too-many-failures');
+    assert.deepEqual(host.sent.at(-1), { type: 'pairingCode', pairingCode: '123456', reason: 'too-many-failures' });
+    assert.ok(!remote.sent.some((m) => m.type === 'pairingCode'));
   });
 });
 
