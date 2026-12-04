@@ -125,7 +125,7 @@ function httpError(status, message) {
 }
 
 /**
- * @returns {{ call(endpoint: 'search'|'browse'|'next'|'playlist/create'|'browse/edit_playlist', body: object, opts?: { retry?: boolean }) => Promise<object>, config() => object }}
+ * @returns {{ call(endpoint: 'search'|'browse'|'next'|'playlist/create'|'browse/edit_playlist'|'like/like', body: object, opts?: { retry?: boolean }) => Promise<object>, config() => object }}
  */
 export function createInnertube({
   win = globalThis.window,

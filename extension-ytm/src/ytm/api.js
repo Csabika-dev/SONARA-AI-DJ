@@ -1,5 +1,6 @@
 // YouTube Music API client over InnerTube: songs search, playlists (with continuations), Liked songs,
-// library playlists, radio and per-artist songs; createPlaylist for "Save set to YouTube Music".
+// library playlists, radio and per-artist songs; createPlaylist for "Save set to YouTube Music"; likeSong for the
+// opt-in "Also like it on YouTube Music".
 
 import {
   parseSearchPage,
@@ -207,5 +208,21 @@ export function createYtmApi({ innertube, log = () => {} }) {
     return { playlistId, url: `https://music.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`, added, failed };
   }
 
-  return { search, playlist, liked, libraryPlaylists, radio, artistSongs, signedIn, createPlaylist };
+  /**
+   * Likes one song on YouTube Music (the same request as YT Music's own thumbs-up). Only called when the user
+   * turned on "Also like it on YouTube Music" AND pressed Like. Never retried. → { ok: true }
+   */
+  async function likeSong(videoId) {
+    if (!signedIn()) throw authError('Sign in to YouTube Music to like songs there');
+    if (!isVideoId(videoId)) throw new Error('Invalid video id');
+    try {
+      await innertube.call('like/like', { target: { videoId } }, { retry: false });
+    } catch (e) {
+      if (e?.code === 'AUTH') throw authError('YouTube Music refused the like: sign in again');
+      throw e;
+    }
+    return { ok: true };
+  }
+
+  return { search, playlist, liked, libraryPlaylists, radio, artistSongs, signedIn, createPlaylist, likeSong };
 }

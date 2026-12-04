@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp, eventArgs, memoryStorage, TASTE_KEY } from '../extension-ytm/src/app/controller.js';
 import { SETTINGS_KEY } from '../extension-ytm/src/app/settings.js';
+import { createTasteStore } from '../extension-ytm/src/taste/taste.js';
 import { STORAGE_KEY as SESSION_KEY } from '../src/engine/session.js';
 
 // ---------------------------------------------------------------------------------------------------------
@@ -141,14 +142,14 @@ class FakeTaste {
   decays = 0;
   constructor(opts) { this.opts = opts; }
   get() { return {}; }
-  feedback(e) { this.events.push({ type: e.type, id: e.track?.id, playedSec: e.playedSec }); }
+  feedback(e) { this.events.push({ type: e.type, id: e.track?.id ?? e.track?.videoId, playedSec: e.playedSec }); }
   setSeeds(s) { this.seeds.push(s); }
   learnGenres() {}
   decay() { this.decays++; }
   async flush() { this.flushes++; }
 }
 
-function makeEnv({ signedIn = true, storage = new FakeStorage(), parseSourceUrl, library = [{ id: 'PLrun', title: 'Running Mix', count: 12 }], libraryError = null } = {}) {
+function makeEnv({ signedIn = true, storage = new FakeStorage(), parseSourceUrl, library = [{ id: 'PLrun', title: 'Running Mix', count: 12 }], libraryError = null, tasteFactory = null, apiExtra = {} } = {}) {
   const timers = new FakeTimers();
   const made = { decks: [], performers: [], catalogs: [], tastes: [], analyzers: [], prelisteners: [], uis: [], guards: [] };
   const winListeners = new Map();
@@ -182,8 +183,9 @@ function makeEnv({ signedIn = true, storage = new FakeStorage(), parseSourceUrl,
     createYtmApi: () => ({
       signedIn: () => env.signedIn,
       libraryPlaylists: async () => { if (libraryError) throw libraryError; return library; },
+      ...apiExtra,
     }),
-    createTasteStore: (o) => { const t = new FakeTaste(o); made.tastes.push(t); return t; },
+    createTasteStore: (o) => { const t = tasteFactory ? tasteFactory(o) : new FakeTaste(o); made.tastes.push(t); return t; },
     createAnalysisCache: (o) => ({ o }),
     createYtmCatalog: (o) => { const c = new FakeCatalog(o); made.catalogs.push(c); return c; },
     createPrelistener: (o) => {
@@ -910,5 +912,214 @@ describe('ytm controller: local AI planner', () => {
     assert.deepEqual(storage.llmCalls.at(-1), { op: 'open-setup' });
     storage.replies['open-setup'] = { ok: false, code: 'no-background' };
     assert.equal((await env.app.dispatch('openAiSetup', {})).ok, false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Taste learning in the extension: Never play, Undo / Play again, the opt-in YouTube Music like, Listening ahead
+
+describe('ytm controller: never play and taste options', () => {
+  const realTaste = (env) => (o) => createTasteStore({ ...o, timers: { setTimeout: env.timers.setTimeout, clearTimeout: env.timers.clearTimeout }, now: env.timers.now });
+
+  test('ban records "ban", skips the track and offers Undo; unban lifts it', async () => {
+    const env = await started();
+    const id = env.perf().decks.A.track.id;
+    const r = await env.app.dispatch('ban');
+    await flush();
+    assert.equal(r.ok, true);
+    assert.deepEqual(env.taste().events.filter((e) => e.type === 'ban').map((e) => e.id), [id]);
+    assert.deepEqual(env.state().taste.lastBanned, { id, title: `Song ${id}` });
+    assert.match(env.state().status, /won't play again/);
+    assert.equal(env.state().liked, false);
+    const u = await env.app.dispatch('unban');
+    assert.equal(u.ok, true);
+    assert.deepEqual(env.taste().events.filter((e) => e.type === 'unban').map((e) => e.id), [id]);
+    assert.equal(env.state().taste.lastBanned, null);
+    const again = await env.app.dispatch('unban');
+    assert.equal(again.ok, false);
+    assert.match(again.error, /Nothing to undo/);
+  });
+
+  test('banned and disliked tracks are never picked again; "Play again" from the list brings a track back', async () => {
+    // The store is built in init(), after makeEnv returned, so the factory can read env2's fake timers.
+    const env2 = makeEnv({ tasteFactory: (o) => realTaste(env2)(o) });
+    await env2.app.init();
+    await env2.app.dispatch('openPanel');
+    await flush();
+    await env2.app.dispatch('start', { mood: 'house' });
+    await flush();
+    const live = env2.perf().decks.A.track;
+    await env2.app.dispatch('ban');
+    await flush();
+    const st = env2.state();
+    assert.deepEqual(st.taste.banned.map((b) => b.id), [live.id]);
+    assert.equal(st.taste.banned[0].title, live.title);
+    assert.deepEqual(st.taste.counts, { liked: 0, disliked: 0, banned: 1 });
+    const catalog = env2.app._internals().engine.catalog;
+    const ids = (await catalog.discover({}, { exclude: new Set(), limit: 40 })).map((t) => t.id);
+    assert.ok(!ids.includes(live.id), 'the banned track is filtered out of discovery');
+    // Play again by id (from the Music tab list).
+    await env2.app.dispatch('unban', { id: live.id });
+    assert.deepEqual(env2.state().taste.banned, []);
+    const back = (await catalog.discover({}, { exclude: new Set(), limit: 40 })).map((t) => t.id);
+    assert.ok(back.includes(live.id));
+    // Taste persisted in extension storage (explicit signals are saved within 250 ms).
+    env2.timers.advance(300);
+    assert.ok(env2.storage.get(TASTE_KEY), 'taste written to extension storage');
+    // Dislike: also filtered out, and it stays out.
+    const now = env2.app._internals().liveTrack;
+    await env2.app.dispatch('dislike');
+    await flush();
+    const after = (await catalog.discover({}, { exclude: new Set(), limit: 40 })).map((t) => t.id);
+    assert.ok(!after.includes(now.id), 'the disliked track is filtered out of discovery');
+    assert.equal(env2.state().taste.counts.disliked, 1);
+  });
+
+  test('pressing Dislike / Never play again on a track that is still live changes the artist only once', async () => {
+    const env2 = makeEnv({ tasteFactory: (o) => realTaste(env2)(o) });
+    await env2.app.init();
+    await env2.app.dispatch('openPanel');
+    await flush();
+    await env2.app.dispatch('start', { mood: 'house' });
+    await flush();
+    const session = env2.app._internals().engine.session;
+    session.skip = async () => false; // 'Already mixing into the next track': the track stays live
+    const live = env2.app._internals().liveTrack;
+    const key = live.artists[0].name.toLowerCase();
+    for (let i = 0; i < 3; i++) assert.equal((await env2.app.dispatch('dislike')).ok, true);
+    const store = env2.made.tastes.at(-1);
+    assert.equal(store.get().artists[key].w, -0.6);
+    for (let i = 0; i < 5; i++) assert.equal((await env2.app.dispatch('ban')).ok, true);
+    assert.equal(store.get().artists[key].w, -0.9, 'one ban on top of one dislike');
+    assert.ok(store.get().artists[key].w > -1.5, 'the artist is not excluded');
+    assert.equal(env2.app._internals().liveTrack.id, live.id);
+  });
+
+  test('a failed YouTube Music like can be retried with Like; turning the option on later also sends it', async () => {
+    let fail = true;
+    const liked = [];
+    const env = makeEnv({ apiExtra: { likeSong: async (id) => { if (fail) throw new Error('HTTP 503'); liked.push(id); return { ok: true }; } } });
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    env.catalog().pools.mood = Array.from({ length: 12 }, (_, i) => makeTrack(`vid${String(i).padStart(8, '0')}`));
+    await env.app.dispatch('setTasteOptions', { likeOnYtm: true });
+    await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    const vid = env.app._internals().liveTrack.videoId;
+    await env.app.dispatch('like');
+    assert.match(env.state().status, /did not take the like/);
+    fail = false;
+    const retry = await env.app.dispatch('like');
+    assert.equal(retry.already, true);
+    assert.deepEqual(liked, [vid], 'the second press sends the like again');
+    assert.match(env.state().status, /on YouTube Music/);
+    assert.equal(env.taste().events.filter((e) => e.type === 'like').length, 1, 'SONARA counts the like once');
+    await env.app.dispatch('like');
+    assert.deepEqual(liked, [vid], 'once it went through, nothing more is sent');
+
+    // Liked with the option off, then the option turned on: Like sends it now.
+    await env.app.dispatch('setTasteOptions', { likeOnYtm: false });
+    await env.app.dispatch('skip');
+    await flush();
+    env.timers.advance(250);
+    await flush();
+    const next = env.app._internals().liveTrack;
+    assert.notEqual(next.videoId, vid);
+    await env.app.dispatch('like');
+    assert.deepEqual(liked, [vid]);
+    await env.app.dispatch('setTasteOptions', { likeOnYtm: true });
+    await env.app.dispatch('like');
+    assert.deepEqual(liked, [vid, next.videoId]);
+  });
+
+  test('"Also like it on YouTube Music" is off by default, saved when turned on, and only then calls the like endpoint', async () => {
+    const liked = [];
+    const env = makeEnv({ apiExtra: { likeSong: async (id) => { liked.push(id); return { ok: true }; } } });
+    await env.app.init();
+    assert.equal(env.state().taste.likeOnYtm, false);
+    await env.app.dispatch('openPanel');
+    await flush();
+    env.catalog().pools.mood = Array.from({ length: 12 }, (_, i) => makeTrack(`vid${String(i).padStart(8, '0')}`));
+    await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    const vid = env.perf().decks.A.track.videoId;
+    assert.equal(vid.length, 11);
+    await env.app.dispatch('like');
+    assert.deepEqual(liked, [], 'off: SONARA-only like');
+    await env.app.dispatch('setTasteOptions', { likeOnYtm: true });
+    assert.equal(JSON.parse(env.storage.get(SETTINGS_KEY)).taste.likeOnYtm, true);
+    assert.equal(env.state().taste.likeOnYtm, true);
+    await env.app.dispatch('skip');
+    await flush();
+    env.timers.advance(250);
+    await flush();
+    const now = env.app._internals().liveTrack;
+    assert.notEqual(now.id, vid);
+    await env.app.dispatch('like');
+    assert.deepEqual(liked, [now.videoId]);
+    assert.match(env.state().status, /on YouTube Music/);
+    // Never for implicit signals (skips, full plays) and never when signed out.
+    env.signedIn = false;
+    await env.app.dispatch('skip');
+    await flush();
+    env.timers.advance(250);
+    await flush();
+    await env.app.dispatch('like');
+    assert.equal(liked.length, 1);
+    assert.match(env.state().status, /sign in/i);
+    await env.app.dispatch('setTasteOptions', { likeOnYtm: false });
+    assert.equal(JSON.parse(env.storage.get(SETTINGS_KEY)).taste.likeOnYtm, false);
+  });
+
+  test('a failing YouTube Music like keeps the SONARA like and says so', async () => {
+    const env = makeEnv({ apiExtra: { likeSong: async () => { throw new Error('HTTP 403'); } } });
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    env.catalog().pools.mood = Array.from({ length: 12 }, (_, i) => makeTrack(`vid${String(i).padStart(8, '0')}`));
+    await env.app.dispatch('setTasteOptions', { likeOnYtm: true });
+    await env.app.dispatch('start', { mood: 'house' });
+    await flush();
+    const r = await env.app.dispatch('like');
+    assert.equal(r.ok, true);
+    assert.equal(env.state().liked, true);
+    assert.equal(env.taste().events.filter((e) => e.type === 'like').length, 1);
+    assert.match(env.state().status, /did not take the like \(HTTP 403\)/);
+    assert.equal(env.state().statusLevel, 'error');
+  });
+});
+
+describe('ytm controller: listening ahead', () => {
+  test('idle → ready with the measured BPM and key; estimated; live pre-listen progress and the analysing phase', async () => {
+    const idle = makeEnv();
+    await idle.app.init();
+    assert.deepEqual(idle.state().ahead, { phase: 'idle' });
+
+    const env = await started();
+    const a = env.state().ahead;
+    assert.equal(a.phase, 'ready', JSON.stringify(a));
+    assert.equal(a.bpm, 124);
+    assert.equal(a.key, '8A');
+    const { deckTracks, live } = env.app._internals();
+    const nextDeck = live === 'A' ? 'B' : 'A';
+    deckTracks[nextDeck].estimated = true;
+    assert.equal(env.state().ahead.phase, 'estimated');
+    deckTracks[nextDeck].estimated = false;
+
+    // A pre-listen of another candidate in flight: progress from the decks, then the analysing phase.
+    const raw = env.made.prelisteners.at(-1);
+    let release;
+    raw.analyze = () => new Promise((r) => { release = r; });
+    const job = env.app._internals().engine.prelistener.analyze(makeTrack('zz'), {});
+    env.decks().emit('prelisten-progress', { fraction: 0.42 }, nextDeck);
+    let s = env.state().ahead;
+    assert.deepEqual({ phase: s.phase, fraction: s.fraction, title: s.title }, { phase: 'listening', fraction: 0.42, title: 'Song zz' });
+    raw.o.onState({ deck: nextDeck, phase: 'analysing' });
+    s = env.state().ahead;
+    assert.equal(s.phase, 'analysing');
+    release(null);
+    await job;
+    assert.equal(env.state().ahead.phase, 'ready');
   });
 });

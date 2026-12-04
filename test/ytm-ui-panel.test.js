@@ -602,3 +602,136 @@ describe('ytm ui: AI planner block (local AI)', () => {
     assert.doesNotThrow(() => ui.update(baseState()));
   });
 });
+
+describe('ytm ui: taste, listening ahead, tidy settings', () => {
+  const track = { title: 'Strobe', artist: 'deadmau5', position: 65, duration: 600 };
+
+  test('Like / Dislike / Never play dispatch; Undo shows after a ban; buttons follow the state', () => {
+    const { ui, calls } = setup();
+    const m = ui.parts.mix;
+    ui.update(baseState());
+    assert.equal(m.banBtn.disabled, true);
+    assert.equal(m.undoRow.hidden, true);
+    ui.update(baseState({ running: true, track }));
+    assert.equal(m.banBtn.disabled, false);
+    assert.equal(m.banBtn.textContent, 'Never play');
+    m.likeBtn.click();
+    m.dislikeBtn.click();
+    m.banBtn.click();
+    assert.deepEqual(calls.slice(-3).map((c) => c[0]), ['like', 'dislike', 'ban']);
+    ui.update(baseState({ running: true, track, taste: { likeOnYtm: false, lastBanned: { id: 'abc', title: 'Annoying' }, banned: [], counts: {} } }));
+    assert.equal(m.undoRow.hidden, false);
+    assert.ok(m.undoRow.textContent.includes('"Annoying" won\'t play again.'));
+    m.undoBtn.click();
+    assert.deepEqual(calls.at(-1), ['unban', {}]);
+  });
+
+  test('"Also like it on YouTube Music" is an explicit, off-by-default toggle', () => {
+    const { ui, calls } = setup();
+    const m = ui.parts.mix;
+    ui.update(baseState({ taste: { likeOnYtm: false } }));
+    assert.equal(m.ytmLike.checked, false);
+    assert.equal(m.ytmLike.disabled, false);
+    assert.match(m.ytmLikeHint.textContent, /stay in SONARA/);
+    m.ytmLike.checked = true;
+    m.ytmLike.dispatch('change');
+    assert.deepEqual(calls.at(-1), ['setTasteOptions', { likeOnYtm: true }]);
+    ui.update(baseState({ taste: { likeOnYtm: true } }));
+    assert.equal(m.ytmLike.checked, true);
+    ui.update(baseState({ signedIn: false, taste: { likeOnYtm: false } }));
+    assert.equal(m.ytmLike.disabled, true, 'cannot be turned on while signed out');
+    assert.match(m.ytmLikeHint.textContent, /Sign in/);
+    ui.update(baseState({ signedIn: false, taste: { likeOnYtm: true } }));
+    assert.equal(m.ytmLike.disabled, false, 'but can always be turned off');
+  });
+
+  test('"Listening ahead" shows the pre-listen %, the analysing step, Ready facts and Estimated', () => {
+    const { ui } = setup();
+    const m = ui.parts.mix;
+    ui.update(baseState({ running: false, ahead: { phase: 'idle' } }));
+    assert.equal(m.ahead.hidden, true);
+    ui.update(baseState({ running: true, track, ahead: { phase: 'listening', fraction: 0.42, title: 'Opus' } }));
+    assert.equal(m.ahead.hidden, false);
+    assert.equal(m.aheadLabel.textContent, 'Listening ahead to "Opus" · 42 %');
+    assert.equal(m.aheadFill.style.getPropertyValue('width'), '42%');
+    assert.equal(m.aheadBar.getAttribute('aria-valuenow'), '42');
+    assert.equal(m.aheadBar.hidden, false);
+    ui.update(baseState({ running: true, track, ahead: { phase: 'analysing', fraction: 1, title: 'Opus' } }));
+    assert.match(m.aheadLabel.textContent, /working out the beat and key/);
+    ui.update(baseState({ running: true, track, ahead: { phase: 'ready', bpm: 126, key: '8A', title: 'Opus' } }));
+    assert.equal(m.aheadLabel.textContent, 'Ready: 126 BPM · 8A');
+    assert.equal(m.ahead.classList.contains('busy'), false);
+    ui.update(baseState({ running: true, track, ahead: { phase: 'estimated', bpm: 126, key: '8A' } }));
+    assert.equal(m.aheadLabel.textContent, 'Estimated: ~126 BPM · 8A');
+    assert.equal(m.aheadBar.hidden, true, 'no bar for estimates');
+  });
+
+  test('the AI planner is a collapsible block after Save set, with its status in the heading', () => {
+    const { ui } = setup();
+    const m = ui.parts.mix;
+    assert.equal(m.aiMore.tagName, 'DETAILS');
+    const kids = m.el.children;
+    assert.equal(kids.at(-1), m.aiMore, 'AI planner is last');
+    assert.equal(kids.at(-2), m.saveSet.el, 'Save set right before it');
+    assert.ok(m.aiMore.textContent.includes('AI planner'));
+    ui.update(baseState({ ai: { provider: 'auto', backend: 'auto', model: null, permission: true, selected: { backend: 'ollama', model: 'qwen3:8b' }, status: {} } }));
+    assert.ok(find(m.aiMore, (n) => n.tagName === 'SUMMARY').textContent.includes('Local AI: qwen3:8b'));
+    ui.update(baseState({ ai: { provider: 'builtin', backend: 'auto', model: null } }));
+    assert.ok(find(m.aiMore, (n) => n.tagName === 'SUMMARY').textContent.includes('Built-in (no AI)'));
+  });
+
+  test('single-key shortcuts work only while the panel has focus, never while typing', () => {
+    const { doc, ui, calls, root } = setup();
+    const host = doc.getElementById(ROOT_ID);
+    const n0 = calls.length;
+    doc.key({ key: 'l', code: 'KeyL' });
+    assert.equal(calls.length, n0, 'page focus: L belongs to YouTube Music');
+    ui.setOpen(true);
+    root.activeElement = ui.parts.mix.likeBtn;
+    doc.key({ key: 'l', code: 'KeyL', target: host, composedPath: () => [host] });
+    assert.deepEqual(calls.at(-1), ['like', {}]);
+    doc.key({ key: 'd', code: 'KeyD', target: host, composedPath: () => [host] });
+    assert.deepEqual(calls.at(-1), ['dislike', {}]);
+    const e = doc.key({ key: 'x', code: 'KeyX', target: host, composedPath: () => [host] });
+    assert.deepEqual(calls.at(-1), ['ban', {}]);
+    assert.equal(e.defaultPrevented, true);
+    doc.key({ key: 'n', code: 'KeyN', target: host, composedPath: () => [host] });
+    assert.deepEqual(calls.at(-1), ['skip', {}]);
+    const n1 = calls.length;
+    root.activeElement = ui.parts.mix.customInput;
+    doc.key({ key: 'l', code: 'KeyL', target: host, composedPath: () => [host] });
+    assert.equal(calls.length, n1, 'typing "l" in the vibe box does nothing');
+    doc.key({ key: 'N', code: 'KeyN', altKey: true, shiftKey: true, target: host, composedPath: () => [host] });
+    assert.equal(calls.length, n1, 'Alt+Shift shortcuts are ignored while typing inside the panel too');
+    root.activeElement = ui.parts.launcher.el;
+    doc.key({ key: 'l', code: 'KeyL', target: host, composedPath: () => [host] });
+    assert.equal(calls.length, n1, 'the launcher is not the panel');
+    ui.setOpen(false);
+    root.activeElement = ui.parts.mix.likeBtn;
+    doc.key({ key: 'l', code: 'KeyL', target: host, composedPath: () => [host] });
+    assert.equal(calls.length, n1, 'closed panel: no single-key shortcuts');
+  });
+
+  test('Music tab: what SONARA learned and the "Never play" list with Play again', () => {
+    const { ui, calls } = setup();
+    const mu = ui.parts.music;
+    ui.update(baseState({ tab: 'music', taste: { counts: { liked: 0, disliked: 0, banned: 0 }, banned: [] } }));
+    assert.match(mu.learnedLine.textContent, /Nothing yet/);
+    assert.equal(mu.bannedBox.children.length, 0);
+    ui.update(baseState({ tab: 'music', taste: { counts: { liked: 3, disliked: 1, banned: 2 }, banned: [
+      { id: 'aaaaaaaaaaa', title: 'Annoying', artist: 'Someone', at: 2 }, { id: 'bbbbbbbbbbb', title: 'Too loud', artist: '', at: 1 },
+    ] } }));
+    assert.equal(mu.learnedLine.textContent, '3 liked · 1 disliked · 2 never play');
+    assert.equal(mu.bannedBox.children.length, 2);
+    assert.ok(mu.bannedBox.textContent.includes('Annoying'));
+    find(mu.bannedBox, (n) => n.getAttribute('aria-label') === 'Play "Annoying" again').click();
+    assert.deepEqual(calls.at(-1), ['unban', { id: 'aaaaaaaaaaa' }]);
+  });
+
+  test('the Sound tab lists the panel shortcuts', () => {
+    const { ui } = setup();
+    const txt = ui.parts.sound.el.textContent;
+    assert.ok(txt.includes('Never play this track again'));
+    assert.ok(txt.includes('While the panel has focus'));
+  });
+});

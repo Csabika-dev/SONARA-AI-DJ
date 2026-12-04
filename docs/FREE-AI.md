@@ -235,6 +235,18 @@ passing: when a test injects `fetchImpl` the detector uses it, and detection mus
 The test route bypasses the auto "preset" rule: it always plans with `text`, using the provider the settings select
 (`auto` → local then Claude).
 
+One-click Ollama routes (section 2.6; all host only):
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/ai/ollama` | `?refresh=1` re-probes | `{ installed, running, probeError, starting, startError, hasModel, recommended: { name, label, size, bytes }, alternatives, downloadUrl, pull: PullState }` |
+| `POST /api/ai/ollama/start` | `{}` | `{ ok, already?, code?, error?, info }`; `code`: `not-installed` / `spawn` / `timeout` / `bad-url` |
+| `POST /api/ai/ollama/pull` | `{ model? }` (default the recommended model; only names from the recommended list) | 202 `{ pull }`; 409 when Ollama is not running or a download runs; 400 for another model |
+| `GET /api/ai/ollama/pull` | – | `{ pull }` |
+| `POST /api/ai/ollama/pull/cancel` | `{}` | `{ pull }` |
+
+`PullState = { state: 'idle'|'running'|'done'|'error'|'cancelled', model, status, completed, total, percent|null, error }`.
+
 ### 2.4 Settings UI (`web/ui/settingsPanel.js`, `web/app.js`, `web/styles.css`)
 
 Replace the "AI planner" block (keep the YouTube line):
@@ -261,6 +273,39 @@ JSON, fences, think/response_format retries, loopback guard), `test/server-ai.te
 `settings` so no test ever probes real ports), `test/server-ai-local.test.js` (routing table above, zod rejection →
 null, lastPlan), `test/server-ai-routes.test.js` (guards: host-only routes refuse LAN and missing token; 400s;
 persistence to a temp `dataDir`), and `test/web-ui.test.js` updates for the panel.
+
+### 2.6 One-click free AI (`server/ollama-setup.js`, `server/api.js`, `web/ui/settingsPanel.js`)
+
+Settings → AI planner shows a helper box (for Auto and Local) that walks a new user to a working local model.
+Every action is one explicit button click; opening Settings or pressing Refresh never starts or downloads anything.
+
+| Ollama state | The box shows |
+|---|---|
+| not installed (no binary found, nothing answers) | a link to https://ollama.com/download and three steps: install, press Refresh / Start Ollama, Download recommended model |
+| installed, not running | **Start Ollama**: the server spawns the installed binary as `ollama serve` (detached, no window, `OLLAMA_HOST` set to the loopback host:port of the configured Ollama URL, so it never listens on the network) and waits up to 20 s for `/api/tags` to answer |
+| running, no usable chat model | **Download recommended model (qwen2.5:3b, 1.9 GB)**: `POST /api/pull { model, stream: true }`; the server folds the NDJSON progress lines into one percentage that the page polls (live bar, percent, MB of GB, **Cancel download**, errors). No data for 90 s → "stalled" error. Ollama keeps partial downloads, so Download again resumes |
+| running with a model | hidden |
+| something else answers on the port (403, wrong reply) | hidden (the backend line explains it) |
+
+The binary is looked up on `PATH`, then at the installers' default places: Windows
+`%LOCALAPPDATA%\Programs\Ollama\ollama.exe` (and `%ProgramFiles%\Ollama\ollama.exe`); macOS
+`/Applications/Ollama.app/Contents/Resources/ollama`, `~/Applications/…`, `/opt/homebrew/bin`, `/usr/local/bin`;
+Linux `/usr/local/bin`, `/usr/bin`, `/bin`, `~/.local/bin`. The path is never sent to the page or written to the
+log (it contains the account name). A spawn failure is reported only with its error code, for example
+"Could not start Ollama (EACCES)", because Node's spawn error message contains the path.
+
+Recommended model: `qwen2.5:3b` (1.9 GB, Qwen 2.5 is strong at structured JSON output and runs on a CPU); the only
+other allowed name is `llama3.2:3b` (2.0 GB). Bigger models (`qwen3:8b`, …) stay a manual `ollama pull`. When a
+download finishes, the server selects the model (`local: { backend: 'ollama', model }`, saved with `saveConfig`;
+the provider is unchanged), and the page runs the normal **Test** if the download was started from that page.
+While the model is selected the pull stays `running` with `status: 'selecting model'` (percent 100, nothing left
+to cancel); `done` is reported only after the selection is saved and the AI status is refreshed, so the page never
+sees `done` next to a stale "no chat model" status.
+
+Tests: `test/server-ollama-setup.test.js` (candidate paths per OS, fake spawn: arguments, detached, loopback
+`OLLAMA_HOST`, double click spawns once, not installed / spawn error without the binary path / timeout; a fake Ollama HTTP server streaming
+`/api/pull`: progress, success → model selected before `done`, error line, HTTP 500, early end, cancel, stall; route guards) and
+`test/web-ollama-setup.test.js` (view states, progress sentences, host-token client).
 
 ---
 

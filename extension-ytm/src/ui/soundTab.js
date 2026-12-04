@@ -2,7 +2,7 @@
 // Disabled with a one-line reason when the decks run in safe mode (no Web Audio graph: eq:false).
 
 import { setText, setProp } from './h.js';
-import { SHORTCUTS } from './format.js';
+import { SHORTCUTS, PANEL_SHORTCUTS } from './format.js';
 
 export const FX = [
   { name: 'reverb', label: 'Reverb', what: 'Adds space' },
@@ -69,7 +69,9 @@ export function createSoundTab(b, { dispatch, isFocused = () => false }) {
       h('div', { class: 'hint' }, 'Each deck is limited below full scale, so the mix never clips.')),
     h('div', { class: 'section keys' }, h('div', { class: 'label' }, 'Keyboard'),
       SHORTCUTS.map((s) => h('div', null, h('kbd', null, s.label), ` ${s.what}`)),
-      h('div', null, h('kbd', null, 'Esc'), ' Close the panel')),
+      h('div', null, h('kbd', null, 'Esc'), ' Close the panel'),
+      h('div', { class: 'hint' }, 'While the panel has focus (click in it first):'),
+      PANEL_SHORTCUTS.map((s) => h('div', null, h('kbd', null, s.label), ` ${s.what}`))),
   );
 
   function setRange(input, value) {

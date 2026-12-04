@@ -7,6 +7,7 @@ import path from 'node:path';
 import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, TRACK_ID_RE, validateAnalysis } from './analysis-store.js';
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import { MAX_TASTE_BYTES } from './taste.js';
+import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
 import {
   HttpError, bearerToken, clientIp, isLocalRequest, readJson, sendJson,
 } from './http-util.js';
@@ -89,7 +90,7 @@ function requireAnalysisId(id) {
 }
 
 /** Builds the API request handler over the server's services. */
-export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null }) {
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {} }) {
   // ---- guards ----
   const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
 
@@ -330,6 +331,74 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     }
   }
 
+  // ---- one-click free AI: start an installed Ollama, download the recommended model (FREE-AI 2.6; host only) ----
+  // Nothing runs by itself: each action is one explicit POST from the host's Settings page (a button click).
+  /** After a finished download: select the model (Ollama backend) and save it, so the next plan uses it. */
+  async function selectPulledModel(model) {
+    if (typeof planner.setSettings !== 'function') return;
+    const checked = validateAiPatch({ local: { backend: 'ollama', model } }, planner.getSettings());
+    if (!checked.ok) return;
+    const settings = planner.setSettings(checked.value);
+    await saveConfig({ ai: settings });
+    await planner.status?.({ refresh: true });
+  }
+
+  const ollama = createOllamaSetup({
+    getUrl: () => planner.getSettings?.().local?.ollamaUrl,
+    onModelReady: selectPulledModel,
+    log,
+    ...ollamaOptions,
+  });
+
+  function requireLocalPlanner() {
+    if (typeof planner.status !== 'function' || typeof planner.getSettings !== 'function') {
+      throw new HttpError(404, 'Local AI is not available');
+    }
+  }
+
+  async function ollamaInfo(refresh) {
+    const status = await planner.status({ refresh });
+    return ollama.info(status.local?.ollama);
+  }
+
+  async function ollamaGet(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    sendJson(res, 200, await ollamaInfo(url.searchParams.get('refresh') === '1'));
+  }
+
+  async function ollamaStart(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    await readJson(req, 1024).catch(() => ({})); // body optional
+    const result = await ollama.start();
+    const info = await ollamaInfo(true);
+    sendJson(res, 200, { ...result, info });
+  }
+
+  async function ollamaPull(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    const body = await readJson(req, 1024);
+    const model = body.model === undefined ? RECOMMENDED_MODEL.name : body.model;
+    if (typeof model !== 'string') throw new HttpError(400, 'model must be a string');
+    const status = await planner.status({ refresh: true });
+    if (!status.local?.ollama?.running) throw new HttpError(409, 'Ollama is not running: start it first');
+    const result = ollama.pull({ model });
+    if (!result.ok) throw new HttpError(result.code === 'busy' ? 409 : 400, result.error);
+    sendJson(res, 202, { pull: result.pull });
+  }
+
+  function ollamaPullState(req, res, url) {
+    requireHost(req, url);
+    sendJson(res, 200, { pull: ollama.pullState() });
+  }
+
+  async function ollamaPullCancel(req, res, url) {
+    requireHost(req, url);
+    sendJson(res, 200, { pull: ollama.cancelPull() });
+  }
+
   // ---- taste profile (data/taste.json; host only: it lists what the listener played and rated) ----
   function requireTaste() {
     if (!taste) throw new HttpError(404, 'Taste profile not available');
@@ -373,6 +442,11 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/ai$/, aiInfo],
     ['POST', /^\/api\/ai\/settings$/, aiSettings],
     ['POST', /^\/api\/ai\/test$/, aiTest],
+    ['GET', /^\/api\/ai\/ollama$/, ollamaGet],
+    ['POST', /^\/api\/ai\/ollama\/start$/, ollamaStart],
+    ['GET', /^\/api\/ai\/ollama\/pull$/, ollamaPullState],
+    ['POST', /^\/api\/ai\/ollama\/pull$/, ollamaPull],
+    ['POST', /^\/api\/ai\/ollama\/pull\/cancel$/, ollamaPullCancel],
   ];
 
   /** Handles /api/* requests. Returns false for paths that aren't API routes. */

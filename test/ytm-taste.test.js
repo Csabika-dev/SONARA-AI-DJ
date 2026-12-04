@@ -14,6 +14,12 @@ import {
   importLiked,
   normalizeTaste,
   createTasteStore,
+  opinionOf,
+  bannedList,
+  tasteCounts,
+  isExplicitFeedback,
+  IMPLICIT_TRACK_LIMIT,
+  IMPLICIT_ARTIST_LIMIT,
 } from '../extension-ytm/src/taste/taste.js';
 
 const T = (id, ...artists) => ({ videoId: id, title: id, artists: artists.map((name) => ({ name, id: null })) });
@@ -37,9 +43,9 @@ test('feedback weights follow the spec and are pure', () => {
   const short = applyFeedback(t0, { type: 'skip', track: T('aaaaaaaaaaa', 'Art'), playedSec: 10 }, NOW);
   assert.notEqual(short, t0);
   assert.deepEqual(t0.tracks, {});
-  assert.equal(short.tracks.aaaaaaaaaaa.w, -1);
+  assert.equal(short.tracks.aaaaaaaaaaa.w, -0.5);
   assert.equal(short.tracks.aaaaaaaaaaa.skips, 1);
-  assert.equal(short.artists.art.w, -0.3);
+  assert.equal(short.artists.art.w, -0.15);
   assert.equal(short.updatedAt, NOW);
 
   const long = applyFeedback(t0, { type: 'skip', track: T('b', 'Art'), playedSec: 45 }, NOW);
@@ -192,7 +198,7 @@ test('createTasteStore loads, debounces writes, flushes and resets', async () =>
   timers.run();
   assert.equal(storage.writes.length, 1);
   const stored = JSON.parse(storage.data[TASTE_KEY]);
-  assert.equal(stored.tracks.b.w, -1);
+  assert.equal(stored.tracks.b.w, -0.5);
   assert.deepEqual(stored.seeds, { artists: ['Two'], playlists: ['PL1'] });
   assert.deepEqual(stored.artistGenres.two, { house: 1 });
 
@@ -223,4 +229,149 @@ test('createTasteStore survives unreadable storage and uses setAsync when availa
   await store.flush();
   assert.equal(asyncWrites, 1);
   assert.equal(JSON.parse(storage.data[TASTE_KEY]).artists.fav.w, 0.3);
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Never play, sticky dislikes, bounded implicit signals
+
+test('implicit signals are mild and bounded: skips alone never exclude a track or an artist', () => {
+  let t = emptyTaste();
+  for (let i = 0; i < 20; i++) t = applyFeedback(t, { type: 'skip', track: T('s', 'Skippy'), playedSec: 5 }, NOW);
+  assert.equal(t.tracks.s.w, -IMPLICIT_TRACK_LIMIT);
+  assert.equal(t.tracks.s.skips, 20);
+  assert.equal(t.artists.skippy.w, -IMPLICIT_ARTIST_LIMIT);
+  assert.ok(!isExcluded(t, T('s', 'Skippy')), 'skipped a lot, still allowed');
+  assert.ok(!isExcluded(t, T('other', 'Skippy')));
+  for (let i = 0; i < 30; i++) t = applyFeedback(t, { type: 'complete', track: T('c', 'Fan') }, NOW);
+  assert.equal(t.tracks.c.w, IMPLICIT_TRACK_LIMIT);
+  assert.equal(t.artists.fan.w, IMPLICIT_ARTIST_LIMIT);
+  // Explicit weight beyond the bound is kept: a full play does not pull a 3x-liked track down, a skip after likes does.
+  for (let i = 0; i < 3; i++) t = applyFeedback(t, { type: 'like', track: T('c', 'Fan') }, NOW);
+  assert.equal(t.tracks.c.w, 3);
+  t = applyFeedback(t, { type: 'complete', track: T('c', 'Fan') }, NOW);
+  assert.equal(t.tracks.c.w, 3);
+  t = applyFeedback(t, { type: 'skip', track: T('c', 'Fan'), playedSec: 3 }, NOW);
+  assert.equal(t.tracks.c.w, 2.5);
+});
+
+test('dislike is sticky: survives decay and only a Like brings the track back', () => {
+  let t = applyFeedback(emptyTaste(), { type: 'dislike', track: T('x', 'Band') }, NOW);
+  assert.equal(t.tracks.x.disliked, true);
+  assert.equal(t.tracks.x.title, 'x');
+  assert.equal(opinionOf(t, 'x'), 'disliked');
+  for (let i = 0; i < 30; i++) t = decay(t);
+  assert.ok(t.tracks.x.w > -2, 'the weight faded');
+  assert.ok(isExcluded(t, T('x', 'Band')), 'but the track stays excluded');
+  t = applyFeedback(t, { type: 'like', track: T('x', 'Band') }, NOW);
+  assert.equal(t.tracks.x.disliked, undefined);
+  assert.equal(t.tracks.x.w, 1);
+  assert.ok(!isExcluded(t, T('x', 'Band')));
+  assert.equal(opinionOf(t, T('x')), 'liked');
+});
+
+test('Never play bans the track (not the artist), never fades, and unban lifts it', () => {
+  const tr = { videoId: 'bbbbbbbbbbb', title: 'Annoying', artists: [{ name: 'Good Artist' }] };
+  let t = applyFeedback(emptyTaste(), { type: 'ban', track: tr }, NOW);
+  assert.equal(t.tracks.bbbbbbbbbbb.banned, true);
+  assert.equal(t.tracks.bbbbbbbbbbb.w, -3);
+  assert.equal(t.artists['good artist'].w, -0.3);
+  assert.ok(isExcluded(t, tr));
+  assert.ok(!isExcluded(t, { videoId: 'ccccccccccc', artists: [{ name: 'Good Artist' }] }), 'the artist still plays');
+  const d = decay(t, 0.1);
+  assert.equal(d.tracks.bbbbbbbbbbb.w, -3, 'bans do not decay');
+  assert.ok(isExcluded(d, tr));
+  assert.deepEqual(bannedList(t), [{ id: 'bbbbbbbbbbb', title: 'Annoying', artist: 'Good Artist', at: NOW }]);
+  assert.deepEqual(tasteCounts(t), { liked: 0, disliked: 0, banned: 1 });
+  // Unban (from the stored label, as the panel's "Play again" does).
+  const u = applyFeedback(t, { type: 'unban', track: { videoId: 'bbbbbbbbbbb', artist: 'Good Artist' } }, NOW + 1);
+  assert.equal(u.tracks.bbbbbbbbbbb.banned, undefined);
+  assert.equal(u.tracks.bbbbbbbbbbb.w, 0);
+  assert.equal(u.artists['good artist'].w, 0);
+  assert.ok(!isExcluded(u, tr));
+  assert.equal(applyFeedback(u, { type: 'unban', track: tr }, NOW), u, 'unban of a track that is not banned is a no-op');
+});
+
+test('repeated Dislike / Never play on one track apply the artist delta once (the artist is never excluded by it)', () => {
+  let t = emptyTaste();
+  for (let i = 0; i < 3; i++) t = applyFeedback(t, { type: 'dislike', track: T('d1', 'Band') }, NOW + i);
+  assert.equal(t.artists.band.w, -0.6);
+  assert.ok(!isExcluded(t, T('d2', 'Band')), 'another track by the artist still plays');
+  let u = emptyTaste();
+  for (let i = 0; i < 5; i++) u = applyFeedback(u, { type: 'ban', track: T('b1', 'Crew') }, NOW + i);
+  assert.equal(u.artists.crew.w, -0.3);
+  assert.equal(u.tracks.b1.banned, true);
+  assert.ok(!isExcluded(u, T('b2', 'Crew')), 'Never play is this track, not the artist');
+  // A changed mind still counts: like clears the dislike, a new dislike applies again.
+  t = applyFeedback(t, { type: 'like', track: T('d1', 'Band') }, NOW + 10);
+  t = applyFeedback(t, { type: 'dislike', track: T('d1', 'Band') }, NOW + 11);
+  assert.equal(t.artists.band.w, -0.7);
+});
+
+test('unban gives the delta back to the artists stored at ban time, not to fragments of the joined label', () => {
+  for (const names of [['Simon & Garfunkel'], ['Earth, Wind & Fire'], ['Earth, Wind & Fire', 'Other Act']]) {
+    const tr = T('sg', ...names);
+    let t = applyFeedback(emptyTaste(), { type: 'ban', track: tr }, NOW);
+    assert.deepEqual(t.tracks.sg.artists, names);
+    // The panel unbans from the stored label (joined string), like the controller does.
+    t = applyFeedback(t, { type: 'unban', track: { videoId: 'sg', title: 'sg', artist: names.join(', ') } }, NOW + 1);
+    assert.deepEqual(Object.keys(t.artists).sort(), names.map((n) => n.toLowerCase()).sort(), names.join(' | '));
+    for (const a of Object.values(t.artists)) assert.equal(a.w, 0);
+    assert.equal(t.tracks.sg.artists, undefined, 'the stored names go with the ban');
+  }
+  // The stored names survive a save/load round trip.
+  const saved = normalizeTaste(JSON.parse(JSON.stringify(applyFeedback(emptyTaste(), { type: 'ban', track: T('sg', 'Simon & Garfunkel') }, NOW))));
+  assert.deepEqual(saved.tracks.sg.artists, ['Simon & Garfunkel']);
+});
+
+test('unban of an entry saved without stored artist names never creates made-up artists', () => {
+  const legacy = normalizeTaste({
+    v: 1,
+    tracks: { sg: { w: -3, banned: true, title: 'Song', artist: 'Simon & Garfunkel' }, ew: { w: -3, banned: true, title: 'Song', artist: 'Earth, Wind & Fire' } },
+    artists: { 'simon & garfunkel': { name: 'Simon & Garfunkel', w: -0.3 }, 'earth, wind & fire': { name: 'Earth, Wind & Fire', w: -0.3 } },
+  });
+  let t = applyFeedback(legacy, { type: 'unban', track: { videoId: 'sg', artist: 'Simon & Garfunkel' } }, NOW);
+  t = applyFeedback(t, { type: 'unban', track: { videoId: 'ew', artist: 'Earth, Wind & Fire' } }, NOW);
+  assert.deepEqual(Object.keys(t.artists).sort(), ['earth, wind & fire', 'simon & garfunkel']);
+  assert.equal(t.artists['simon & garfunkel'].w, 0);
+  assert.equal(t.artists['earth, wind & fire'].w, 0);
+});
+
+test('a banned and disliked track stays excluded after unban', () => {
+  let t = applyFeedback(emptyTaste(), { type: 'dislike', track: T('q', 'A') }, NOW);
+  t = applyFeedback(t, { type: 'ban', track: T('q', 'A') }, NOW);
+  t = applyFeedback(t, { type: 'unban', track: T('q', 'A') }, NOW);
+  assert.ok(isExcluded(t, T('q', 'A')));
+  assert.equal(opinionOf(t, 'q'), 'disliked');
+});
+
+test('normalizeTaste keeps the disliked/banned flags and labels; pruning forgets them last', () => {
+  const raw = { v: 1, tracks: { a: { w: -3, banned: true, title: 'T', artist: 'A' }, b: { w: -1, disliked: true }, c: { w: 0, banned: 'yes' } } };
+  const n = normalizeTaste(raw);
+  assert.equal(n.tracks.a.banned, true);
+  assert.equal(n.tracks.a.title, 'T');
+  assert.equal(n.tracks.b.disliked, true);
+  assert.equal(n.tracks.c.banned, undefined);
+  let t = applyFeedback(emptyTaste(), { type: 'ban', track: T('keep', 'X') }, 1);
+  for (let i = 0; i < 5000; i++) t.tracks[`p${i}`] = { w: 2, plays: 1, skips: 0, likes: 1, last: 2 + i };
+  t = applyFeedback(t, { type: 'play', track: T('new', 'Y') }, NOW);
+  assert.equal(Object.keys(t.tracks).length, 5000);
+  assert.equal(t.tracks.keep.banned, true, 'the ban outlives 5000 newer, stronger entries');
+});
+
+test('explicit feedback is saved almost at once, implicit after the normal debounce', async () => {
+  assert.equal(isExplicitFeedback('ban'), true);
+  assert.equal(isExplicitFeedback('like'), true);
+  assert.equal(isExplicitFeedback('skip'), false);
+  const storage = fakeStorage();
+  const timers = manualTimers();
+  const store = createTasteStore({ storage, now: () => NOW, timers });
+  store.feedback({ type: 'skip', track: T('a', 'One'), playedSec: 3 });
+  assert.equal(timers.queue.at(-1).ms, 2000);
+  store.feedback({ type: 'ban', track: T('b', 'Two') });
+  assert.equal(timers.queue.at(-1).ms, 250, 'rescheduled sooner');
+  timers.run();
+  assert.equal(storage.writes.length, 1, 'one write for both');
+  const saved = JSON.parse(storage.data[TASTE_KEY]);
+  assert.equal(saved.tracks.b.banned, true);
+  assert.equal(saved.tracks.a.w, -0.5);
 });

@@ -150,7 +150,23 @@ input[type="checkbox"], input[type="radio"] { accent-color: ${t.accent}; }
 .deckrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .deckrow .card { padding: 10px; }
 .next { font-weight: 600; }
-.controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ahead { margin-top: 8px; font-size: 12px; }
+.ahead[hidden], .ahead .bar[hidden] { display: none; }
+.ahead .ahead-t { color: ${t.muted}; font-variant-numeric: tabular-nums; }
+.ahead.busy .ahead-t { color: ${t.accentLight}; }
+.ahead .bar { margin-top: 4px; }
+.feedback { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.undo { margin-top: 8px; font-size: 12px; }
+.undo[hidden] { display: none; }
+.toggle { margin-top: 10px; font-size: 13px; cursor: pointer; }
+.more > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; padding: 6px 0; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::before { content: "\\25B8"; color: ${t.accent}; font-size: 11px; }
+.more[open] > summary::before { content: "\\25BE"; }
+.more > summary .label { margin-bottom: 0; }
+.more-state { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.more > .ai { margin-top: 8px; }
 .ends { display: flex; justify-content: space-between; font-size: 11px; color: ${t.muted}; }
 
 /* Music tab */
@@ -164,6 +180,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: ${t.accent}; }
 .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid ${t.accentDeep}; border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 12px; background: ${t.surface2}; }
 .chip button { border: 0; background: transparent; color: ${t.muted}; padding: 0 6px; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.banned { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.banned-item { background: ${t.surface}; border: 1px solid ${t.border}; border-radius: 10px; padding: 8px 10px; font-size: 12px; }
+.banned-item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Sound tab */
 .slider { margin-bottom: 12px; }

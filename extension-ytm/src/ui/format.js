@@ -101,6 +101,16 @@ export function sourceSummary(info) {
   return parts.join(', ');
 }
 
+/** "3 liked · 1 disliked · 2 never play" from AppState.taste.counts; "Nothing yet" when empty. */
+export function learnedText(counts) {
+  const c = counts || {};
+  const parts = [];
+  if (c.liked > 0) parts.push(`${c.liked} liked`);
+  if (c.disliked > 0) parts.push(`${c.disliked} disliked`);
+  if (c.banned > 0) parts.push(`${c.banned} never play`);
+  return parts.length ? parts.join(' · ') : 'Nothing yet: use Like, Dislike and Never play in the Mix tab.';
+}
+
 /** Slider value 0..1 → plain word. */
 export function intensityLabel(v) {
   if (!finite(v)) return 'As planned';
@@ -148,18 +158,61 @@ export const SHORTCUTS = [
 ];
 
 /**
- * Map a keydown-like event to a shortcut command, or null. Ignores key repeats and events while typing in a
- * field (`typing` = the event's original target is an input/textarea/select/contenteditable). Escape closes the
- * panel only when it is open and nothing is being typed.
+ * Single-key shortcuts that work only while the SONARA panel has focus (click anywhere in the panel first), so they
+ * never clash with YouTube Music's own keys. Never while typing in a field.
  */
-export function matchShortcut(e, { typing = false, panelOpen = false } = {}) {
+export const PANEL_SHORTCUTS = [
+  { key: 'l', cmd: 'like', label: 'L', what: 'Like: more like this' },
+  { key: 'd', cmd: 'dislike', label: 'D', what: 'Dislike: skip it, less like this' },
+  { key: 'x', cmd: 'ban', label: 'X', what: 'Never play this track again' },
+  { key: 'n', cmd: 'skip', label: 'N', what: 'Skip' },
+];
+
+const letterOf = (e) => (typeof e.code === 'string' && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : String(e.key || '').toLowerCase());
+
+/**
+ * Map a keydown-like event to a shortcut command, or null. Ignores key repeats and events while typing in a
+ * field (`typing` = the focused element is an input/textarea/select/contenteditable). Escape closes the
+ * panel only when it is open and nothing is being typed. `panelFocused`: focus is inside the open panel, which
+ * enables the single-key PANEL_SHORTCUTS.
+ */
+export function matchShortcut(e, { typing = false, panelOpen = false, panelFocused = false } = {}) {
   if (!e || e.repeat || typing) return null;
   if (e.key === 'Escape' && panelOpen && !e.altKey && !e.ctrlKey && !e.metaKey) return 'closePanel';
+  if (panelFocused && panelOpen && !e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    const hit = PANEL_SHORTCUTS.find((s) => s.key === letterOf(e));
+    return hit ? hit.cmd : null;
+  }
   if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return null;
   // With Alt held, some layouts produce other characters in e.key; e.code ('KeyD') is layout-stable.
-  const letter = typeof e.code === 'string' && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : String(e.key || '').toLowerCase();
-  const hit = SHORTCUTS.find((s) => s.key === letter);
+  const hit = SHORTCUTS.find((s) => s.key === letterOf(e));
   return hit ? hit.cmd : null;
+}
+
+/**
+ * The "Listening ahead" line for AppState.ahead → { text, fraction (0..1, or null = no bar), busy }.
+ * e.g. "Listening ahead to "Opus" · 42 %", "Ready: 126 BPM · 8A", "Estimated: ~126 BPM · 8A".
+ */
+export function aheadText(a) {
+  const phase = a?.phase;
+  const f = finite(a?.fraction) ? Math.min(1, Math.max(0, a.fraction)) : 0;
+  const name = a?.title ? ` to "${a.title}"` : '';
+  const facts = (estimated) => [bpmText(a?.bpm, estimated), keyText(a?.key)].filter(Boolean).join(' · ');
+  switch (phase) {
+    case 'listening': return { text: `Listening ahead${name} · ${pctText(f)}`, fraction: f, busy: true };
+    case 'analysing': return { text: `Listening ahead${name} · working out the beat and key`, fraction: 1, busy: true };
+    case 'ready': {
+      const s = facts(false);
+      return { text: s ? `Ready: ${s}${a.partial ? ' (partly listened)' : ''}` : 'Ready', fraction: 1, busy: false };
+    }
+    case 'estimated': {
+      const s = facts(true);
+      return { text: s ? `Estimated: ${s}` : 'Estimated (not listened ahead)', fraction: null, busy: false };
+    }
+    case 'live': return { text: `Listening to the end of this track · ${pctText(f)}`, fraction: f, busy: true };
+    case 'choosing': return { text: 'Choosing the next track', fraction: null, busy: true };
+    default: return { text: '', fraction: null, busy: false };
+  }
 }
 
 /** True when the element (the event's composedPath()[0]) is a text field. */

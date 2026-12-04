@@ -160,11 +160,21 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
     else sound.update(s);
   }
 
-  // Keyboard shortcuts: Alt+Shift+<key> anywhere on the page, Escape to close. Never while typing in a field.
+  /** True when `el` is the panel or inside it (walks parentNode; the panel lives in the shadow root). */
+  function inPanel(el) {
+    for (let n = el; n; n = n.parentNode) if (n === panel) return true;
+    return false;
+  }
+
+  // Keyboard shortcuts: Alt+Shift+<key> anywhere on the page, Escape to close, and single keys (L / D / X / N) while
+  // the panel has focus. Never while typing in a field.
   function onKey(e) {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-    const target = path[0] || e.target;
-    const cmd = matchShortcut(e, { typing: isTypingTarget(target), panelOpen: open });
+    let target = path[0] || e.target;
+    // The shadow root is closed: a listener on the document sees the host, so ask the shadow root what has focus.
+    const focused = target === host || !target ? shadow.activeElement || null : null;
+    if (focused) target = focused;
+    const cmd = matchShortcut(e, { typing: isTypingTarget(target), panelOpen: open, panelFocused: Boolean(focused) && inPanel(focused) });
     if (!cmd) return;
     e.preventDefault?.();
     e.stopPropagation?.();

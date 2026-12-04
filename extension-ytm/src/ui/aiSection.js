@@ -81,6 +81,18 @@ export function aiHint(ai = {}) {
   return { text: '', error: false };
 }
 
+/** One short status for the collapsed "AI planner" heading, e.g. "Local AI: qwen3:8b". Pure. */
+export function aiSummary(ai = {}) {
+  if (!ai || !ai.provider) return '';
+  if (ai.provider === 'builtin') return 'Built-in (no AI)';
+  if (ai.testing) return 'Testing…';
+  if (ai.permission === false) return 'Not allowed yet';
+  if (ai.detecting && !ai.status) return 'Looking for local AI…';
+  if (ai.selected) return `Local AI: ${ai.model || ai.selected.model}`;
+  if (ai.status) return 'No local AI found (built-in planner)';
+  return ai.provider === 'local' ? 'Local AI' : 'Auto';
+}
+
 export function createAiSection(b, { dispatch }) {
   const { h } = b;
   const provider = h('select', {

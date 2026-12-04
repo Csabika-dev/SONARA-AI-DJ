@@ -1,8 +1,9 @@
 // Music tab: where SONARA takes its music from (mood search, one of your playlists, Liked songs, a pasted playlist
-// link, artists you like), "Stick to the source" vs "Source + similar", the source summary and resetting taste.
+// link, artists you like), "Stick to the source" vs "Source + similar", the source summary, what SONARA learned
+// (with the "Never play" list and "Play again") and resetting taste.
 
 import { setText, setAttr, setClass, setProp, clear } from './h.js';
-import { sourceSummary } from './format.js';
+import { sourceSummary, learnedText } from './format.js';
 import { cleanArtists, sourceFromLink, MAX_ARTISTS } from '../app/settings.js';
 
 export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => false }) {
@@ -125,6 +126,20 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     },
   }, 'Reset what SONARA learned');
 
+  const learnedLine = h('div', { class: 'muted' }, '');
+  const bannedHint = h('div', { class: 'hint' }, 'Tracks you marked "Never play" show up here.');
+  const bannedBox = h('div', { class: 'banned', role: 'list', 'aria-label': 'Never play list' });
+  let bannedKey = '';
+  function renderBanned(list) {
+    clear(bannedBox);
+    for (const b of list) {
+      bannedBox.appendChild(h('div', { class: 'row banned-item', role: 'listitem' },
+        h('div', { class: 'grow' }, h('div', { class: 't' }, b.title), b.artist ? h('div', { class: 'muted' }, b.artist) : null),
+        h('button', { class: 'btn', type: 'button', 'aria-label': `Play "${b.title}" again`, onClick: () => dispatch('unban', { id: b.id }) }, 'Play again')));
+    }
+    setText(bannedHint, list.length ? 'These never play. "Play again" takes a track off the list.' : 'Tracks you marked "Never play" show up here.');
+  }
+
   const cards = { mood: moodCard, playlist: playlistCard, liked: likedCard, link: linkCard, artists: artistsCard };
   const el = h('div', { class: 'view', dataset: { view: 'music' }, hidden: true },
     h('div', { class: 'section' }, h('div', { class: 'label' }, 'Play music from'),
@@ -132,7 +147,9 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     h('div', { class: 'section' }, h('div', { class: 'label' }, 'How closely'), h('div', { class: 'seg' }, stickBtn, similarBtn), modeHint),
     h('div', { class: 'section' }, h('div', { class: 'label' }, 'Your source'), summary),
     h('div', { class: 'section' }, h('div', { class: 'label' }, 'What SONARA learned'),
+      learnedLine,
       h('div', { class: 'hint' }, 'Likes, dislikes and skips shape what plays next. Resetting forgets them.'), resetBtn),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Never play'), bannedHint, bannedBox),
   );
 
   function card(kind, name, desc, extra, onPick) {
@@ -194,7 +211,13 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     setText(modeHint, moodKind ? 'Mood search always finds new songs for the mood.'
       : source.mode === 'stick' ? 'Only songs from your source.' : 'Mostly your source, plus up to 40 % songs like them.');
     setText(summary, sourceSummary(s.source));
+
+    const tv = s.taste || {};
+    setText(learnedLine, learnedText(tv.counts));
+    const banned = Array.isArray(tv.banned) ? tv.banned : [];
+    const bk = JSON.stringify(banned.map((b) => [b.id, b.title, b.artist]));
+    if (bk !== bannedKey) { bannedKey = bk; renderBanned(banned); }
   }
 
-  return { el, update, cards, select, linkInput, linkHint, artistInput, chips, stickBtn, similarBtn, resetBtn, summary };
+  return { el, update, cards, select, linkInput, linkHint, artistInput, chips, stickBtn, similarBtn, resetBtn, summary, bannedBox, learnedLine };
 }

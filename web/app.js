@@ -18,6 +18,7 @@ import { setArtworkResolver } from './ui/artwork.js';
 import { journeyClockOffset } from './ui/journeyCurve.js';
 import { createTasteStore } from '../src/engine/taste.js'; // taste hook
 import { createTasteSaver } from './tasteSave.js'; // taste hook
+import { createOnboarding, mountWelcomeButton } from './ui/onboarding.js'; // onboarding hook
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -206,7 +207,11 @@ async function boot() {
     getToken: refreshToken,
     onMessage: (msg) => {
       // The server pushes a new pairing code when it rotates (server/hub.js notifyPairingCode).
-      if (msg && msg.type === 'pairingCode') { try { settings.setPairingCode(msg.pairingCode); } catch { /* panel not built yet: it fetches the code when opened */ } return; }
+      if (msg && msg.type === 'pairingCode') {
+        try { settings.setPairingCode(msg.pairingCode); } catch { /* panel not built yet: it fetches the code when opened */ }
+        try { welcome.setPairingCode(msg.pairingCode); } catch { /* onboarding hook: guide not built yet */ }
+        return;
+      }
       controller.handleMessage(msg);
     },
     onStatus: (s) => setLinkStatus(s),
@@ -316,6 +321,36 @@ async function boot() {
   const lastSet = mountLastSetOnStart(start.el, { controller }); // save-set hook: Save set stays reachable after Stop
   document.getElementById('overlays').append(sound.el, settings.el);
 
+  // onboarding hook: first-run welcome guide (web/ui/onboarding.js), reopenable from Settings.
+  const welcome = createOnboarding({
+    storage,
+    services: {
+      // onboarding hook: health plus `scanning`. While the first scan runs the track count stays 0, so when health has
+      // no `scanning` field the token-gated /api/library says whether a scan is still going (only asked when 0 tracks).
+      health: async () => {
+        const hl = await fetchJson('/api/health', { cache: 'no-store' });
+        if (hl && typeof hl.scanning !== 'boolean' && hl.musicDir && !(Number(hl.tracks) > 0)) {
+          try {
+            const lib = await api.get('/api/library');
+            if (typeof lib?.scanning === 'boolean') hl.scanning = lib.scanning;
+          } catch { /* unknown: the guide treats it as not scanning */ }
+        }
+        return hl;
+      },
+      hostInfo: fetchHostInfo,
+      // onboarding hook: the server answers only after a full scan (minutes for a big library): long timeout, and the
+      // guide follows /api/health if it still times out.
+      setMusicDir: async (path) => { const r = await postSlow('/api/library/path', { path }, 10 * 60 * 1000); await library.reload(); return r; },
+      reloadLibrary: () => library.reload(),
+      libraryProgress: () => library.progress(),
+      getSource: () => source,
+      setSource,
+      openSettings: (focusId) => { settings.open(); settings.el.querySelector(`#${focusId}`)?.focus(); },
+    },
+  });
+  document.getElementById('overlays').append(welcome.el);
+  mountWelcomeButton(settings.el, () => { settings.el.close(); welcome.open(); }); // onboarding hook
+
   const tabStart = document.getElementById('tab-start');
   const tabLive = document.getElementById('tab-live');
   const soundBtn = document.getElementById('btn-sound');
@@ -356,6 +391,7 @@ async function boot() {
       if (controller.getState().running && !controller.getState().paused) controller.dispatch('pause');
       if (sound.isOpen()) sound.close();
       if (settings.el.open) settings.el.close();
+      welcome.close(); // onboarding hook
       replacedEl.hidden = false;
       takeOverBtn.focus();
     }
@@ -399,6 +435,7 @@ async function boot() {
   socket.connect();
   if (source === 'local') library.start();
   if (source === CAPTURE) setup.activate();
+  welcome.maybeShow().catch((err) => console.warn('[sonara] welcome guide', err)); // onboarding hook
 }
 
 /** Loads every module the host needs; a failure is reported on the boot screen. */

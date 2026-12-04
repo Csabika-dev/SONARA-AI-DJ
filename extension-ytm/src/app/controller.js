@@ -12,7 +12,8 @@ import { mergeAnalysis } from '../../../src/providers/common.js';
 import { withGrid } from '../catalog/pool.js';
 import { isExtensionBase } from '../storage/client.js';
 import { clampSettings as clampSound, FX_NAMES } from '../../../src/audio/profiles.js';
-import { loadSettings, saveSettings, clampSource, clampAi, sourceFromLink, TABS } from './settings.js';
+import { loadSettings, saveSettings, clampSource, clampAi, clampTasteOptions, sourceFromLink, TABS } from './settings.js';
+import { isExcluded, bannedList, tasteCounts } from '../taste/taste.js';
 import { createLocalPlanner } from '../ai/planner.js';
 import { tempoPct, pctText } from '../ui/format.js';
 import { normalizeSetlist, toText, setTitle, youtubeVideoIds, ytmDescription, YTM_TITLE_MAX } from '../../../src/export/setlist.js';
@@ -25,6 +26,9 @@ export const SAVE_DEBOUNCE_MS = 400;
 export const NOTICE_MS = 8000;
 export const COMPLETE_FRACTION = 0.8;
 export const AI_DETECT_STALE_MS = 30_000;
+export const BANNED_LIST_MAX = 20;
+
+const VIDEO_ID = /^[\w-]{11}$/;
 
 const REQUIRED = [
   'createStorageClient', 'makeSecret', 'mountUi', 'createInnertube', 'createYtmApi', 'createTasteStore',
@@ -126,10 +130,13 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   const blocked = { A: false, B: false };
   let analysing = null; // { deck, track, fraction }
   const likedIds = new Set();
+  const ytmLikedIds = new Set(); // track ids liked on YouTube Music (or with that request in flight) this run
   const feedbackDone = new Set(); // track ids that already got skip/dislike feedback this play (no 'complete')
   let sourceGen = 0;
   const srcOf = new Map();
   const liveAnalysed = new Set(); // live tracks whose analysis was already attempted
+  let lastBanned = null; // { id, title, artist } of the last "Never play" (offered as Undo)
+  let tasteViewCache = { src: undefined, view: null };
 
   // A taste store whose target can be swapped (reset) while the catalog keeps its reference.
   const taste = new Proxy({}, {
@@ -202,6 +209,85 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   function feedback(type, track, playedSec) {
     if (!track || !tasteInner) return;
     try { taste.feedback({ type, track, ...(finite(playedSec) ? { playedSec } : {}) }); } catch (e) { log('warn', `Taste: ${errText(e)}`); }
+  }
+
+  function tasteNow() {
+    try { return typeof tasteInner?.get === 'function' ? tasteInner.get() : null; } catch { return null; }
+  }
+
+  /** The panel's taste block: the opt-in toggle, Undo for the last "Never play", the never-play list and counts. */
+  function tasteView() {
+    const t = tasteNow();
+    if (t !== tasteViewCache.src) {
+      tasteViewCache = { src: t, view: t ? { banned: bannedList(t, BANNED_LIST_MAX), counts: tasteCounts(t) } : { banned: [], counts: { liked: 0, disliked: 0, banned: 0 } } };
+    }
+    return {
+      likeOnYtm: settings.taste.likeOnYtm,
+      lastBanned: lastBanned ? { id: lastBanned.id, title: lastBanned.title } : null,
+      ...tasteViewCache.view,
+    };
+  }
+
+  /**
+   * "Listening ahead": how far the next track's pre-listen is, or what is known about it.
+   * phase: 'idle' | 'choosing' | 'listening' | 'analysing' | 'ready' | 'estimated' | 'live' (pre-listening the end of
+   * the playing track, so the next transition can be beat-matched).
+   */
+  function aheadView() {
+    if (!engine?.session?.running) return { phase: 'idle' };
+    const an = analysing;
+    if (an?.track && an.track.id !== liveTrack?.id) {
+      return {
+        phase: an.phase === 'analysing' ? 'analysing' : 'listening',
+        fraction: finite(an.fraction) ? Math.min(1, Math.max(0, an.fraction)) : 0,
+        title: an.track.title || '',
+      };
+    }
+    const nd = live && !transitioning ? other(live) : null;
+    const nt = nd ? deckTracks[nd] : null;
+    if (nt) {
+      return {
+        phase: nt.estimated ? 'estimated' : 'ready', title: nt.title || '', bpm: finite(nt.bpm) ? nt.bpm : null,
+        key: nt.key ?? null, partial: Boolean(nt.analysisPartial),
+      };
+    }
+    if (an?.track) return { phase: 'live', fraction: finite(an.fraction) ? Math.min(1, Math.max(0, an.fraction)) : 0, title: an.track.title || '' };
+    return { phase: 'choosing' };
+  }
+
+  function trackLabel(track) {
+    const names = Array.isArray(track?.artists) && track.artists.length
+      ? track.artists.map((a) => (typeof a === 'string' ? a : a?.name)).filter(Boolean).join(', ')
+      : track?.artist || '';
+    return { id: track.videoId || track.id, title: track.title || 'this track', artist: names };
+  }
+
+  /**
+   * Opt-in: also like the song on YouTube Music (one request, never retried automatically). Never throws; returns a
+   * short note for the notice. Only a successful request marks the track as liked there, so pressing Like again
+   * after a failure, or after turning the option on, tries once more.
+   */
+  async function likeOnYtm(track) {
+    if (!settings.taste.likeOnYtm) return '';
+    const videoId = track?.videoId || track?.id;
+    if (!signedIn()) return ' (sign in to YouTube Music to like it there too)';
+    if (typeof api?.likeSong !== 'function' || !VIDEO_ID.test(String(videoId || ''))) return '';
+    ytmLikedIds.add(track.id); // in flight: a second press meanwhile sends nothing
+    try {
+      await api.likeSong(videoId);
+      return ' and on YouTube Music';
+    } catch (e) {
+      ytmLikedIds.delete(track.id);
+      log('warn', `Like on YouTube Music: ${errText(e)}`);
+      return `. YouTube Music did not take the like (${errText(e)})`;
+    }
+  }
+
+  /** The stored taste entry of a track (or null). */
+  function tasteEntry(track) {
+    const id = track?.videoId || track?.id;
+    const e = id ? tasteNow()?.tracks?.[id] : null;
+    return e && typeof e === 'object' ? e : null;
   }
 
   function goLive(deck) {
@@ -383,7 +469,10 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       get capabilities() { return raw.capabilities ?? { tempo: true, eq: true, fx: true }; },
       async discover(target, opts) {
         const gen = sourceGen;
-        const list = await raw.discover(target, opts);
+        let list = await raw.discover(target, opts);
+        // Disliked and "Never play" tracks are never picked, whatever the catalog returned.
+        const t0 = tasteNow();
+        if (t0 && Array.isArray(list)) list = list.filter((t) => !(t && isExcluded(t0, t)));
         for (const t of Array.isArray(list) ? list : []) if (t && t.id !== undefined) srcOf.set(t.id, gen);
         return list;
       },
@@ -615,6 +704,8 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       library: { ...library },
       ai: aiView(),
       liked: Boolean(liveTrack && likedIds.has(liveTrack.id)),
+      taste: tasteView(),
+      ahead: aheadView(),
       setlist: { count: setlistCount(), saving: savingSet },
       log: logs.slice(-20),
     };
@@ -747,17 +838,60 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
     async like() {
       const track = requireTrack();
-      if (likedIds.has(track.id)) return { ok: true, already: true };
-      likedIds.add(track.id);
-      feedback('like', track, livePosition());
-      setNotice(`Got it: more like "${track.title || 'this'}"`, 'info', 3000);
+      const already = likedIds.has(track.id);
+      // Already liked in SONARA: only a YouTube Music like that has not gone through yet is still worth sending.
+      if (already && (!settings.taste.likeOnYtm || ytmLikedIds.has(track.id))) return { ok: true, already: true };
+      if (!already) {
+        likedIds.add(track.id);
+        feedback('like', track, livePosition());
+        setNotice(`Got it: more like "${track.title || 'this'}"`, 'info', 3000);
+      }
+      if (settings.taste.likeOnYtm) {
+        const note = await likeOnYtm(track);
+        if (note) setNotice(`Liked "${track.title || 'this'}" in SONARA${note}`, note.startsWith('. ') ? 'error' : 'info', 5000);
+      }
+      return already ? { ok: true, already: true } : { ok: true };
+    },
+
+    /** "Never play": this track is never picked again (until Undo / Play again); skips it now. */
+    async ban() {
+      const track = requireTrack();
+      likedIds.delete(track.id);
+      // Pressed again while the track is still live (skip refused, or mid-crossfade): no second artist penalty.
+      if (tasteEntry(track)?.banned !== true) feedback('ban', track, livePosition());
+      feedbackDone.add(track.id);
+      lastBanned = trackLabel(track);
+      setNotice(`"${track.title || 'This track'}" won't play again`, 'info', 4000);
+      abortPrelistens();
+      const ok = await engine.session.skip();
+      return { ok: true, skipped: Boolean(ok) };
+    },
+
+    /** Undo "Never play" for `id` (default: the last banned track). */
+    async unban({ id } = {}) {
+      let target = null;
+      if (id === undefined || id === null || id === '') target = lastBanned;
+      else if (lastBanned?.id === id) target = lastBanned;
+      else target = bannedList(tasteNow() || {}, Infinity).find((b) => b.id === id) || null;
+      if (!target) throw new Error('Nothing to undo');
+      feedback('unban', { videoId: target.id, title: target.title, artist: target.artist });
+      if (lastBanned?.id === target.id) lastBanned = null;
+      setNotice(`"${target.title}" can play again`, 'info', 3000);
+      return { ok: true };
+    },
+
+    /** { likeOnYtm }: also like songs on YouTube Music when you press Like (off by default). */
+    async setTasteOptions({ likeOnYtm } = {}) {
+      settings = { ...settings, taste: clampTasteOptions({ ...settings.taste, ...(likeOnYtm !== undefined ? { likeOnYtm: likeOnYtm === true } : {}) }) };
+      saveNow();
       return { ok: true };
     },
 
     async dislike() {
       const track = requireTrack();
       likedIds.delete(track.id);
-      feedback('dislike', track, livePosition());
+      // Pressed again while the track is still live (skip refused, or mid-crossfade): no second artist penalty.
+      if (tasteEntry(track)?.disliked !== true) feedback('dislike', track, livePosition());
       feedbackDone.add(track.id);
       setNotice(`Got it: less like "${track.title || 'this'}"`, 'info', 3000);
       abortPrelistens();
@@ -965,7 +1099,8 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
         tasteInner = d.createTasteStore({ storage });
       }
       likedIds.clear();
-      setNotice('SONARA forgot your likes, dislikes and skips', 'info', 4000);
+      lastBanned = null;
+      setNotice('SONARA forgot your likes, dislikes, never-play list and skips', 'info', 4000);
       return { ok: true };
     },
   };

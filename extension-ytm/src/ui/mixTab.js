@@ -1,10 +1,11 @@
-// Mix tab: mood grid (+ "Describe a vibe"), Start/Stop, Pause, now playing, both decks, the next transition in
-// plain words with a countdown, Skip / Like / Dislike and the intensity slider.
+// Mix tab: mood grid (+ "Describe a vibe"), Start/Stop, now playing, the next transition in plain words with a
+// countdown and the "Listening ahead" progress, Pause / Skip, taste (Like / Dislike / Never play, Undo, the opt-in
+// "Also like it on YouTube Music"), both decks, the intensity slider, "Save this set" and the collapsible AI planner.
 
 import { MOODS } from '../../../src/engine/moods.js';
 import { setText, setAttr, setClass, setProp } from './h.js';
-import { clock, bpmText, keyText, tempoPct, transitionLine, intensityLabel, moodTint, pctText } from './format.js';
-import { createAiSection } from './aiSection.js';
+import { clock, bpmText, keyText, tempoPct, transitionLine, intensityLabel, moodTint, pctText, aheadText } from './format.js';
+import { createAiSection, aiSummary } from './aiSection.js';
 import { createSaveSetSection } from './saveSet.js';
 
 /** `request(cmd, args)` resolves the command's result (Save set needs it); `dispatch` fires and forgets. */
@@ -47,9 +48,19 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
 
   const startBtn = h('button', { class: 'btn primary big', type: 'button', onClick: () => dispatch(lastRunning ? 'stop' : 'start', {}) }, 'Start mix');
   const pauseBtn = h('button', { class: 'btn', type: 'button', disabled: true, onClick: () => dispatch(lastPaused ? 'resume' : 'pause', {}) }, 'Pause');
-  const skipBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Alt+Shift+N', onClick: () => dispatch('skip', {}) }, 'Skip');
-  const likeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'More like this (Alt+Shift+L)', 'aria-pressed': 'false', onClick: () => dispatch('like', {}) }, 'Like');
-  const dislikeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Not this one: skips it and plays less like it', onClick: () => dispatch('dislike', {}) }, 'Dislike');
+  const skipBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Skip (N, or Alt+Shift+N)', onClick: () => dispatch('skip', {}) }, 'Skip');
+  const likeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'More like this (L, or Alt+Shift+L)', 'aria-pressed': 'false', onClick: () => dispatch('like', {}) }, 'Like');
+  const dislikeBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Not this one: skips it and plays less like it (D)', onClick: () => dispatch('dislike', {}) }, 'Dislike');
+  const banBtn = h('button', { class: 'btn', type: 'button', disabled: true, title: 'Never play this track again: skips it now (X)', onClick: () => dispatch('ban', {}) }, 'Never play');
+  const undoText = h('span', { class: 'grow muted' }, '');
+  const undoBtn = h('button', { class: 'btn', type: 'button', onClick: () => dispatch('unban', {}) }, 'Undo');
+  const undoRow = h('div', { class: 'row undo', hidden: true }, undoText, undoBtn);
+  const ytmLike = h('input', {
+    type: 'checkbox', 'aria-label': 'Also like it on YouTube Music',
+    onChange: () => dispatch('setTasteOptions', { likeOnYtm: Boolean(ytmLike.checked) }),
+  });
+  const ytmLikeHint = h('div', { class: 'hint' }, '');
+  const keysHint = h('div', { class: 'hint' }, 'With the panel focused: L like · D dislike · X never play · N skip.');
 
   const art = h('img', { class: 'art', alt: '', referrerpolicy: 'no-referrer' });
   const title = h('div', { class: 'title' }, 'Nothing playing');
@@ -71,6 +82,10 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
 
   const nextLine = h('div', { class: 'next' }, '');
   const nextWhy = h('div', { class: 'hint' }, '');
+  const aheadLabel = h('div', { class: 'ahead-t' }, '');
+  const aheadFill = h('i');
+  const aheadBar = h('div', { class: 'bar', role: 'progressbar', 'aria-label': 'Listening ahead', 'aria-valuemin': '0', 'aria-valuemax': '100' }, aheadFill);
+  const ahead = h('div', { class: 'ahead', hidden: true }, aheadLabel, aheadBar);
 
   const intensity = h('input', {
     type: 'range', min: '0', max: '100', step: '1', value: '50', 'aria-label': 'Intensity',
@@ -84,24 +99,34 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     try { return (await dispatch(cmd, args)) || { ok: false, error: 'No answer' }; } catch (e) { return { ok: false, error: String(e?.message || e) }; }
   });
   const saveSet = createSaveSetSection(b, { request: ask, clipboard });
+  const aiState = h('span', { class: 'muted more-state' }, '');
+  const aiMore = h('details', { class: 'section more' },
+    h('summary', null, h('span', { class: 'label' }, 'AI planner'), aiState),
+    aiSection.el);
 
   const el = h('div', { class: 'view', dataset: { view: 'mix' } },
     h('div', { class: 'section' }, h('div', { class: 'label' }, 'Mood'), grid, customBox),
-    aiSection.el,
     h('div', { class: 'section' }, startBtn),
     h('div', { class: 'section card' },
       h('div', { class: 'now' }, art, h('div', { class: 'grow' }, title, artist)),
       h('div', { class: 'bar' }, progress),
       h('div', { class: 'times' }, elapsed, total),
       h('div', { class: 'energy' }, h('span', null, 'Energy'), h('div', { class: 'bar' }, energyFill), energyVal)),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Up next'), nextLine, nextWhy),
-    h('div', { class: 'section controls' }, pauseBtn, skipBtn, h('div', { class: 'row' }, likeBtn, dislikeBtn)),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, 'Up next'), nextLine, nextWhy, ahead),
+    h('div', { class: 'section controls' }, pauseBtn, skipBtn),
+    h('div', { class: 'section taste', role: 'group', 'aria-label': 'Your taste' },
+      h('div', { class: 'label' }, 'Your taste'),
+      h('div', { class: 'feedback' }, likeBtn, dislikeBtn, banBtn),
+      undoRow,
+      h('label', { class: 'row toggle' }, ytmLike, h('span', null, 'Also like it on YouTube Music')),
+      ytmLikeHint, keysHint),
     h('div', { class: 'section' }, h('div', { class: 'label' }, 'Decks'), deckRow),
     h('div', { class: 'section' },
       h('div', { class: 'row' }, h('div', { class: 'label grow' }, 'Intensity'), intensityVal),
       intensity,
       h('div', { class: 'ends' }, h('span', null, 'Chill'), h('span', null, 'Peak'))),
     saveSet.el,
+    aiMore,
   );
 
   let lastRunning = false;
@@ -125,6 +150,16 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     setProp(skipBtn, 'disabled', !hasTrack);
     setProp(likeBtn, 'disabled', !hasTrack);
     setProp(dislikeBtn, 'disabled', !hasTrack);
+    setProp(banBtn, 'disabled', !hasTrack);
+    const tv = s.taste || {};
+    const lb = tv.lastBanned;
+    undoRow.hidden = !lb;
+    setText(undoText, lb ? `"${lb.title}" won't play again.` : '');
+    setProp(ytmLike, 'checked', Boolean(tv.likeOnYtm));
+    // Turning it off always works; turning it on needs a signed-in YouTube Music.
+    setProp(ytmLike, 'disabled', !s.signedIn && !tv.likeOnYtm);
+    setText(ytmLikeHint, !s.signedIn ? 'Sign in to YouTube Music to like songs there too.'
+      : tv.likeOnYtm ? 'Like also adds the song to your Liked music on YouTube Music.' : 'Off: likes stay in SONARA.');
     setText(likeBtn, s.liked ? 'Liked' : 'Like');
     setAttr(likeBtn, 'aria-pressed', s.liked ? 'true' : 'false');
     setClass(likeBtn, 'on', Boolean(s.liked));
@@ -154,6 +189,14 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     const nextTrack = s.upcoming?.[0];
     setText(nextLine, running ? transitionLine(s.transition, nextTrack, { running }) : 'Start a mix to see what comes next');
     setText(nextWhy, running && nextTrack ? [nextTrack.artist, bpmText(nextTrack.bpm), keyText(nextTrack.key)].filter(Boolean).join(' · ') : '');
+    const av = aheadText(running ? s.ahead : null);
+    ahead.hidden = !av.text;
+    setText(aheadLabel, av.text);
+    setClass(ahead, 'busy', av.busy);
+    aheadBar.hidden = av.fraction === null;
+    const pct = av.fraction === null ? 0 : Math.round(av.fraction * 100);
+    aheadFill.style.setProperty('width', `${pct}%`);
+    setAttr(aheadBar, 'aria-valuenow', String(pct));
 
     for (const d of ['A', 'B']) {
       const ds = s.decks?.[d] || {};
@@ -166,6 +209,7 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     }
 
     aiSection.update(s);
+    setText(aiState, aiSummary(s.ai));
     saveSet.update(s);
 
     const iv = Number.isFinite(s.intensity) ? s.intensity : s.settings?.intensity ?? 0.5;
@@ -176,5 +220,8 @@ export function createMixTab(b, { dispatch, isFocused = () => false, request = n
     }
   }
 
-  return { el, update, tiles, startBtn, pauseBtn, skipBtn, likeBtn, dislikeBtn, intensity, customInput, ai: aiSection, saveSet };
+  return {
+    el, update, tiles, startBtn, pauseBtn, skipBtn, likeBtn, dislikeBtn, banBtn, undoBtn, undoRow, ytmLike, ytmLikeHint, intensity, customInput,
+    ahead, aheadLabel, aheadBar, aheadFill, ai: aiSection, aiMore, saveSet,
+  };
 }

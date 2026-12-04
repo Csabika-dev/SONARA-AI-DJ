@@ -495,18 +495,27 @@ export function createYtmApi({ innertube, log }) → {
 ```js
 export const TASTE_KEY = 'sonara.ytm.taste';
 export function emptyTaste() → Taste
-Taste = { v: 1, tracks: { [videoId]: { w, plays, skips, likes, last } }, artists: { [artistKey]: { name, w } },
+Taste = { v: 1, tracks: { [videoId]: { w, plays, skips, likes, last, disliked?, banned?, title?, artist?, artists? } }, artists: { [artistKey]: { name, w } },
           artistGenres: { [artistKey]: { [genre]: count } }, seeds: { artists: [name], playlists: [id] }, updatedAt }
 export function artistKey(name) → string                                   // lower-case, trimmed, diacritics stripped
-export function applyFeedback(taste, { type /* 'skip'|'like'|'dislike'|'complete'|'play' */, track, playedSec }, now) → Taste  // pure, returns new object
-   // skip < 30 s: track −1.0, artist −0.3 · skip ≥ 30 s: track −0.3 · like: track +1.0, artist +0.5 · dislike: track −2.0 (excluded), artist −0.6 · complete: track +0.2, artist +0.1 · weights clamped to [−3, 3]
-export function decay(taste, factor = 0.98) → Taste                       // applied once per session start
+export function applyFeedback(taste, { type /* 'skip'|'like'|'dislike'|'ban'|'unban'|'complete'|'play' */, track, playedSec }, now) → Taste  // pure, returns new object
+   // implicit: skip < 30 s: track −0.5, artist −0.15 · skip ≥ 30 s: track −0.3 · complete (≥ 80 % played): track +0.2, artist +0.1
+   //   implicit signals alone stay within ±1.5 (track) and ±1 (artist), so skips never exclude a track or an artist
+   // explicit: like: track +1.0 (at least +1, clears dislike/ban), artist +0.5 · dislike: track ≤ −2 + disliked flag, artist −0.6
+   //   ban ("Never play"): track −3 + banned flag, artist −0.3 · unban: clears the flag (track back to 0 unless disliked), artist +0.3
+   //   a repeated dislike/ban of a track that already has it leaves artist weights alone (the artist delta counts once per track)
+   //   unban gives +0.3 back to the artist names stored at ban time (`artists`), never to fragments of the joined label
+   // weights clamped to [−3, 3]; disliked/banned entries keep title/artist/artists for the panel's list and are pruned last
+export function decay(taste, factor = 0.98) → Taste                       // applied once per session start; bans don't fade, flags survive
 export function learnGenres(taste, track, genres) → Taste                  // from mood-search hits: artist → genre counts
 export function genresFor(taste, artists) → string[]                       // top genres learned for these artists
 export function trackWeight(taste, item) → number                          // track w + mean artist w, in [−3, 3]
-export function isExcluded(taste, item) → boolean                          // track w ≤ −2 or artist w ≤ −1.5
+export function isExcluded(taste, item) → boolean                          // banned or disliked flag, track w ≤ −2, or artist w ≤ −1.5
+export function opinionOf(taste, item | id) → 'banned' | 'disliked' | 'liked' | null
+export function bannedList(taste, limit = 50) → [{ id, title, artist, at }]   // newest first (Music tab "Never play" list)
+export function tasteCounts(taste) → { liked, disliked, banned }
 export function importLiked(taste, items) → Taste                          // +0.3 per liked track's artist (capped at +1.5), run once per day
-export function createTasteStore({ storage /* storage client */, now = Date.now }) → { get() → Taste, feedback(evt), setSeeds(seeds), learnGenres(track, genres), flush() → Promise }  // debounced 2 s writes
+export function createTasteStore({ storage /* storage client */, now = Date.now }) → { get() → Taste, feedback(evt), setSeeds(seeds), learnGenres(track, genres), flush() → Promise }  // debounced 2 s writes, 250 ms after explicit feedback (like/dislike/ban/unban/reset)
 ```
 
 ### `pool.js` (pure)
@@ -585,7 +594,9 @@ passed since the last tick (heartbeats keep the mix on time in hidden tabs). The
 `dispatch` commands (UI only; the same names as ARCHITECTURE §4 where they overlap):
 `start { mood, text }` (user gesture: `decks.resumeAudio()` first, `hostGuard.engage()`, `taste.decay()`), `stop`,
 `pause`, `resume`, `skip` (records `skip` feedback with the played seconds, then `session.skip()`), `like`, `dislike`
-(feedback, and dislike also skips), `setMood { mood, text }`, `setIntensity { value }`,
+(feedback, and dislike also skips; `like` also calls `api.likeSong(videoId)` only when the user turned on
+`settings.taste.likeOnYtm`), `ban` ("Never play": `ban` feedback + skip, remembered for Undo), `unban { id? }`,
+`setTasteOptions { likeOnYtm }`, `setMood { mood, text }`, `setIntensity { value }`,
 `setSource { source }` (`catalog.refreshSource()`), `loadLibrary` (lists playlists for the dropdown),
 `setEq { bass, mid, treble }`, `setBassBoost { enabled, amount }`, `setFx { name, enabled, amount }`,
 `setVolume { value }`, `togglePanel`. Track-end `complete` feedback comes from a session `'state'` diff (track changed and
@@ -612,7 +623,13 @@ the previous one played ≥ 80 %).
 - **Mix tab:** a mood grid (16 tiles from `MOODS`, the custom tile opens "Describe a vibe" text input), a big
   Start/Stop, Pause, now-playing (artwork, title, artist, energy bar, elapsed/duration), a two-deck row (BPM, key,
   tempo %), "Up next" with the transition sentence from `describeTransition` plus the countdown ("Smooth blend into
-  Strobe in 0:42"), Skip, Like, Dislike, and an intensity slider (Chill ↔ Peak).
+  Strobe in 0:42") and **Listening ahead** (`AppState.ahead`: `{ phase: 'idle'|'choosing'|'listening'|'analysing'|'ready'|'estimated'|'live',
+  fraction?, title?, bpm?, key? }` → "Listening ahead to "Opus" · 42 %", "Ready: 126 BPM · 8A", "Estimated: ~126 BPM · 8A"),
+  Pause / Skip, **Your taste** (Like / Dislike / Never play, Undo after a ban, the opt-in "Also like it on YouTube
+  Music" toggle, panel-focused keys L / D / X / N), an intensity slider (Chill ↔ Peak), *Save this set*, and the
+  *AI planner* as a collapsible block with its status in the heading. The Music tab lists what SONARA learned and
+  the *Never play* list with *Play again*. `AppState.taste` = `{ likeOnYtm, lastBanned, banned: [{ id, title, artist, at }],
+  counts: { liked, disliked, banned } }`. The controller also drops excluded tracks from `catalog.discover` results.
 - **Music tab:** a source picker as radio cards: *Mood search* · *My playlist* (dropdown from `libraryPlaylists`,
   disabled with a sign-in hint when signed out) · *Liked songs* · *Paste playlist link* (input + validation via
   `parseSourceUrl`) · *Artists I like* (chip input). Then the option "Stick to the source" vs "Source + similar", the

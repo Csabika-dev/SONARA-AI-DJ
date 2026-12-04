@@ -66,10 +66,19 @@ phase, search queries). **Settings → AI planner** chooses who does that:
 Whatever goes wrong (no model running, a slow or confused model, no credentials), SONARA quietly falls back to the
 built-in parser, so the music always starts.
 
-**Free local AI in three steps**
+**Free local AI in a few clicks**
+
+Install [Ollama](https://ollama.com/download) (free), then open **Settings → AI planner** in SONARA and press
+**Refresh**. If Ollama is installed but not running, press **Start Ollama** (SONARA starts `ollama serve` on this
+computer only, `127.0.0.1`). If it has no model yet, press **Download recommended model (qwen2.5:3b, 1.9 GB)**:
+a progress bar shows the download, which you can cancel (pressing it again resumes). When it is done SONARA selects
+the model and runs a **Test**. Nothing is started or downloaded until you press the button.
+
+**Free local AI by hand**
 
 1. Install [Ollama](https://ollama.com) and download a model: `ollama pull qwen3:8b` (any 7-14B instruct model works,
-   for example `llama3.1:8b` or `qwen2.5:7b`; small 1-4B models plan less carefully). Ollama serves on port 11434 by itself.
+   for example `llama3.1:8b` or `qwen2.5:7b`; the one-click `qwen2.5:3b` is faster but plans a little less carefully).
+   Ollama serves on port 11434 by itself.
    Or use LM Studio: download a model, then **Developer → Start server** (port 1234).
 2. In SONARA open **Settings → AI planner**, keep **Auto** (or pick **Local AI**) and press **Refresh**. SONARA finds
    what is running and picks a model; choose another one in the **Model** list if you like.

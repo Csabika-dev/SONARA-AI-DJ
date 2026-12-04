@@ -116,7 +116,21 @@ The folder paths stay the same every time, so after you export again:
 3. **Music** tab: choose where the songs come from: *Mood search*, *My playlist*, *Liked songs*, *Paste playlist link*
    or *Artists I like*, and whether SONARA should stick to that source or add similar songs.
 4. **Sound** tab: bass, mid and treble, bass boost, effects and volume.
-5. **Skip**, **Like** and **Dislike** teach SONARA what you like. *Reset what SONARA learned* (Music tab) clears it.
+5. **Your taste** (Mix tab): **Like** (more like this), **Dislike** (skips it, less like it) and **Never play** (skips
+   it and it never plays again; **Undo** right below, or *Play again* in the Music tab's *Never play* list). SONARA also
+   learns quietly: a song skipped within 30 s counts a little against it, a song played through counts a little for
+   it. These quiet signals are capped, so skipping alone never blocks a song or an artist. Disliked and never-play songs
+   are never picked. Everything is kept in the extension's storage on this computer; *Reset what SONARA learned*
+   (Music tab) clears it.
+   - **Also like it on YouTube Music** (off by default): when you turn it on, pressing **Like** also likes the song
+     in your YouTube Music account (it lands in *Liked music*). Skips and full plays never touch your account.
+   - **Keys**: click anywhere in the panel, then **L** like, **D** dislike, **X** never play, **N** skip. Anywhere on
+     the page: **Alt+Shift+L** like, **Alt+Shift+N** skip (full list in the Sound tab).
+6. **Up next** shows the coming transition and **Listening ahead**: SONARA pre-listens to the next song at double
+   speed on the idle deck ("Listening ahead to "Opus" · 42 %"), then shows what it measured ("Ready: 126 BPM · 8A").
+   "Estimated" means there was no time to listen ahead and the mix uses estimates for that song.
+7. **Save this set** (Mix tab): *Copy as text*, or *Save set to YouTube Music* (a private playlist, after you confirm
+   the name and track count). The **AI planner** settings are the collapsible block at the bottom of the Mix tab.
 
 While SONARA plays, the normal YouTube Music player is paused. Press **Stop** in SONARA to use it again.
 
@@ -139,7 +153,7 @@ private (nothing leaves your PC) and optional: without it, SONARA uses its built
      under `[Service]`, then `sudo systemctl restart ollama`.
 
    LM Studio needs nothing extra.
-3. In the SONARA panel (**Mix** tab, *AI planner*) press **Allow local AI**. The welcome page opens at *Free local AI*;
+3. In the SONARA panel (**Mix** tab, open *AI planner* at the bottom) press **Allow local AI**. The welcome page opens at *Free local AI*;
    press **Allow local AI** there and accept. This grants the optional permission for `http://127.0.0.1` and
    `http://localhost` only (Chrome and Firefox both ask at that moment, never at install).
 4. Back in the panel, press **Detect**: you should see e.g. "Ollama: running, qwen3:8b (8.2B)". Pick a model (or leave
@@ -171,7 +185,8 @@ your normal subscription, see the main README, "Control SONARA from Claude".
 
 ## Privacy
 
-SONARA talks only to YouTube Music and YouTube (using your existing sign-in). Your taste profile, settings and track
+SONARA talks only to YouTube Music and YouTube (using your existing sign-in). It changes your YouTube Music account only
+when you ask: *Save set to YouTube Music* (after a confirmation) and, if you turned it on, *Also like it on YouTube Music*. Your taste profile, settings and track
 analyses stay in the extension's local storage on your computer. Nothing is sent anywhere else. If you turn on local
 AI, your vibe description goes to Ollama or LM Studio on `127.0.0.1` (this computer) and nowhere else.
 

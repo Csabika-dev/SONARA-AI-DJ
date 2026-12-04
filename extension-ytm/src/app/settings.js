@@ -32,8 +32,18 @@ export function defaultSettings() {
     mood: 'club',
     text: '',
     ai: defaultAi(),
+    taste: defaultTasteOptions(),
     ui: { tab: 'mix' },
   };
+}
+
+/** Taste options. likeOnYtm: a Like in SONARA also likes the song on YouTube Music (off unless the user turns it on). */
+export function defaultTasteOptions() {
+  return { likeOnYtm: false };
+}
+
+export function clampTasteOptions(o = {}) {
+  return { likeOnYtm: Boolean(o && typeof o === 'object' && o.likeOnYtm === true) };
 }
 
 export function defaultAi() {
@@ -111,6 +121,7 @@ export function clampSettings(settings = {}) {
     mood,
     text: str(s.text),
     ai: clampAi(s.ai),
+    taste: clampTasteOptions(s.taste),
     ui: { tab: TABS.includes(s.ui?.tab) ? s.ui.tab : d.ui.tab },
   };
 }
