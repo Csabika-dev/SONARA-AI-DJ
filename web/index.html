@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+  <title>SONARA</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23a855f7'/%3E%3Cstop offset='1' stop-color='%236d28d9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='16' cy='16' r='14' fill='none' stroke='url(%23g)' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='5' fill='url(%23g)'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/web/styles.css">
+  <script type="module" src="/web/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#views">Skip to content</a>
+
+  <div id="boot" class="boot" aria-live="polite">
+    <div class="boot-card">
+      <div class="wordmark" aria-label="SONARA">SONARA</div>
+      <p class="boot-line">Warming up the decks…</p>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="wordmark">SONARA</span>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Views">
+        <button id="tab-start" class="tab" type="button" role="tab" aria-selected="true" aria-controls="views">Moods</button>
+        <button id="tab-live" class="tab" type="button" role="tab" aria-selected="false" aria-controls="views" disabled>Live</button>
+      </nav>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <div class="topbar-actions">
+        <span id="link" class="link-state" data-state="reconnecting">Connecting…</span>
+        <button id="btn-sound" class="btn-pill" type="button" aria-controls="sound-drawer">Sound</button>
+        <button id="btn-settings" class="btn-pill" type="button">Settings</button>
+      </div>
+    </header>
+
+    <main id="views" class="views" tabindex="-1"></main>
+    <div id="overlays"></div>
+  </div>
+
+  <!-- YouTube mode: the official IFrame players live here (shown as a small panel while YouTube plays). -->
+  <div id="yt-players" class="yt-players" aria-label="YouTube player"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>

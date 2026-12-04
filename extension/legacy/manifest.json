@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "YT Music Auto DJ",
+  "version": "1.0.0",
+  "description": "Pick a mood and let an auto-DJ choose songs and mix them on YouTube Music.",
+  "content_scripts": [
+    {
+      "matches": ["https://music.youtube.com/*"],
+      "js": ["dj.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    }
+  ]
+}

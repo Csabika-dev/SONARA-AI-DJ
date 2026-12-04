@@ -1,0 +1,11 @@
+node_modules/
+data/
+mobile/node_modules/
+mobile/dist/
+mobile/.expo/
+.env
+
+.env.*
+*.log
+.DS_Store
+Thumbs.db

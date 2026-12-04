@@ -1,0 +1,254 @@
+import React, { useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { formatTime, resolveArtwork } from '../client';
+import { moodLabel } from '../moods';
+import { capabilitiesOf, providerLabel } from '../provider';
+import { useCommand, useRemote } from '../remote';
+import { BassBoostControls, EqControls, IntensityControl, VolumeControl } from '../components/Controls';
+import { Card, GhostButton, SectionLabel } from '../components/ui';
+import { colors, glow, gradient, radius, space } from '../theme';
+
+function Artwork({ uri, size }) {
+  const [failedUri, setFailedUri] = useState(null);
+  if (!uri || failedUri === uri) {
+    return (
+      <LinearGradient
+        colors={[colors.surfaceHi, colors.accentDeep + '66']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={{ width: size, height: size, borderRadius: size > 80 ? radius.md : radius.sm }}
+      />
+    );
+  }
+  return (
+    <Image
+      source={{ uri }}
+      onError={() => setFailedUri(uri)}
+      style={{ width: size, height: size, borderRadius: size > 80 ? radius.md : radius.sm, backgroundColor: colors.surfaceHi }}
+    />
+  );
+}
+
+function BigPlayButton({ running, onPress }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={running ? 'Stop the DJ' : 'Start the DJ'}
+      style={({ pressed }) => [styles.bigWrap, { transform: [{ scale: pressed ? 0.97 : 1 }] }]}
+    >
+      {running ? (
+        <View style={[styles.big, styles.bigStop]}>
+          <Text style={styles.bigText}>STOP</Text>
+        </View>
+      ) : (
+        <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.big, glow]}>
+          <Text style={styles.bigText}>START</Text>
+        </LinearGradient>
+      )}
+    </Pressable>
+  );
+}
+
+function Stat({ label, value }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
+
+export function PlayScreen({ onPickMood }) {
+  const { snapshot, pairing } = useRemote();
+  const send = useCommand();
+  const s = snapshot.state;
+  const host = pairing?.host;
+
+  if (!s) {
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.emptyText}>Waiting for your computer…</Text>
+      </View>
+    );
+  }
+
+  const running = !!s.running;
+  const track = s.track;
+  const mood = moodLabel(s.mood);
+  const energyPct = typeof s.energy === 'number' ? `${Math.round(s.energy * 100)}%` : '–';
+  const source = providerLabel(s.provider);
+  const caps = capabilitiesOf(s);
+  const progress = track && track.duration > 0 ? Math.min(1, Math.max(0, (track.position || 0) / track.duration)) : 0;
+
+  const onBig = () => {
+    if (running) send('stop');
+    else if (s.mood && s.mood.id) send('start', s.mood.text ? { mood: s.mood.id, text: s.mood.text } : { mood: s.mood.id });
+    else send('start');
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.wrap}>
+      <View style={styles.head}>
+        <Text style={styles.headTitle}>{running ? 'Now playing' : 'Ready'}</Text>
+        {source ? (
+          <View style={styles.sourcePill} accessibilityLabel={`Music source: ${source}`}>
+            <View style={[styles.sourceDot, caps.eq || caps.fx ? styles.sourceDotFull : null]} />
+            <Text style={styles.sourceText} numberOfLines={1}>
+              {source}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Now playing */}
+      <Card>
+        <Pressable onPress={onPickMood} accessibilityRole="button" style={styles.moodChip}>
+          <Text style={styles.moodChipLabel}>MOOD</Text>
+          <Text style={styles.moodChipText}>{mood || 'Pick a mood'}</Text>
+          <Text style={styles.moodChipChange}>Change</Text>
+        </Pressable>
+        {s.mood?.text ? <Text style={styles.moodText}>“{s.mood.text}”</Text> : null}
+
+        <View style={styles.nowRow}>
+          <Artwork uri={resolveArtwork(track?.artwork, host)} size={96} />
+          <View style={styles.nowText}>
+            <Text style={styles.title} numberOfLines={2}>
+              {track ? track.title || 'Unknown title' : running ? 'Getting ready…' : 'Not playing'}
+            </Text>
+            <Text style={styles.artist} numberOfLines={1}>
+              {track ? track.artist || '' : s.status || 'Press start and the DJ takes over.'}
+            </Text>
+          </View>
+        </View>
+
+        {track ? (
+          <View style={{ marginTop: space(4) }}>
+            <View style={styles.progressTrack}>
+              <LinearGradient
+                colors={gradient}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={[styles.progressFill, { width: `${progress * 100}%` }]}
+              />
+            </View>
+            <View style={styles.timeRow}>
+              <Text style={styles.time}>{formatTime(track.position)}</Text>
+              <Text style={styles.time}>{formatTime(track.duration)}</Text>
+            </View>
+          </View>
+        ) : null}
+
+        {s.transition ? (
+          <Text style={styles.transition}>
+            {s.transition.label || 'Next song'} in {formatTime(s.transition.inSeconds)}
+          </Text>
+        ) : null}
+      </Card>
+
+      {/* Main control */}
+      <BigPlayButton running={running} onPress={onBig} />
+      <View style={styles.transport}>
+        <GhostButton
+          title={s.paused ? 'Resume' : 'Pause'}
+          disabled={!running}
+          onPress={() => send(s.paused ? 'resume' : 'pause')}
+          style={{ flex: 1, marginRight: space(3) }}
+        />
+        <GhostButton title="Skip" disabled={!running} onPress={() => send('skip')} style={{ flex: 1 }} />
+      </View>
+
+      <View style={styles.stats}>
+        <Stat label="Playing for" value={formatTime(s.session?.elapsed)} />
+        <Stat label="Energy" value={energyPct} />
+        <Stat label="Songs" value={String(s.session?.tracksPlayed ?? 0)} />
+      </View>
+
+      <Card>
+        <VolumeControl state={s} />
+        <IntensityControl state={s} />
+      </Card>
+
+      <Card>
+        <SectionLabel>Bass</SectionLabel>
+        <BassBoostControls state={s} />
+      </Card>
+
+      <Card>
+        <SectionLabel>Quick EQ</SectionLabel>
+        <EqControls state={s} />
+      </Card>
+
+      <Card>
+        <SectionLabel>Coming up</SectionLabel>
+        {s.upcoming && s.upcoming.length ? (
+          s.upcoming.map((t, i) => (
+            <View key={`${i}-${t.title}`} style={styles.upRow}>
+              <Artwork uri={resolveArtwork(t.artwork, host)} size={44} />
+              <View style={{ flex: 1, marginLeft: space(3) }}>
+                <Text style={styles.upTitle} numberOfLines={1}>
+                  {t.title || 'Unknown title'}
+                </Text>
+                <Text style={styles.upArtist} numberOfLines={1}>
+                  {t.artist || ''}
+                </Text>
+              </View>
+            </View>
+          ))
+        ) : (
+          <Text style={styles.upArtist}>{running ? 'The DJ is choosing…' : 'Songs appear here once the DJ starts.'}</Text>
+        )}
+      </Card>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { paddingHorizontal: space(5), paddingBottom: space(10) },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  emptyText: { color: colors.muted, fontSize: 16 },
+  head: { flexDirection: 'row', alignItems: 'center', marginTop: space(2), marginBottom: space(3) },
+  headTitle: { color: colors.text, fontSize: 22, fontWeight: '800', flex: 1 },
+  sourcePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+    marginLeft: space(3),
+    paddingVertical: 5,
+    paddingHorizontal: space(3),
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceHi,
+  },
+  sourceDot: { width: 6, height: 6, borderRadius: 3, marginRight: 6, backgroundColor: colors.muted },
+  sourceDotFull: { backgroundColor: colors.primary },
+  sourceText: { color: colors.accentLight, fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  moodChip: { flexDirection: 'row', alignItems: 'center', marginBottom: space(4) },
+  moodChipLabel: { color: colors.accentSoft, fontSize: 11, fontWeight: '800', letterSpacing: 1.5, marginRight: space(2) },
+  moodChipText: { color: colors.text, fontSize: 18, fontWeight: '700', flex: 1 },
+  moodChipChange: { color: colors.muted, fontSize: 13 },
+  moodText: { color: colors.muted, fontSize: 14, fontStyle: 'italic', marginTop: -space(2), marginBottom: space(4) },
+  nowRow: { flexDirection: 'row', alignItems: 'center' },
+  nowText: { flex: 1, marginLeft: space(4) },
+  title: { color: colors.text, fontSize: 22, fontWeight: '700', lineHeight: 27 },
+  artist: { color: colors.muted, fontSize: 16, marginTop: 4 },
+  progressTrack: { height: 4, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden' },
+  progressFill: { height: 4 },
+  timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 },
+  time: { color: colors.faint, fontSize: 12, fontVariant: ['tabular-nums'] },
+  transition: { color: colors.text, fontSize: 14, marginTop: space(4), opacity: 0.85 },
+  bigWrap: { alignSelf: 'center', marginVertical: space(3) },
+  big: { width: 168, height: 168, borderRadius: 84, alignItems: 'center', justifyContent: 'center' },
+  bigStop: { backgroundColor: colors.surfaceHi, borderWidth: 2, borderColor: colors.primary },
+  bigText: { color: colors.text, fontSize: 28, fontWeight: '800', letterSpacing: 3 },
+  transport: { flexDirection: 'row', marginVertical: space(4) },
+  stats: { flexDirection: 'row', marginBottom: space(4) },
+  stat: { flex: 1, alignItems: 'center' },
+  statValue: { color: colors.text, fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  statLabel: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  upRow: { flexDirection: 'row', alignItems: 'center', marginBottom: space(3) },
+  upTitle: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  upArtist: { color: colors.muted, fontSize: 13 },
+});

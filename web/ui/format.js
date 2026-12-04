@@ -1,0 +1,110 @@
+// Pure presentation helpers shared by the views (no DOM, Node-testable).
+
+/** 83 -> "1:23", 3725 -> "1:02:05". Negative / unknown -> "0:00". */
+export function formatTime(seconds) {
+  const s = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+/** Plain-language up-next line: "Smooth blend into Strobe in 0:42" (or "… now" when it is happening). */
+export function transitionSentence(transition) {
+  if (!transition || !transition.label) return '';
+  const secs = Math.round(transition.inSeconds);
+  return secs > 0 ? `${transition.label} in ${formatTime(secs)}` : `${transition.label} now`;
+}
+
+/** Session time in seconds. `elapsed` is taken as seconds (the contract does not give a unit). */
+export function sessionSeconds(session) {
+  return session && Number.isFinite(session.elapsed) ? Math.max(0, session.elapsed) : 0;
+}
+
+/** "128 BPM · 8A" from whatever is known. */
+export function trackMeta(track) {
+  if (!track) return '';
+  const parts = [];
+  if (Number.isFinite(track.bpm) && track.bpm > 0) parts.push(`${Math.round(track.bpm)} BPM`);
+  if (track.key) parts.push(track.key);
+  return parts.join(' · ');
+}
+
+/** "+3 dB", "−4.5 dB", "0 dB" with a real minus sign. */
+export function formatDb(db) {
+  if (!Number.isFinite(db)) return '−∞ dB';
+  const r = Math.round(db * 10) / 10;
+  if (r === 0) return '0 dB';
+  return `${r > 0 ? '+' : '−'}${Math.abs(r)} dB`;
+}
+
+/** 31 -> "31", 1000 -> "1k", 16000 -> "16k". */
+export function formatHz(hz) {
+  return hz >= 1000 ? `${+(hz / 1000).toFixed(1)}k` : String(Math.round(hz));
+}
+
+// Frequency sliders are logarithmic (each octave gets the same travel), position 0..1000 <-> 20..20000 Hz.
+const LOG_MIN = Math.log10(20);
+const LOG_SPAN = Math.log10(20000) - LOG_MIN;
+
+export function sliderToFreq(pos) {
+  const p = Math.min(1000, Math.max(0, Number(pos) || 0));
+  return Math.round(10 ** (LOG_MIN + (p / 1000) * LOG_SPAN));
+}
+
+export function freqToSlider(hz) {
+  const f = Math.min(20000, Math.max(20, Number(hz) || 1000));
+  return Math.round(((Math.log10(f) - LOG_MIN) / LOG_SPAN) * 1000);
+}
+
+/** Output meter fill 0..1 for a peak level, over a −48..0 dBFS range. */
+export function meterFill(peakDb, floorDb = -48) {
+  if (!Number.isFinite(peakDb)) return 0;
+  return Math.min(1, Math.max(0, (peakDb - floorDb) / -floorDb));
+}
+
+/** Deterministic 32-bit FNV-1a hash of a string. */
+export function hashString(text) {
+  let h = 0x811c9dc5;
+  for (const ch of String(text ?? '')) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/**
+ * Generated cover art for tracks without artwork: two hues and an angle derived from the title, so the same track
+ * always gets the same art. Returns a CSS background value.
+ */
+export function gradientArt(title, artist = '') {
+  const h = hashString(`${title}|${artist}`);
+  const hue1 = h % 360;
+  const hue2 = (hue1 + 40 + ((h >>> 9) % 120)) % 360;
+  const angle = (h >>> 17) % 360;
+  const glowX = 20 + ((h >>> 5) % 60);
+  const glowY = 20 + ((h >>> 13) % 60);
+  return `radial-gradient(circle at ${glowX}% ${glowY}%, hsl(${hue2} 90% 65% / .55), transparent 55%), `
+    + `linear-gradient(${angle}deg, hsl(${hue1} 75% 22%), hsl(${hue2} 80% 45%))`;
+}
+
+/** Up to two initials for the generated art ("Daft Punk" -> "DP"). */
+export function initials(text) {
+  const words = String(text ?? '').trim().split(/\s+/).filter(Boolean);
+  return words.slice(0, 2).map((w) => [...w][0].toUpperCase()).join('') || '♪';
+}
+
+/** Status text for the analysis queue. */
+export function analysisStatus(done, total) {
+  if (!total) return 'No tracks in your library yet';
+  if (done >= total) return `All ${total} tracks analysed`;
+  return `Analysing your library… ${done} of ${total}`;
+}
+
+/** Hex "#8b5cf6" -> "139 92 246" (for rgb(var / alpha) CSS); falls back to the accent. */
+export function hexToRgbTriplet(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? ''));
+  if (!m) return '139 92 246'; // primary purple #8b5cf6
+  const n = parseInt(m[1], 16);
+  return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`;
+}

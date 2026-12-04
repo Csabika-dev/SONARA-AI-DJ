@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setup guide · SONARA</title>
+  <meta name="description" content="Install SONARA, run the DJ, pair your Android phone and connect YouTube Music decks, step by step.">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body data-edit-path="site/docs/index.html">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="../" aria-label="SONARA home">
+        <img src="../assets/logo.svg" alt="" width="30" height="30">
+        <span class="wordmark">Sonara</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+        <span class="sr-only">Menu</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <ul>
+          <li><a href="../#features">Features</a></li>
+          <li><a href="../#modes">Music sources</a></li>
+          <li><a href="./" aria-current="page">Setup guide</a></li>
+          <li><a href="../#faq">FAQ</a></li>
+          <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></li>
+        </ul>
+        <a class="btn btn-primary btn-sm" href="../#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="container docs-layout">
+    <nav class="docs-sidebar" aria-label="Guide sections">
+      <div class="group">
+        <p class="nav-group-title" id="nav-g1">Getting started</p>
+        <ul aria-labelledby="nav-g1">
+          <li><a href="#requirements">Requirements</a></li>
+          <li><a href="#install">1. Install</a></li>
+          <li><a href="#run">2. Run</a></li>
+          <li><a href="#music">3. Add your music</a></li>
+          <li><a href="#claude">4. Claude (optional)</a></li>
+        </ul>
+      </div>
+      <div class="group">
+        <p class="nav-group-title" id="nav-g2">Devices</p>
+        <ul aria-labelledby="nav-g2">
+          <li><a href="#phone">5. Pair the phone</a></li>
+          <li><a href="#capture">6. Connect decks (soon)</a></li>
+          <li><a href="#output">7. Output device (soon)</a></li>
+        </ul>
+      </div>
+      <div class="group">
+        <p class="nav-group-title" id="nav-g3">Help</p>
+        <ul aria-labelledby="nav-g3">
+          <li><a href="#troubleshooting">Troubleshooting</a></li>
+          <li><a href="#contributing">Contributing</a></li>
+        </ul>
+      </div>
+    </nav>
+
+    <main id="main" class="docs-main">
+      <header>
+        <span class="eyebrow">Setup guide</span>
+        <h1>Set up SONARA</h1>
+        <p class="lede">Everything from installing Node to your first mix, pairing your phone and connecting YouTube Music decks. Steps 1 to 3 are all you need to start.</p>
+      </header>
+
+      <section aria-labelledby="requirements">
+        <h2 id="requirements">Requirements</h2>
+        <ul>
+          <li><strong>A computer</strong> running Windows, macOS or Linux. It is the DJ: the server, the analysis and the audio all run there.</li>
+          <li><strong>Node.js 22 or newer.</strong></li>
+          <li><strong>A Chromium-based browser</strong> (Chrome, Edge, Brave). <strong>Chrome</strong> is required for YouTube Music capture mode.</li>
+          <li><strong>Music:</strong> a folder of MP3, FLAC, WAV, OGG, M4A, AAC or Opus files, and/or YouTube Music.</li>
+          <li><em>Optional:</em> an Android phone on the same Wi-Fi, an Anthropic API key for Claude mood planning, a YouTube Data API key.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="install">
+        <h2 id="install"><span class="num">1</span>Install</h2>
+
+        <h3><span class="num">1.1</span>Install Node.js</h3>
+        <p>Pick your system. The guide opens the one that matches this device.</p>
+        <details class="os-branch" data-os="windows">
+          <summary>1.a Windows</summary>
+          <div class="body">
+            <p>Download the LTS installer from nodejs.org (version 22 or newer) and run it, or use winget:</p>
+<pre><code>winget install OpenJS.NodeJS.LTS</code></pre>
+          </div>
+        </details>
+        <details class="os-branch" data-os="macos">
+          <summary>1.b macOS</summary>
+          <div class="body">
+            <p>Use the installer from nodejs.org, or Homebrew:</p>
+<pre><code>brew install node</code></pre>
+            <p>Homebrew's <code>node</code> formula is the current release (22 or newer). Avoid <code>node@22</code>: it isn't added to your PATH automatically.</p>
+          </div>
+        </details>
+        <details class="os-branch" data-os="linux">
+          <summary>1.c Linux</summary>
+          <div class="body">
+            <p>Your distribution's package may be older than 22. A version manager such as nvm is the easiest route:</p>
+<pre><code>nvm install 22
+nvm use 22</code></pre>
+          </div>
+        </details>
+        <p>Check the version:</p>
+<pre><code>node --version   <span class="c"># v22.x or newer</span></code></pre>
+
+        <h3><span class="num">1.2</span>Get SONARA</h3>
+        <p>Download or clone the source from the <a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">repository <span class="soon-tag">Coming soon</span></a>, then install the dependencies in the project folder:</p>
+<pre><code>cd sonara
+npm install</code></pre>
+        <div class="callout">
+          <span class="callout-title">Info</span>
+          <p>The only runtime dependencies are the Anthropic SDK and zod. There's no build step.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="run">
+        <h2 id="run"><span class="num">2</span>Run</h2>
+        <h3><span class="num">2.1</span>Start the server</h3>
+<pre><code>npm start</code></pre>
+        <p>The terminal shows where SONARA is running, the address for your phone and the pairing code:</p>
+<pre><code>  SONARA is running
+  On this computer:  http://localhost:4870
+  On your network:   http://192.168.1.20:4870
+  Phone pairing code: 123456</code></pre>
+        <p>The default port is 4870. To use another one, set <code>PORT</code> before starting.</p>
+
+        <h3><span class="num">2.2</span>Open the app</h3>
+        <p>Open <code>http://localhost:4870</code> in your browser <strong>on the same computer</strong>. The desktop app must run on the computer that runs the server.</p>
+
+        <div class="callout callout-check">
+          <span class="callout-title">Verify it works</span>
+          <p>Open <code>http://localhost:4870/api/health</code>. You should see <code>"ok": true</code>, the version, whether Claude is available and how many tracks were found.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="music">
+        <h2 id="music"><span class="num">3</span>Add your music and start</h2>
+        <ol>
+          <li>Open <strong>Settings</strong> and set the music folder. A folder chosen in Settings always takes priority. If you haven't chosen one, SONARA uses <code>MUSIC_DIR</code> if it's set, otherwise your <code>~/Music</code> folder if it exists.</li>
+          <li>SONARA scans the folder (subfolders included) and reads tags such as title, artist, genre, BPM and key.</li>
+          <li>Analysis (BPM, key, energy, structure) runs in the background in your browser and is cached in <code>data/analysis</code>, so it only happens once per track.</li>
+          <li>On the <strong>Start</strong> view, pick a mood or describe one, choose the source, set the intensity and press <strong>START</strong>.</li>
+        </ol>
+        <div class="callout">
+          <span class="callout-title">Info</span>
+          <p>No music files? Choose <strong>YouTube Music</strong> as the source to play from YouTube's official player (volume crossfades only), Full mixing for YouTube Music (<a href="#capture">capture mode</a>) is in development.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="claude">
+        <h2 id="claude"><span class="num">4</span>Claude mood planning (optional)</h2>
+        <p>With a Claude API key, SONARA asks Claude to turn your mood, or the vibe you typed, into a journey. Without one, it uses its built-in parser. Set the key before <code>npm start</code>:</p>
+<pre><code><span class="c"># Windows PowerShell</span>
+$env:ANTHROPIC_API_KEY = "your-key"
+
+<span class="c"># macOS / Linux</span>
+export ANTHROPIC_API_KEY="your-key"</code></pre>
+        <p>Optionally set <code>YOUTUBE_API_KEY</code> to use the official YouTube Data API for YouTube search. Without it, SONARA uses YouTube Music's own web search, which is unofficial and can change.</p>
+        <div class="callout">
+          <span class="callout-title">Privacy</span>
+          <p>Claude receives only the mood you picked and the text you typed. Never your files, your library or your listening history.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="phone">
+        <h2 id="phone"><span class="num">5</span>Pair the phone</h2>
+        <p>The Android remote lives in the <code>mobile/</code> folder. It isn't in the Play Store yet.</p>
+
+        <h3><span class="num">5.1</span>Get the app on your phone</h3>
+        <details class="os-branch" open>
+          <summary>5.a Installable APK (recommended)</summary>
+          <div class="body">
+            <p>Needs a free Expo account. The build runs in Expo's cloud.</p>
+<pre><code>cd mobile
+npm install
+npx eas-cli@latest login
+npx eas-cli@latest build -p android --profile preview</code></pre>
+            <p>Or install the CLI once with <code>npm i -g eas-cli</code> and run <code>eas build -p android --profile preview</code>.</p>
+            <p>Open the link it prints on your phone, download the APK and install it. Android asks you to allow installs from your browser.</p>
+          </div>
+        </details>
+        <details class="os-branch">
+          <summary>5.b Expo Go (development)</summary>
+          <div class="body">
+<pre><code>cd mobile
+npm install
+npx expo start</code></pre>
+            <p>Install Expo Go from the Play Store and scan the QR code. If the phone can't load the app, try <code>npx expo start --tunnel</code>.</p>
+          </div>
+        </details>
+        <div class="callout callout-warning">
+          <span class="callout-title">Warning</span>
+          <p>Only install APKs you built yourself or got from the official project release page. Android's “install unknown apps” permission is powerful; turn it off again afterwards.</p>
+        </div>
+
+        <h3><span class="num">5.2</span>Connect</h3>
+        <ol>
+          <li>Make sure the phone and the computer are on the <strong>same Wi-Fi</strong>.</li>
+          <li>In the app, enter the address from the terminal (for example <code>192.168.1.20:4870</code>) and the <strong>6-digit pairing code</strong>.</li>
+          <li>The app remembers the computer and reconnects by itself. <strong>Forget</strong> removes the pairing; <strong>Forget paired phones</strong> in the desktop Settings revokes all phones.</li>
+        </ol>
+        <div class="callout callout-warning">
+          <span class="callout-title">Windows firewall</span>
+          <p>The first time the server starts, Windows asks whether Node.js may use the network. Allow it for <strong>Private networks</strong>, and make sure your Wi-Fi uses the Private profile.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="capture">
+        <h2 id="capture"><span class="num">6</span>Connect decks: YouTube Music capture</h2>
+        <p>Capture mode turns two YouTube Music tabs into Deck A and Deck B, so SONARA can beatmatch, EQ and add effects. Audio is processed live for you only; nothing is downloaded or saved. <span class="badge badge-dev">In development</span></p>
+        <div class="callout callout-warning">
+          <span class="callout-title">Not available yet</span>
+          <p>Capture mode is still being built. The desktop app doesn't offer the capture source yet, so the steps below describe the <strong>planned</strong> flow. Use <strong>Your music</strong> or <strong>YouTube Music</strong> (basic) for now.</p>
+        </div>
+
+        <h3><span class="num">6.1</span>Load the extension</h3>
+        <ol>
+          <li>Open <code>chrome://extensions</code> in Chrome.</li>
+          <li>Turn on <strong>Developer mode</strong> (top right).</li>
+          <li>Click <strong>Load unpacked</strong> and choose the <code>extension</code> folder inside the SONARA project.</li>
+        </ol>
+
+        <h3><span class="num">6.2</span>Open and connect the decks</h3>
+        <ol>
+          <li>In SONARA's Start view, choose the capture source for YouTube Music.</li>
+          <li>The setup panel checks three things in order: the extension is detected, the decks are open, capture is connected. Follow its prompts for anything that's missing.</li>
+          <li>The two deck tabs open pinned, as “SONARA Deck A” and “SONARA Deck B”. Sign in to YouTube Music there if you aren't already.</li>
+          <li>When capture is connected, press <strong>START</strong>. Leave the deck tabs open while the set runs.</li>
+        </ol>
+        <div class="callout callout-warning">
+          <span class="callout-title">Before you use it</span>
+          <p>YouTube Music Premium is recommended: ads in a deck are detected and skipped over, but they break the flow. Also read the <a href="../#faq-legal">FAQ about YouTube's terms</a>.</p>
+        </div>
+        <div class="callout callout-check">
+          <span class="callout-title">Verify it works</span>
+          <p>The setup panel shows all three checks as done, and after Start the Sound controls (EQ, effects) are active rather than greyed out.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="output">
+        <h2 id="output"><span class="num">7</span>Choose the output device <span class="badge badge-dev">Coming soon</span></h2>
+        <p>An output device picker in <strong>Settings</strong> is planned, so you can send the mix to an audio interface, a Bluetooth speaker or HDMI. It isn't in the app yet. For now SONARA plays through the browser's default output: change it in your system's sound settings.</p>
+      </section>
+
+      <section aria-labelledby="troubleshooting">
+        <h2 id="troubleshooting">Troubleshooting</h2>
+        <h3>The phone can't connect</h3>
+        <ul>
+          <li>Phone and computer on the same Wi-Fi? Guest networks often block devices from seeing each other.</li>
+          <li>Use the <em>On your network</em> address from the terminal, not <code>localhost</code>.</li>
+          <li>Windows: allow Node.js for Private networks (see step 5.2).</li>
+          <li>The pairing code changes when the server restarts. Use the current one.</li>
+        </ul>
+        <h3>No tracks found</h3>
+        <ul>
+          <li>Check the music folder in Settings and the track count in <code>/api/health</code>.</li>
+          <li>Supported: <code>.mp3 .flac .wav .ogg .m4a .aac .opus</code>.</li>
+        </ul>
+        <h3>The mood text seems ignored</h3>
+        <p>Check the <strong>AI planner</strong> section in Settings (it says whether Claude is connected) or <code>"claude": true</code> in <code>/api/health</code>. If it's false, the API key isn't set in the terminal that runs <code>npm start</code>; SONARA then uses its built-in parser, which knows fewer words.</p>
+        <h3>Some YouTube tracks are skipped</h3>
+        <p>Some videos can't be embedded or played. SONARA marks them unplayable and moves on without stopping the music.</p>
+        <h3>Transitions don't sound tempo-matched</h3>
+        <p>Beatmatching needs analysis. New tracks are analysed in the background; BPM detection is most reliable on steady electronic music and less so on live or rubato recordings. In basic YouTube mode there is no beatmatching at all.</p>
+
+        <div class="stuck">
+          <div>
+            <h3>Still stuck?</h3>
+            <p>Search the issues or open a new one with your system, browser and what you see.</p>
+          </div>
+          <div class="cta-row">
+            <a class="btn btn-ghost btn-sm" href="../#faq">Read the FAQ</a>
+            <a class="btn btn-primary btn-sm is-soon" data-link="issues" role="link" aria-disabled="true" title="Coming soon">Open an issue <span class="soon-tag">Coming soon</span></a>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="contributing">
+        <h2 id="contributing">Contributing</h2>
+        <p>SONARA is plain JavaScript ES modules with no build step. Start with <code>docs/ARCHITECTURE.md</code> and the module contracts in <code>docs/CONTRACTS.md</code>, then run the tests:</p>
+<pre><code>npm test</code></pre>
+        <p>Bug reports and pull requests are welcome on <a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a>.</p>
+      </section>
+
+      <nav class="pager" aria-label="Previous and next">
+        <a href="../"><small>Previous</small>Home</a>
+        <a class="next" href="../#faq"><small>Next</small>FAQ</a>
+      </nav>
+    </main>
+
+    <aside class="docs-toc" aria-label="On this page">
+      <h2>On this page</h2>
+      <ul>
+        <li><a href="#requirements">Requirements</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#run">Run</a></li>
+        <li><a href="#music">Add your music</a></li>
+        <li><a href="#claude">Claude</a></li>
+        <li><a href="#phone">Pair the phone</a></li>
+        <li><a href="#capture">Connect decks</a></li>
+        <li><a href="#output">Output device</a></li>
+        <li><a href="#troubleshooting">Troubleshooting</a></li>
+        <li><a href="#contributing">Contributing</a></li>
+      </ul>
+      <div class="edit"><a data-link="edit" class="is-soon" role="link" aria-disabled="true" title="Coming soon">Edit this page on GitHub <span class="soon-tag">Coming soon</span></a></div>
+    </aside>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
+        <span>SONARA v<span data-version>0.1.0</span> · <span data-license-short>License not chosen yet</span></span>
+        <span><a href="../">Home</a> · <a href="../#download">Download</a> · <a href="../#faq">FAQ</a> · <a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../main.js" defer></script>
+</body>
+</html>

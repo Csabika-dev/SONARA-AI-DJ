@@ -1,0 +1,256 @@
+// REST routes (CONTRACTS §4). Every handler is small; auth is decided per route by a guard.
+
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, TRACK_ID_RE, validateAnalysis } from './analysis-store.js';
+import { MAX_TEXT_LENGTH } from './ai.js';
+import {
+  HttpError, bearerToken, clientIp, isLocalRequest, readJson, sendJson,
+} from './http-util.js';
+
+const MAX_QUERY_LENGTH = 200;
+
+/**
+ * Parses a single-range "bytes=" header against a file size.
+ * → { start, end } | 'unsatisfiable' | null (no usable range: serve the whole file)
+ */
+export function parseRange(header, size) {
+  if (typeof header !== 'string') return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m) return null; // multiple or malformed ranges: ignore and send everything
+  const [, a, b] = m;
+  if (a === '' && b === '') return null;
+  let start;
+  let end;
+  if (a === '') {
+    const suffix = Number(b);
+    if (suffix === 0) return 'unsatisfiable';
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(a);
+    end = b === '' ? size - 1 : Math.min(Number(b), size - 1);
+  }
+  if (start >= size || start > end) return 'unsatisfiable';
+  return { start, end };
+}
+
+/** Streams a file with HTTP Range support (single ranges). */
+async function sendFile(req, res, file, mime) {
+  let info;
+  try {
+    info = await stat(file);
+  } catch {
+    throw new HttpError(404, 'File missing; rescan the library');
+  }
+  const base = {
+    'Content-Type': mime,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  const range = parseRange(req.headers.range, info.size);
+  if (range === 'unsatisfiable') {
+    res.writeHead(416, { ...base, 'Content-Range': `bytes */${info.size}` });
+    res.end();
+    return;
+  }
+  const { start, end } = range || { start: 0, end: info.size - 1 };
+  const headers = { ...base, 'Content-Length': info.size ? end - start + 1 : 0 };
+  if (range) headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
+  res.writeHead(range ? 206 : 200, headers);
+  if (req.method === 'HEAD' || info.size === 0) {
+    res.end();
+    return;
+  }
+  createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
+}
+
+/** http://<ip>:<port> for every external IPv4 interface of this machine. */
+export function lanUrls(port) {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((a) => a && a.family === 'IPv4' && !a.internal)
+    .map((a) => `http://${a.address}:${port}`);
+}
+
+function requireTrackId(id) {
+  if (!TRACK_ID_RE.test(id)) throw new HttpError(404, 'Unknown track');
+  return id;
+}
+
+function requireAnalysisId(id) {
+  if (!ANALYSIS_ID_RE.test(id)) throw new HttpError(404, 'Unknown track');
+  return id;
+}
+
+/** Builds the API request handler over the server's services. */
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log }) {
+  // ---- guards ----
+  const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
+
+  function requireToken(req, url, { allowQuery = false } = {}) {
+    if (!auth.isValidToken(tokenFrom(req, url, allowQuery))) throw new HttpError(401, 'Missing or invalid token');
+  }
+
+  function requireHost(req, url) {
+    if (!isLocalRequest(req)) throw new HttpError(403, 'Only available on this computer');
+    if (!auth.isHostToken(tokenFrom(req, url, false))) throw new HttpError(401, 'Host token required');
+  }
+
+  // ---- handlers ----
+  async function health(req, res) {
+    sendJson(res, 200, {
+      ok: true,
+      version,
+      claude: await planner.available(),
+      youtubeApi: youtube.mode === 'data-api',
+      musicDir: library.musicDir,
+      tracks: library.size,
+    });
+  }
+
+  function hostToken(req, res) {
+    if (!isLocalRequest(req)) throw new HttpError(403, 'Only available on this computer');
+    // lanUrls (extra): where phones on the same network reach this server; shown next to the pairing code.
+    sendJson(res, 200, { token: auth.hostToken, pairingCode: auth.pairingCode, lanUrls: lanUrls(req.socket.localPort) });
+  }
+
+  async function pair(req, res) {
+    const body = await readJson(req, 1024);
+    const code = typeof body.code === 'string' || typeof body.code === 'number' ? String(body.code).trim() : '';
+    const result = await auth.pair(code, clientIp(req));
+    if (result.ok) return sendJson(res, 200, { token: result.token });
+    if (result.status === 429) {
+      throw new HttpError(429, 'Too many pairing attempts; wait a minute', { 'Retry-After': String(result.retryAfterSec) });
+    }
+    throw new HttpError(401, 'Wrong pairing code');
+  }
+
+  function regeneratePairing(req, res, url) {
+    requireHost(req, url);
+    sendJson(res, 200, { pairingCode: auth.regeneratePairingCode() });
+  }
+
+  async function revokeAll(req, res, url) {
+    requireHost(req, url);
+    await auth.revokeAll();
+    hub.disconnectRemotes();
+    sendJson(res, 200, { ok: true });
+  }
+
+  function listLibrary(req, res, url) {
+    requireToken(req, url);
+    sendJson(res, 200, { tracks: library.tracks(), musicDir: library.musicDir, scanning: library.scanning });
+  }
+
+  async function setLibraryPath(req, res, url) {
+    requireHost(req, url);
+    const body = await readJson(req, 8 * 1024);
+    if (typeof body.path !== 'string' || !body.path.trim() || !path.isAbsolute(body.path.trim())) {
+      throw new HttpError(400, 'path must be an absolute folder path');
+    }
+    try {
+      await library.setMusicDir(body.path.trim());
+    } catch {
+      throw new HttpError(400, 'Folder not found or not readable');
+    }
+    await saveConfig({ musicDir: library.musicDir });
+    sendJson(res, 200, { musicDir: library.musicDir, tracks: library.size });
+  }
+
+  async function streamTrack(req, res, url, id) {
+    requireToken(req, url, { allowQuery: true });
+    const entry = library.getFile(requireTrackId(id));
+    if (!entry) throw new HttpError(404, 'Unknown track');
+    await sendFile(req, res, entry.file, entry.mime);
+  }
+
+  async function artwork(req, res, url, id) {
+    requireToken(req, url, { allowQuery: true });
+    const art = await library.getArtwork(requireTrackId(id));
+    if (!art) throw new HttpError(404, 'No artwork');
+    res.writeHead(200, {
+      'Content-Type': art.mime.startsWith('image/') ? art.mime : 'application/octet-stream',
+      'Content-Length': art.data.length,
+      'Cache-Control': 'private, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'",
+    });
+    res.end(req.method === 'HEAD' ? undefined : art.data);
+  }
+
+  function getAnalysis(req, res, url, id) {
+    requireToken(req, url);
+    const analysis = library.analysis.get(requireAnalysisId(id));
+    if (!analysis) throw new HttpError(404, 'Not analysed yet');
+    sendJson(res, 200, analysis);
+  }
+
+  async function putAnalysis(req, res, url, id) {
+    requireToken(req, url);
+    requireAnalysisId(id);
+    // Library tracks must exist; `yt-<videoId>` entries come from capture-mode pre-listens (CONTRACTS §6).
+    if (!id.startsWith('yt-') && !library.getFile(id)) throw new HttpError(404, 'Unknown track');
+    const body = await readJson(req, MAX_ANALYSIS_BYTES);
+    const checked = validateAnalysis(body);
+    if (!checked.ok) throw new HttpError(400, checked.error);
+    await library.analysis.put(id, checked.value);
+    sendJson(res, 200, { ok: true });
+  }
+
+  async function ytSearch(req, res, url) {
+    requireToken(req, url);
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q || q.length > MAX_QUERY_LENGTH) throw new HttpError(400, `q must be 1-${MAX_QUERY_LENGTH} characters`);
+    const limitParam = Number(url.searchParams.get('limit') || 20);
+    const limit = Number.isInteger(limitParam) ? Math.min(50, Math.max(1, limitParam)) : 20;
+    try {
+      sendJson(res, 200, await youtube.search(q, limit));
+    } catch (err) {
+      log('warn', `YouTube search failed: ${err.message}`);
+      throw new HttpError(502, 'YouTube search failed');
+    }
+  }
+
+  async function plan(req, res, url) {
+    requireToken(req, url);
+    const body = await readJson(req, 8 * 1024);
+    const moodId = typeof body.moodId === 'string' ? body.moodId.slice(0, 40) : 'custom';
+    const text = typeof body.text === 'string' ? body.text.slice(0, MAX_TEXT_LENGTH) : '';
+    sendJson(res, 200, { spec: await planner.planJourney({ moodId, text }) });
+  }
+
+  // ---- routing ----
+  const routes = [
+    ['GET', /^\/api\/health$/, health],
+    ['GET', /^\/api\/host-token$/, hostToken],
+    ['POST', /^\/api\/pair$/, pair],
+    ['POST', /^\/api\/pairing\/regenerate$/, regeneratePairing],
+    ['POST', /^\/api\/tokens\/revoke-all$/, revokeAll],
+    ['GET', /^\/api\/library$/, listLibrary],
+    ['POST', /^\/api\/library\/path$/, setLibraryPath],
+    ['GET', /^\/api\/track\/([^/]+)$/, streamTrack],
+    ['GET', /^\/api\/artwork\/([^/]+)$/, artwork],
+    ['GET', /^\/api\/analysis\/([^/]+)$/, getAnalysis],
+    ['PUT', /^\/api\/analysis\/([^/]+)$/, putAnalysis],
+    ['GET', /^\/api\/yt\/search$/, ytSearch],
+    ['POST', /^\/api\/plan$/, plan],
+  ];
+
+  /** Handles /api/* requests. Returns false for paths that aren't API routes. */
+  return async function handleApi(req, res, url) {
+    if (!url.pathname.startsWith('/api/')) return false;
+    const method = req.method === 'HEAD' ? 'GET' : req.method;
+    const matching = routes.filter(([, re]) => re.test(url.pathname));
+    if (!matching.length) throw new HttpError(404, 'Not found');
+    const route = matching.find(([m]) => m === method);
+    if (!route) throw new HttpError(405, 'Method not allowed', { Allow: matching.map(([m]) => m).join(', ') });
+    const [, re, handler] = route;
+    const [, param] = re.exec(url.pathname);
+    await handler(req, res, url, param);
+    return true;
+  };
+}

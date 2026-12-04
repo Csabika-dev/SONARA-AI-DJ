@@ -1,0 +1,193 @@
+// SONARA local server: static web app, REST API and the WebSocket hub for phone remotes.
+// `npm start` runs it; tests use createServer({ port: 0, dataDir, musicDir, ... }).
+
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createPlanner } from './ai.js';
+import { createApi, lanUrls } from './api.js';
+import { createAuth } from './auth.js';
+import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.js';
+import { createHub } from './hub.js';
+import { createLibrary } from './library.js';
+import { serveStatic } from './static.js';
+import { DEFAULT_MAX_PAYLOAD, acceptWebSocket, rejectUpgrade } from './ws.js';
+import { createYouTubeSearch } from './youtube.js';
+
+export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const DEFAULT_PORT = 4870;
+
+function consoleLog(level, message) {
+  const line = `[${new Date().toISOString()}] ${message}`;
+  if (level === 'error' || level === 'warn') console.error(line);
+  else console.log(line);
+}
+
+async function readConfig(dataDir) {
+  try {
+    const config = JSON.parse(await readFile(path.join(dataDir, 'config.json'), 'utf8'));
+    return config && typeof config === 'object' ? config : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeConfig(dataDir, config) {
+  await mkdir(dataDir, { recursive: true });
+  const file = path.join(dataDir, 'config.json');
+  await writeFile(`${file}.tmp`, JSON.stringify(config, null, 2));
+  await rename(`${file}.tmp`, file);
+}
+
+function defaultMusicDir() {
+  const candidate = path.join(os.homedir(), 'Music');
+  return existsSync(candidate) ? candidate : null;
+}
+
+async function packageVersion() {
+  try {
+    return JSON.parse(await readFile(path.join(ROOT_DIR, 'package.json'), 'utf8')).version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/** Upgrade handler: authenticates, then hands the socket to the hub. */
+function createUpgradeHandler({ auth, hub, sockets }) {
+  return (req, socket, head) => {
+    socket.on('error', () => {});
+    // Upgraded sockets leave the HTTP server's bookkeeping; track them for shutdown.
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname !== '/ws') return rejectUpgrade(socket, 404, 'Not found');
+    const role = url.searchParams.get('role');
+    const token = url.searchParams.get('token') ?? bearerToken(req);
+    if (role !== 'host' && role !== 'remote') return rejectUpgrade(socket, 400, 'role must be host or remote');
+    if (role === 'host') {
+      if (!isLocalRequest(req)) return rejectUpgrade(socket, 403, 'The host must run on this computer');
+      if (!auth.isHostToken(token)) return rejectUpgrade(socket, 401, 'Host token required');
+    } else if (!auth.isValidToken(token)) {
+      return rejectUpgrade(socket, 401, 'Missing or invalid token');
+    }
+    const conn = acceptWebSocket(req, socket, head, { maxPayload: DEFAULT_MAX_PAYLOAD });
+    if (conn) hub.attach(conn, role);
+    return undefined;
+  };
+}
+
+/**
+ * Creates and starts the server.
+ * → { port, url, auth, hub, library, planner, youtube, httpServer, ready, close() }
+ * `ready` resolves when the first library scan has finished.
+ */
+export async function createServer({
+  port = Number(process.env.PORT) || DEFAULT_PORT,
+  host = '0.0.0.0',
+  dataDir = path.join(ROOT_DIR, 'data'),
+  musicDir,
+  fetchImpl = globalThis.fetch,
+  anthropicClient = null,
+  youtubeApiKey = process.env.YOUTUBE_API_KEY || null,
+  rootDir = ROOT_DIR,
+  log = consoleLog,
+} = {}) {
+  await mkdir(dataDir, { recursive: true });
+  const config = await readConfig(dataDir);
+  const initialMusicDir = musicDir ?? config.musicDir ?? process.env.MUSIC_DIR ?? defaultMusicDir();
+
+  const auth = createAuth({ dataDir });
+  await auth.load();
+  const hub = createHub({ log });
+  const library = createLibrary({ dataDir, musicDir: initialMusicDir, log });
+  await library.init();
+  const planner = createPlanner({ client: anthropicClient, log });
+  const youtube = createYouTubeSearch({ fetchImpl, apiKey: youtubeApiKey });
+  const handleApi = createApi({
+    auth,
+    hub,
+    library,
+    planner,
+    youtube,
+    version: await packageVersion(),
+    log,
+    saveConfig: async (patch) => writeConfig(dataDir, { ...(await readConfig(dataDir)), ...patch }),
+  });
+
+  const httpServer = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      if (await handleApi(req, res, url)) return;
+      if ((req.method === 'GET' || req.method === 'HEAD') && (await serveStatic(req, res, rootDir, url.pathname))) return;
+      throw new HttpError(404, 'Not found');
+    } catch (err) {
+      if (!(err instanceof HttpError)) log('error', `Request failed: ${err.stack || err.message}`);
+      sendError(res, err);
+    }
+  });
+  httpServer.headersTimeout = 20_000;
+  httpServer.requestTimeout = 60_000;
+  const upgradedSockets = new Set();
+  httpServer.on('upgrade', createUpgradeHandler({ auth, hub, sockets: upgradedSockets }));
+  httpServer.on('clientError', (err, socket) => socket.destroy());
+
+  await new Promise((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(port, host, () => {
+      httpServer.off('error', reject);
+      resolve();
+    });
+  });
+  const actualPort = httpServer.address().port;
+  const ready = library.scan().catch((err) => log('error', `Library scan failed: ${err.message}`));
+
+  return {
+    port: actualPort,
+    url: `http://localhost:${actualPort}`,
+    auth,
+    hub,
+    library,
+    planner,
+    youtube,
+    httpServer,
+    ready,
+    async close() {
+      hub.closeAll();
+      for (const socket of upgradedSockets) socket.destroy();
+      await new Promise((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeAllConnections();
+      });
+    },
+  };
+}
+
+async function main() {
+  const app = await createServer();
+  const lines = [
+    '',
+    '  SONARA is running',
+    `  On this computer:  ${app.url}`,
+    ...lanUrls(app.port).map((url) => `  On your network:   ${url}`),
+    `  Phone pairing code: ${app.auth.pairingCode}`,
+    `  Music folder: ${app.library.musicDir ?? '(not set: choose one in Settings)'}`,
+    '',
+  ];
+  console.log(lines.join('\n'));
+  const shutdown = async () => {
+    await app.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });
+}

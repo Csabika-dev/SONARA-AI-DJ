@@ -1,0 +1,849 @@
+// DJSession: the autonomous DJ. Owns the journey timeline, keeps a candidate pool, picks and prepares the next
+// track while the current one plays, fires phrase-aligned transitions, schedules drop builds and recovers from
+// playback/discovery failures. Pure orchestration: all I/O goes through the injected catalog/performer/planner.
+
+import { getMood } from './moods.js';
+import { journeyFromMood, journeyFromSpec, parseMoodText, targetAt } from './journey.js';
+import { pickNext } from './selector.js';
+import { planTransition, planInstantStart, describeTransition } from './transitions.js';
+import { planDropBuild } from './fxAutomation.js';
+
+export const STORAGE_KEY = 'sonara.session';
+const MEMORY_TTL_MS = 2 * 60 * 60 * 1000;
+const MEMORY_TRACKS = 50;
+const MEMORY_IDS = 1000;
+const POOL_LOW_WATER = 8;
+const POOL_MAX = 400;
+const DISCOVER_LIMIT = 40;
+export const DISCOVERY_BACKOFF_MS = [2000, 5000, 15000, 30000, 60000];
+export const EMPTY_DISCOVERY_WAIT_MS = 10000;
+const MAX_ATTEMPTS = 5;
+const REPLAY_AGE = 20;
+const STATE_INTERVAL_MS = 1000;
+const TYPICAL_TRACK_MIN = 4;
+const MIN_LEAD_S = 1; // a planned transition must start at least this far ahead of the playhead
+
+/**
+ * Error codes that say the *playback setup* is broken (capture extension missing/unpaired, deck tab closed, the
+ * user's click still pending…), not the track. A track failing with one of these is not marked unplayable: the
+ * session waits SETUP_RETRY_MS, shows the error as its status and tries again.
+ */
+export const SETUP_ERROR_CODES = new Set([
+  'EXTENSION_NOT_FOUND', 'EXTENSION_UNAVAILABLE', 'EXTENSION_RESTARTED', 'NOT_PAIRED', 'NO_MEDIA_DEVICES',
+  'CAPTURE_FAILED', 'CAPTURE_TIMEOUT', 'NEEDS_GESTURE', 'ALREADY_CAPTURED', 'GET_USER_MEDIA_FAILED',
+  'DECK_NOT_OPEN', 'DECK_NOT_READY', 'DECK_CLOSED', 'DECK_DISCONNECTED', 'DECK_LOST', 'STREAM_ENDED',
+  'NAVIGATED_AWAY', 'TIMEOUT',
+]);
+/** Codes for work cancelled on purpose (a newer load, a stop): neither the track's nor the setup's fault. */
+const CANCELLED_CODES = new Set(['ABORTED', 'SUPERSEDED', 'SUPERSEDED_LOAD', 'DISPOSED']);
+export const SETUP_RETRY_MS = 3000;
+const AD_RETRY_S = 8; // an ad on the incoming deck blocked the transition: try again this much later
+export const isSetupError = (e) => !!e && (e.setup === true || SETUP_ERROR_CODES.has(e.code));
+
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const other = (deck) => (deck === 'A' ? 'B' : 'A');
+const errText = (e) => (e && e.message) || String(e);
+
+export class DJSession {
+  #listeners = new Map();
+  #gen = 0;            // bumps on start/stop: async work from an older generation is discarded
+  #nextToken = 0;      // bumps whenever the prepared next track is invalidated
+  #planning = null;
+  #starting = null;
+  #discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, hold: false };
+  #pool = new Map();
+  #unplayable = new Set();
+  #playedIds = new Set();
+  #history = [];
+  #current = null;     // { deck, track, startedAt, lastPos, resumeTried, dropAfter }
+  #next = null;        // { deck, track, plan, follow }
+  #transitioning = false;
+  #booting = false;
+  #lastEmit = 0;
+  #pauseStartedAt = 0;
+  #pausedTotal = 0;
+  #journeyStartActive = 0;
+  #journeyOffsetMin = 0;
+  #setupBlockedUntil = 0; // clock ms: a setup error (see SETUP_ERROR_CODES) holds new loads until then
+  #setupError = null;
+
+  constructor({ catalog, performer, planner = null, clock = { now: () => Date.now() }, storage = null, rng = Math.random, log = null, durationMin = 60 } = {}) {
+    if (!catalog || !performer) throw new Error('DJSession needs a catalog and a performer');
+    this.catalog = catalog;
+    this.performer = performer;
+    this.planner = planner;
+    this.clock = clock;
+    this.storage = storage;
+    this.rng = rng;
+    this.logFn = typeof log === 'function' ? log : null;
+    this.durationMin = durationMin;
+
+    this.running = false;
+    this.paused = false;
+    this.moodId = 'club';
+    this.text = undefined;
+    this.intensity = 0.5;
+    this.journey = null;
+    this.status = 'Ready';
+    this.sessionStartedAt = null;
+    this.tracksPlayed = 0;
+
+    performer.onError?.((deck, err) => this.#guard(this.#handleDeckError(deck, err)));
+    performer.onEnded?.((deck) => this.#guard(this.#handleEnded(deck)));
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Events
+
+  on(event, fn) {
+    if (!this.#listeners.has(event)) this.#listeners.set(event, new Set());
+    this.#listeners.get(event).add(fn);
+    return this;
+  }
+
+  off(event, fn) {
+    this.#listeners.get(event)?.delete(fn);
+    return this;
+  }
+
+  #fire(event, payload) {
+    for (const fn of this.#listeners.get(event) || []) {
+      try { fn(payload); } catch { /* a listener's bug must not break the session */ }
+    }
+  }
+
+  #emit() {
+    this.#lastEmit = this.clock.now();
+    this.#fire('state', this.getState());
+  }
+
+  #log(level, message) {
+    try { this.logFn?.({ level, message }); } catch { /* ignore logger failures */ }
+    this.#fire('log', { level, message });
+  }
+
+  #guard(promise) {
+    Promise.resolve(promise).catch((e) => this.#log('error', `Unexpected: ${errText(e)}`));
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Public controls
+
+  get capabilities() {
+    const p = this.performer.capabilities || {};
+    const c = this.catalog.capabilities || {};
+    return { tempo: Boolean(p.tempo) && c.tempo !== false, eq: Boolean(p.eq) && c.eq !== false, fx: Boolean(p.fx) && c.fx !== false };
+  }
+
+  /** Plan the journey, find and start the first track. Resolves once the first track plays (or no track could). */
+  async start(options = {}) {
+    if (this.running) this.stop();
+    const gen = ++this.#gen;
+    this.#booting = true;
+    try {
+      return await this.#boot(gen, options);
+    } finally {
+      if (gen === this.#gen) this.#booting = false;
+    }
+  }
+
+  async #boot(gen, { moodId, text, intensity, durationMin }) {
+    this.#resetRuntime();
+    this.running = true;
+    this.#setMood(moodId, text);
+    if (intensity !== undefined) this.intensity = clamp01(Number(intensity) || 0);
+    if (durationMin > 0) this.durationMin = durationMin;
+    this.sessionStartedAt = this.clock.now();
+    this.#setStatus('Planning the journey');
+
+    const restored = this.#restoreMemory();
+    const journey = restored.journey || (await this.#planJourney());
+    if (gen !== this.#gen) return false;
+    this.journey = journey;
+    this.#journeyStartActive = 0;
+    this.#journeyOffsetMin = restored.elapsedMin || 0;
+    if (restored.journey) this.#log('info', `Continuing the saved "${journey.label}" journey at ${Math.round(this.#journeyOffsetMin)} min`);
+
+    this.#setStatus('Finding music');
+    await this.#ensurePool(gen, { force: true });
+    if (gen !== this.#gen) return false;
+    return this.#startOnce(gen);
+  }
+
+  /** Start a fresh track unless a start is already under way (start(), tick() and recovery may all ask). */
+  #startOnce(gen) {
+    if (this.#starting?.gen === gen) return this.#starting.promise;
+    const entry = { gen };
+    entry.promise = this.#startFresh(gen)
+      .catch((e) => { this.#log('error', `Starting playback failed: ${errText(e)}`); return false; })
+      .finally(() => { if (this.#starting === entry) this.#starting = null; });
+    this.#starting = entry;
+    return entry.promise;
+  }
+
+  stop() {
+    this.#gen++;
+    this.#nextToken++;
+    this.#booting = false;
+    if (this.running) this.#saveMemory();
+    this.running = false;
+    this.paused = false;
+    this.#transitioning = false;
+    for (const deck of ['A', 'B']) {
+      try { this.performer.stop(deck); } catch (e) { this.#log('warn', `Stopping deck ${deck} failed: ${errText(e)}`); }
+    }
+    this.#current = null;
+    this.#next = null;
+    this.#setStatus('Stopped');
+  }
+
+  pause() {
+    if (!this.running || this.paused) return;
+    try { this.performer.pause(); } catch (e) { this.#log('warn', `Pause failed: ${errText(e)}`); }
+    this.paused = true;
+    this.#pauseStartedAt = this.clock.now();
+    this.#setStatus('Paused');
+  }
+
+  resume() {
+    if (!this.running || !this.paused) return;
+    try { this.performer.resume(); } catch (e) { this.#log('warn', `Resume failed: ${errText(e)}`); }
+    this.#pausedTotal += this.clock.now() - this.#pauseStartedAt;
+    this.paused = false;
+    this.#setStatus(this.#current ? `Playing ${this.#current.track.title || ''}`.trim() : 'Resumed');
+  }
+
+  /** Move on now with a quick musical transition (next bar line, short overlap). */
+  async skip() {
+    if (!this.running || !this.#current || this.#transitioning) return false;
+    if (this.paused) this.resume();
+    const gen = this.#gen;
+    if (!this.#next) {
+      this.#setStatus('Skipping: choosing the next track');
+      await this.#planNext(gen);
+      if (gen !== this.#gen || !this.#next || this.#transitioning) return false;
+    }
+    const pos = this.#position(this.#current.deck);
+    const plan = planTransition(this.#currentForPlanning(), this.#next.track, {
+      capabilities: this.capabilities, intensity: this.intensity, earliest: pos, quick: true,
+    });
+    this.#next.plan = plan;
+    this.#setStatus(`Skipping: ${describeTransition(plan, this.#next.track)}`);
+    if (pos >= plan.outStart) this.#guard(this.#runTransition(gen));
+    return true;
+  }
+
+  /** Change the mood: replans the journey from now on; the current track keeps playing. */
+  async setMood({ moodId, text } = {}) {
+    this.#setMood(moodId, text);
+    if (!this.running) return;
+    const gen = this.#gen;
+    this.#setStatus('Re-planning the journey');
+    const journey = await this.#planJourney();
+    if (gen !== this.#gen) return;
+    this.journey = journey;
+    this.#journeyStartActive = this.#activeMs();
+    this.#journeyOffsetMin = 0;
+    this.#discovery.hold = true; // don't pick from the old mood's pool before fresh candidates arrive
+    this.#discovery.retryAt = 0;
+    this.#invalidateNext();
+    this.#log('info', `New journey: ${journey.label}`);
+    await this.#ensurePool(gen, { force: true });
+    // A discovery for the old journey may have been in flight: ask again for the new one.
+    if (gen === this.#gen && this.#discovery.journey !== this.journey) await this.#ensurePool(gen, { force: true });
+    this.#discovery.hold = false;
+    if (gen === this.#gen) await this.#planNext(gen);
+    this.#emit();
+  }
+
+  setIntensity(v) {
+    const value = clamp01(Number(v));
+    if (!Number.isFinite(value) || value === this.intensity) return;
+    this.intensity = value;
+    if (this.#current) this.#current.dropAfter = -Infinity; // drop builds depend on intensity
+    if (this.running && !this.#transitioning) {
+      this.#invalidateNext();
+      this.#guard(this.#planNext(this.#gen));
+    }
+    this.#emit();
+  }
+
+  /** Heartbeat (host calls every ~250 ms). Never throws. */
+  tick() {
+    try {
+      if (!this.running || this.paused) return;
+      const gen = this.#gen;
+      const setupHold = this.clock.now() < this.#setupBlockedUntil;
+      if (!this.#current || this.#current.broken) {
+        // Nothing playing (every candidate failed, or discovery is still recovering): keep trying.
+        if (this.journey && !this.#booting && !this.#transitioning && !setupHold) this.#startOnce(gen);
+        return;
+      }
+      const cur = this.#current;
+      const pos = this.#position(cur.deck);
+      cur.lastPos = pos;
+      this.#guard(this.#ensurePool(gen));
+      if (!this.#next && !this.#transitioning && !this.#discovery.hold && !setupHold) this.#guard(this.#planNext(gen));
+      if (this.#next && !this.#transitioning && pos >= this.#next.plan.outStart) this.#guard(this.#runTransition(gen));
+      this.#maybeDropBuild(pos);
+      if (this.clock.now() - this.#lastEmit >= STATE_INTERVAL_MS) this.#emit();
+    } catch (e) {
+      this.#log('error', `tick: ${errText(e)}`);
+    }
+  }
+
+  getState() {
+    const cur = this.#current;
+    const pos = cur ? this.#position(cur.deck, cur.lastPos) : 0;
+    const target = this.journey ? this.#target() : null;
+    const mood = getMood(this.moodId);
+    const next = this.#next;
+    return {
+      running: this.running,
+      paused: this.paused,
+      provider: this.catalog.id ?? null,
+      capabilities: this.capabilities,
+      mood: {
+        id: this.moodId,
+        label: this.moodId === 'custom' || !mood ? this.journey?.label || 'Custom' : mood.label,
+        ...(this.text ? { text: this.text } : {}),
+      },
+      intensity: this.intensity,
+      energy: Number.isFinite(cur?.track.energy) ? cur.track.energy : target?.energy ?? 0,
+      track: cur ? {
+        title: cur.track.title, artist: cur.track.artist, artwork: cur.track.artwork,
+        bpm: cur.track.bpm, key: cur.track.key, energy: cur.track.energy,
+        position: pos, duration: this.#duration(cur),
+      } : null,
+      upcoming: next ? [next.track, ...next.follow].slice(0, 3).map((t) => ({
+        title: t.title, artist: t.artist, artwork: t.artwork, bpm: t.bpm, key: t.key,
+      })) : [],
+      transition: next ? {
+        inSeconds: this.#transitioning ? 0 : Math.max(0, Math.round((next.plan.outStart - pos) * 10) / 10),
+        style: next.plan.style,
+        label: describeTransition(next.plan, next.track),
+      } : null,
+      session: {
+        startedAt: this.sessionStartedAt,
+        elapsed: this.sessionStartedAt ? Math.round(this.#activeMs() / 1000) : 0,
+        tracksPlayed: this.tracksPlayed,
+      },
+      status: this.status,
+      journey: this.journey ? {
+        label: this.journey.label, durationMin: this.journey.durationMin, elapsedMin: this.#journeyElapsedMin(),
+        targetEnergy: target.energy, segments: this.journey.segments,
+      } : null,
+    };
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Journey and time
+
+  #setMood(moodId, text) {
+    const t = typeof text === 'string' && text.trim() ? text.trim() : undefined;
+    this.text = t;
+    this.moodId = getMood(moodId) ? moodId : t ? 'custom' : this.moodId || 'club';
+  }
+
+  async #planJourney() {
+    const opts = { moodId: this.moodId, text: this.text, durationMin: this.durationMin };
+    let spec = null;
+    if (this.planner?.planJourney) {
+      try {
+        spec = await this.planner.planJourney({ moodId: this.moodId, text: this.text });
+      } catch (e) {
+        this.#log('warn', `Planner failed, using the built-in planner: ${errText(e)}`);
+      }
+    }
+    if (spec && Array.isArray(spec.segments) && spec.segments.length) return journeyFromSpec(spec, opts);
+    if (this.text) return journeyFromSpec(parseMoodText(this.text), opts);
+    return journeyFromMood(this.moodId, opts);
+  }
+
+  /** Milliseconds of active (unpaused) session time. */
+  #activeMs() {
+    if (!this.sessionStartedAt) return 0;
+    const now = this.clock.now();
+    const pausedNow = this.paused ? now - this.#pauseStartedAt : 0;
+    return Math.max(0, now - this.sessionStartedAt - this.#pausedTotal - pausedNow);
+  }
+
+  #journeyElapsedMin(aheadMin = 0) {
+    return this.#journeyOffsetMin + (this.#activeMs() - this.#journeyStartActive) / 60000 + aheadMin;
+  }
+
+  #target(aheadMin = 0) {
+    return { ...targetAt(this.journey, this.#journeyElapsedMin(aheadMin), this.intensity), familiarity: this.journey.familiarity };
+  }
+
+  #setStatus(status) {
+    this.status = status;
+    this.#emit();
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Discovery and candidates
+
+  #unplayedCount() {
+    let n = 0;
+    for (const t of this.#pool.values()) if (!this.#playedIds.has(t.id) && !this.#unplayable.has(t.id)) n++;
+    return n;
+  }
+
+  /** Top up the candidate pool when low or when the journey enters a new segment; retries with backoff. */
+  #ensurePool(gen, { force = false } = {}) {
+    const d = this.#discovery;
+    if (d.inFlight) return d.inFlight;
+    if (!this.journey || this.clock.now() < d.retryAt) return Promise.resolve();
+    const target = this.#target();
+    const journey = this.journey;
+    const sameSegment = target.segmentIndex === d.segment && journey === d.journey;
+    if (!force && this.#unplayedCount() >= POOL_LOW_WATER && sameSegment) return Promise.resolve();
+
+    d.inFlight = (async () => {
+      try {
+        const exclude = new Set([...this.#playedIds, ...this.#unplayable]);
+        const tracks = await this.catalog.discover(target, { journey, exclude, limit: DISCOVER_LIMIT });
+        if (gen !== this.#gen) return;
+        let added = this.#addToPool(tracks);
+        if (!added && !this.#candidates().list.length) {
+          // Everything was heard and the pool has nothing to replay (e.g. a restored session that already heard the
+          // whole library): ask again for replays, minus the tracks heard most recently.
+          const replays = new Set([...this.#candidates().exclude, ...this.#unplayable]);
+          const again = await this.catalog.discover(target, { journey, exclude: replays, limit: DISCOVER_LIMIT });
+          if (gen !== this.#gen) return;
+          added = this.#addToPool(again);
+        }
+        d.failures = 0;
+        // Nothing new: the catalog is exhausted for now, so don't ask again on every tick.
+        d.retryAt = added ? 0 : this.clock.now() + EMPTY_DISCOVERY_WAIT_MS;
+        d.segment = target.segmentIndex;
+        d.journey = journey;
+        this.#trimPool();
+        if (added) this.#log('info', `Found ${added} new candidates`);
+      } catch (e) {
+        d.failures++;
+        const wait = DISCOVERY_BACKOFF_MS[Math.min(d.failures, DISCOVERY_BACKOFF_MS.length) - 1];
+        d.retryAt = this.clock.now() + wait;
+        this.#log('warn', `Discovery failed (${errText(e)}); retrying in ${wait / 1000} s, using earlier candidates meanwhile`);
+      } finally {
+        d.inFlight = null;
+      }
+    })();
+    return d.inFlight;
+  }
+
+  /** Adds discovered tracks that aren't in the pool yet; returns how many were new. */
+  #addToPool(tracks) {
+    let added = 0;
+    for (const t of Array.isArray(tracks) ? tracks : []) {
+      if (t && t.id !== undefined && !this.#pool.has(t.id)) { this.#pool.set(t.id, t); added++; }
+    }
+    return added;
+  }
+
+  #trimPool() {
+    if (this.#pool.size <= POOL_MAX) return;
+    for (const [id] of this.#pool) {
+      if (this.#pool.size <= POOL_MAX) break;
+      if (this.#playedIds.has(id) || this.#unplayable.has(id)) this.#pool.delete(id);
+    }
+  }
+
+  /**
+   * Unplayed candidates; when there are none, tracks heard more than 20 tracks ago may come back. A library smaller
+   * than that would otherwise fall silent, so the replay window then shrinks until the least recently played tracks
+   * qualify (never the current one). `history` is the matching slice for the selector's repeat check.
+   */
+  #candidates() {
+    const playable = [...this.#pool.values()].filter((t) => !this.#unplayable.has(t.id));
+    const fresh = playable.filter((t) => !this.#playedIds.has(t.id));
+    if (fresh.length) return { list: fresh, exclude: this.#playedIds, history: this.#history };
+    for (let age = REPLAY_AGE; age >= 1; age--) {
+      const recent = new Set(this.#history.slice(-age).map((h) => h.id));
+      if (this.#current) recent.add(this.#current.track.id);
+      const list = playable.filter((t) => !recent.has(t.id));
+      if (list.length || age === 1) return { list, exclude: recent, history: this.#history.slice(-age) };
+    }
+    return { list: [], exclude: new Set(), history: this.#history };
+  }
+
+  /**
+   * True when a prepare/load failure is not the track's fault: a cancelled job (ignored) or a broken playback setup
+   * (capture extension, pairing, deck tabs). A setup error holds new loads for SETUP_RETRY_MS and becomes the status.
+   */
+  #notTheTrack(e) {
+    if (e && CANCELLED_CODES.has(e.code)) return true;
+    if (!isSetupError(e)) return false;
+    this.#setupBlockedUntil = this.clock.now() + SETUP_RETRY_MS;
+    const message = errText(e);
+    if (this.#setupError !== message) this.#log('warn', `Playback setup problem: ${message}`);
+    this.#setupError = message;
+    this.#setStatus(message);
+    return true;
+  }
+
+  #markUnplayable(track, err) {
+    this.#unplayable.add(track.id);
+    const t = this.#pool.get(track.id);
+    if (t) this.#pool.set(track.id, { ...t, unplayable: true });
+    this.#log('warn', `Skipping "${track.title || track.id}": ${errText(err)}`);
+  }
+
+  /**
+   * Pick, prepare and load a track on `deck`, trying up to 5 candidates. `makePlan(track)` returns the transition
+   * plan (or null for a fresh start); `valid()` is checked after every await so stale work never touches a deck.
+   */
+  async #acquire(deck, { target, nextTarget, makePlan, valid }) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const { list, exclude, history } = this.#candidates();
+      const pick = pickNext(list, {
+        current: this.#current?.track ?? null, target, nextTarget, history, playedIds: exclude,
+        capabilities: { tempo: this.capabilities.tempo }, rng: this.rng,
+      });
+      if (!pick) return null;
+
+      let track;
+      try {
+        track = { ...pick.track, ...(await this.catalog.prepare(pick.track)) };
+      } catch (e) {
+        if (!valid()) return null;
+        if (this.#notTheTrack(e)) return null;
+        this.#markUnplayable(pick.track, e);
+        continue;
+      }
+      if (!valid()) return null;
+      this.#pool.set(track.id, track);
+      const plan = makePlan(track);
+      try {
+        await this.performer.load(deck, track, { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? 1 });
+      } catch (e) {
+        if (!valid()) return null;
+        if (this.#notTheTrack(e)) return null;
+        this.#markUnplayable(track, e);
+        continue;
+      }
+      if (!valid()) return null;
+      this.#setupError = null;
+      return { track, plan, follow: pick.plan.slice(1) };
+    }
+    this.#log('warn', `No playable track after ${MAX_ATTEMPTS} attempts`);
+    return null;
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Playback flow
+
+  /** Start a track from scratch on a free deck (session start, or nothing else left to play). */
+  async #startFresh(gen) {
+    const deck = this.#current ? other(this.#current.deck) : 'A';
+    const failed = this.#current;
+    if (!this.#candidates().list.length) {
+      await this.#ensurePool(gen, { force: true });
+      if (gen !== this.#gen || this.#current !== failed) return false;
+    }
+    const got = await this.#acquire(deck, {
+      target: this.#target(), nextTarget: this.#target(TYPICAL_TRACK_MIN), makePlan: () => null,
+      valid: () => gen === this.#gen && this.#current === failed,
+    });
+    if (!got) {
+      if (gen === this.#gen) {
+        if (this.clock.now() < this.#setupBlockedUntil && this.#setupError) {
+          this.#setStatus(this.#setupError); // the tracks are fine: the decks are not (tick retries)
+        } else {
+          this.#setStatus('Looking for playable music');
+          this.#guard(this.#ensurePool(gen, { force: true }));
+        }
+      }
+      return false;
+    }
+    try {
+      this.performer.play(deck);
+    } catch (e) {
+      this.#markUnplayable(got.track, e);
+      return false;
+    }
+    if (failed) {
+      try { this.performer.stop(failed.deck); } catch { /* already broken */ }
+    }
+    this.#setCurrent(deck, got.track, gen);
+    return true;
+  }
+
+  #setCurrent(deck, track, gen) {
+    this.#current = { deck, track, startedAt: this.clock.now(), lastPos: 0, resumeTried: false, dropAfter: -Infinity };
+    this.#next = null;
+    this.#nextToken++;
+    this.#history.push(track);
+    if (this.#history.length > MEMORY_TRACKS) this.#history.splice(0, this.#history.length - MEMORY_TRACKS);
+    this.#playedIds.add(track.id);
+    this.tracksPlayed++;
+    this.#saveMemory();
+    this.#setStatus(`Playing ${[track.title, track.artist].filter(Boolean).join(' – ')}`);
+    this.#guard(this.#planNext(gen));
+  }
+
+  #invalidateNext() {
+    this.#nextToken++;
+    if (this.#next && !this.#transitioning) {
+      try { this.performer.stop(this.#next.deck); } catch { /* deck was idle anyway */ }
+      this.#next = null;
+    }
+  }
+
+  /** Choose, prepare and cue the next track on the idle deck, with its transition plan. */
+  #planNext(gen) {
+    if (this.#planning) return this.#planning;
+    if (!this.running || !this.#current || this.#transitioning || this.#next) return Promise.resolve();
+    const token = this.#nextToken;
+    const cur = this.#current;
+    this.#planning = (async () => {
+      try {
+        const a = this.#currentForPlanning();
+        const pos = this.#position(cur.deck, cur.lastPos);
+        const remainingMin = Math.max(0, a.duration - pos) / 60;
+        const opts = { capabilities: this.capabilities, intensity: this.intensity };
+        const makePlan = (track) => {
+          const plan = planTransition(a, track, opts);
+          // Too late for the planned phrase (short track, late plan): take the next bar line instead.
+          const now = this.#position(cur.deck, cur.lastPos);
+          return plan.outStart >= now + MIN_LEAD_S ? plan : planTransition(a, track, { ...opts, earliest: now + MIN_LEAD_S, quick: true });
+        };
+        const valid = () => gen === this.#gen && token === this.#nextToken && this.#current === cur;
+        const got = await this.#acquire(other(cur.deck), {
+          target: this.#target(remainingMin), nextTarget: this.#target(remainingMin + TYPICAL_TRACK_MIN), makePlan, valid,
+        });
+        if (!valid()) return;
+        if (!got) {
+          if (this.clock.now() >= this.#setupBlockedUntil) this.#guard(this.#ensurePool(gen, { force: true }));
+          return;
+        }
+        this.#next = { deck: other(cur.deck), track: got.track, plan: got.plan, follow: got.follow };
+        this.#log('info', `Next: ${got.track.title || got.track.id} (${got.plan.style}: ${got.plan.reason})`);
+        this.#emit();
+      } catch (e) {
+        this.#log('error', `Planning the next track failed: ${errText(e)}`);
+      } finally {
+        this.#planning = null;
+        // The plan was invalidated while we worked on it (mood/intensity change): plan again.
+        if (token !== this.#nextToken && gen === this.#gen && this.#current && !this.#next && !this.#transitioning && !this.#discovery.hold) {
+          this.#guard(this.#planNext(gen));
+        }
+      }
+    })();
+    return this.#planning;
+  }
+
+  async #runTransition(gen) {
+    const next = this.#next;
+    const cur = this.#current;
+    if (!next || !cur || this.#transitioning) return;
+    this.#transitioning = true;
+    this.#setStatus(describeTransition(next.plan, next.track));
+    try {
+      await this.performer.runTransition(next.plan, { from: cur.deck, to: next.deck });
+    } catch (e) {
+      if (gen !== this.#gen) return;
+      if (e?.code === 'AD' && this.#next === next && this.#current === cur && this.#isPlaying(cur.deck)) {
+        // An ad is showing on the incoming deck (capture mode): the outgoing track still plays, so keep it and try
+        // the transition again a little later instead of cutting into silence.
+        const pos = this.#position(cur.deck, cur.lastPos);
+        next.plan = planTransition(this.#currentForPlanning(), next.track, {
+          capabilities: this.capabilities, intensity: this.intensity, earliest: pos + AD_RETRY_S, quick: true,
+        });
+        this.#transitioning = false;
+        this.#log('warn', `An ad is playing on deck ${next.deck}: transition postponed to ${Math.round(next.plan.outStart)} s`);
+        this.#setStatus(`Waiting for an ad to finish before ${describeTransition(next.plan, next.track)}`);
+        return;
+      }
+      this.#log('warn', `Transition failed (${errText(e)}); switching directly`);
+      try { if (!this.performer.isPlaying(next.deck)) this.performer.play(next.deck); } catch { /* handled by onError */ }
+      try { this.performer.stop(cur.deck); } catch { /* deck already gone */ }
+    }
+    if (gen !== this.#gen) return;
+    this.#transitioning = false;
+    this.#setCurrent(next.deck, next.track, gen);
+  }
+
+  /** Schedule a drop build for the next drop of the current track, when the track and intensity call for it. */
+  #maybeDropBuild(pos) {
+    const cur = this.#current;
+    if (!this.capabilities.fx || this.#transitioning || !cur || pos < cur.dropAfter) return;
+    const build = planDropBuild(cur.track, pos, { intensity: this.intensity });
+    if (!build || (this.#next && build.drop + 4 >= this.#next.plan.outStart)) {
+      cur.dropAfter = Infinity; // nothing (more) to build on this track unless intensity changes
+      return;
+    }
+    try {
+      this.performer.automate(cur.deck, build.events, build.at);
+      this.#log('info', `Drop build scheduled at ${Math.round(build.at)} s`);
+    } catch (e) {
+      this.#log('warn', `Automation failed: ${errText(e)}`);
+    }
+    cur.dropAfter = build.drop;
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Recovery
+
+  async #handleDeckError(deck, err) {
+    if (!this.running) return;
+    const gen = this.#gen;
+    if (this.#next && deck === this.#next.deck && !this.#transitioning) {
+      this.#markUnplayable(this.#next.track, err || new Error('playback error'));
+      this.#invalidateNext();
+      return this.#planNext(gen);
+    }
+    const cur = this.#current;
+    if (!cur || deck !== cur.deck || this.#transitioning) return;
+
+    if (!cur.resumeTried) {
+      cur.resumeTried = true;
+      this.#log('warn', `Playback error on "${cur.track.title || cur.track.id}" (${errText(err)}); resuming at ${Math.round(cur.lastPos)} s`);
+      try {
+        await this.performer.load(deck, cur.track, { cue: cur.lastPos, rate: 1 });
+        if (gen !== this.#gen || this.#current !== cur) return;
+        this.performer.play(deck);
+        return;
+      } catch (e) {
+        if (gen !== this.#gen || this.#current !== cur) return;
+        this.#log('warn', `Resume failed: ${errText(e)}`);
+      }
+    }
+    return this.#rescue(gen, cur);
+  }
+
+  async #handleEnded(deck) {
+    const cur = this.#current;
+    if (!this.running || !cur || deck !== cur.deck || this.#transitioning) return;
+    const gen = this.#gen;
+    if (this.#planning) await this.#planning.catch(() => {});
+    if (gen !== this.#gen || this.#current !== cur || this.#transitioning) return;
+    if (this.#next) {
+      this.#log('info', 'Track ended before the planned transition: starting the next one now');
+      this.#next.plan = planInstantStart(this.#next.track, { inCue: this.#next.plan.inCue });
+      return this.#runTransition(gen);
+    }
+    return this.#replaceCurrent(gen, cur);
+  }
+
+  /** Start the best candidate on the other deck; if there is none yet, keep retrying from tick(). */
+  async #replaceCurrent(gen, cur) {
+    const ok = await this.#startOnce(gen);
+    if (!ok && this.#current === cur) cur.broken = true;
+    return ok;
+  }
+
+  /** The playing deck failed for good: quick transition to the prepared track, or load the best candidate now. */
+  async #rescue(gen, cur) {
+    if (this.#planning) await this.#planning.catch(() => {});
+    if (gen !== this.#gen || this.#current !== cur || this.#transitioning) return;
+    if (this.#next) {
+      const caps = this.capabilities;
+      const plan = planTransition(this.#currentForPlanning(), this.#next.track, {
+        style: caps.eq ? 'echoOut' : 'crossfade', capabilities: caps, intensity: this.intensity, earliest: cur.lastPos, quick: true,
+      });
+      this.#next.plan = { ...plan, outStart: cur.lastPos, reason: 'Recovering from a playback error' };
+      this.#log('warn', 'Switching to the prepared next track');
+      return this.#runTransition(gen);
+    }
+    this.#nextToken++;
+    this.#log('warn', 'Nothing prepared: loading the best candidate now');
+    return this.#replaceCurrent(gen, cur);
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Helpers
+
+  #position(deck, fallback = 0) {
+    try {
+      const p = this.performer.position(deck);
+      return Number.isFinite(p) ? p : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  #isPlaying(deck) {
+    try {
+      return Boolean(this.performer.isPlaying(deck));
+    } catch {
+      return false;
+    }
+  }
+
+  #duration(cur) {
+    let d = 0;
+    try { d = this.performer.duration(cur.deck); } catch { /* use metadata */ }
+    return d > 0 ? d : cur.track.duration > 0 ? cur.track.duration : 0;
+  }
+
+  /** The current track with its real (performer-measured) duration. */
+  #currentForPlanning() {
+    const cur = this.#current;
+    const duration = this.#duration(cur);
+    return duration > 0 ? { ...cur.track, duration } : cur.track;
+  }
+
+  #resetRuntime() {
+    this.journey = null;
+    this.#pool.clear();
+    this.#unplayable.clear();
+    this.#playedIds = new Set();
+    this.#history = [];
+    this.#current = null;
+    this.#next = null;
+    this.#transitioning = false;
+    this.#planning = null;
+    this.#starting = null;
+    this.#setupBlockedUntil = 0;
+    this.#setupError = null;
+    this.#discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, hold: false };
+    this.paused = false;
+    this.#pausedTotal = 0;
+    this.#pauseStartedAt = 0;
+    this.tracksPlayed = 0;
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Memory (storage key 'sonara.session')
+
+  #saveMemory() {
+    if (!this.storage || !this.journey) return;
+    try {
+      this.storage.set(STORAGE_KEY, JSON.stringify({
+        savedAt: this.clock.now(),
+        moodId: this.moodId,
+        text: this.text ?? null,
+        journey: this.journey,
+        elapsedMin: this.#journeyElapsedMin(),
+        playedIds: [...this.#playedIds].slice(-MEMORY_IDS),
+        history: this.#history.slice(-MEMORY_TRACKS).map((t) => ({
+          id: t.id, artist: t.artist, title: t.title, energy: t.energy, bpm: t.bpm, key: t.key, genres: t.genres, popularity: t.popularity,
+        })),
+      }));
+    } catch (e) {
+      this.#log('warn', `Could not save the session: ${errText(e)}`);
+    }
+  }
+
+  /** Restore played ids/history from an unexpired saved session; the journey too if the mood is unchanged. */
+  #restoreMemory() {
+    if (!this.storage) return {};
+    let saved;
+    try {
+      const raw = this.storage.get(STORAGE_KEY);
+      saved = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch (e) {
+      this.#log('warn', `Ignoring unreadable saved session: ${errText(e)}`);
+      return {};
+    }
+    if (!saved || !Number.isFinite(saved.savedAt) || this.clock.now() - saved.savedAt > MEMORY_TTL_MS) return {};
+    this.#playedIds = new Set(Array.isArray(saved.playedIds) ? saved.playedIds : []);
+    this.#history = Array.isArray(saved.history) ? saved.history.filter((h) => h && h.id !== undefined).slice(-MEMORY_TRACKS) : [];
+    const sameMood = saved.moodId === this.moodId && (saved.text ?? undefined) === this.text;
+    const journeyOk = Array.isArray(saved.journey?.segments) && saved.journey.segments.length > 0;
+    if (!sameMood || !journeyOk) return {};
+    return { journey: saved.journey, elapsedMin: Math.max(0, Number(saved.elapsedMin) || 0) };
+  }
+}

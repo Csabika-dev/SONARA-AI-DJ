@@ -1,0 +1,4 @@
+{
+  "//": "The lib files are classic scripts in the extension (content scripts, importScripts) and CommonJS in Node tests.",
+  "type": "commonjs"
+}

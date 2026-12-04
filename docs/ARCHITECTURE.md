@@ -1,0 +1,174 @@
+﻿# SONARA — Architecture
+
+> One button. One mood. An entire DJ performance.
+
+## 1. Research findings that shape the design
+
+| Question | Finding | Consequence |
+|---|---|---|
+| Official YouTube Music API? | None. Google publishes no YouTube Music API. The **YouTube IFrame Player API** (official) plays YouTube videos, including YouTube Music "song" uploads, in an embedded player. The **YouTube Data API v3** (official, needs an API key, 10,000 quota units/day, a search costs 100) can search for them. | YouTube mode plays through the official IFrame player. Discovery uses the Data API when `YOUTUBE_API_KEY` is set. Otherwise it uses YouTube Music's own web search endpoint, which is unofficial and may break. |
+| Raw audio access? | The YouTube Terms of Service forbid separating, downloading or modifying the audio/video stream outside the player. The IFrame player is cross-origin, so its audio can't be routed into Web Audio. | **In YouTube mode the DJ can only control each player's volume and timing.** Beatmatching, tempo change, EQ, effects and audio analysis are impossible there, and the UI says so instead of showing dead controls. |
+| Full DJ mixing? | Needs decoded audio that the app may legally process. | **Local mode**: the user's own music files (MP3/FLAC/WAV/OGG/M4A), served by the local server and played through Web Audio. Every feature works here. |
+| Full mixing on YouTube Music? | Chrome's `chrome.tabCapture` lets an extension hand a tab's live audio to a page as a `MediaStream`, but only after the user **invokes the extension on that tab** (toolbar icon, keyboard shortcut or context menu; a click on the SONARA page doesn't count). The tab keeps playing YouTube Music's own player; nothing is downloaded or stored. | **YouTube capture mode** (`youtube-capture`, CONTRACTS §6): the SONARA Capture extension opens two YouTube Music tabs as Deck A/B, controls their players and passes their captured audio into the Web Audio decks, so beatmatching, EQ, effects and analysis (a 2× "pre-listen" on the idle deck) work. Costs: Chrome only, one click per deck per session, and ads in the tabs (Premium recommended). |
+| Choose the output device? | `AudioContext.setSinkId` (Chrome 110+); otherwise `HTMLMediaElement.setSinkId` on an `<audio>` fed by a `MediaStreamAudioDestinationNode`. Device names need a one-time microphone permission. | Settings → Audio output (`setOutputDevice`), remembered in `sonara.output`, also a protocol command (`setOutput`). |
+| BPM/key metadata from a service? | Spotify's audio-features endpoint is closed to new apps (since Nov 2024). | BPM, key, energy and structure are computed **locally** by our own signal-processing code (`src/analysis`) and cached on disk. YouTube tracks get *estimated* attributes from their genre and are flagged `estimated: true`. |
+| Mobile (Android) | User chose a native Android app. | Expo / React Native app in `mobile/`, talking to the server over a WebSocket on the local network. |
+
+## 2. Components
+
+```
+            ┌───────────────────────── desktop browser (the "host") ─────────────────────────┐
+ phone ──WS──► server ──WS──► Host controller ──► DJSession (src/engine)                       │
+ (mobile/)  (server/)         (web/app.js)         │  decides: journey, next track, transition │
+                │                                  ▼                                           │
+                │                            Performer (adapter)                               │
+                │                    ┌─────────────┴──────────────┐                            │
+                │             LocalPerformer                YouTubePerformer                   │
+                │             (src/audio: 2 decks,          (2 IFrame players,                 │
+                │              EQ, FX, limiter)              volume automation only)           │
+                │             CapturePerformer ──captureBridge──► SONARA Capture extension      │
+                │             (src/audio decks fed by        (2 YouTube Music tabs, tabCapture)│
+                │              captured tab audio)                                             │
+                │                                                                              │
+                ├── /api/library, /api/track/:id (range streaming), /api/artwork/:id           │
+                ├── /api/analysis/:id  (analysis cache, computed in the browser by src/analysis)│
+                ├── /api/yt/search     (discovery for YouTube mode)                            │
+                └── /api/plan          (Claude: natural-language mood → journey; with a fallback)│
+            └──────────────────────────────────────────────────────────────────────────────┘
+```
+
+Separation required by the brief:
+
+- **Discovery** = `Catalog` objects (`src/providers/*Catalog`): return candidate `Track`s.
+- **Playback** = `Performer` objects: load/play decks and execute a transition plan.
+- **Audio processing** = `src/audio` (Web Audio graph) and `src/analysis` (offline signal analysis).
+- **Decisions** = `src/engine` — pure JavaScript with no DOM or network, so it can be tested in Node.
+
+### Who decides what
+
+| Decision | Made by | Why |
+|---|---|---|
+| Interpret "start melodic, build into techno" | Claude (`server/ai.js`), with a deterministic keyword parser as the fallback (`engine/journey.js`) | Natural language understanding is what an LLM is good at. Runs once per session (and when the mood changes). |
+| Which track next | `engine/selector.js` — weighted scoring + 2-step look-ahead | Must be fast, explainable and testable. |
+| How to transition | `engine/transitions.js` — rules on BPM, key, energy, structure | Time-sensitive and deterministic. |
+| BPM, key, structure | `src/analysis` — onset autocorrelation, chroma + key profiles, energy envelopes | Signal processing, not an LLM job. |
+
+## 3. Shared data model
+
+```js
+Track = {
+  id, provider: 'local' | 'youtube' /* also in capture mode; videoId = id */, title, artist, album, duration /* s */, artwork /* URL */,
+  genres: [string],            // lower-case tags: 'techno', 'deep house'...
+  bpm, key /* Camelot "8A" */, energy /* 0..1 */, danceability /* 0..1 */, popularity /* 0..1 */,
+  estimated: bool,             // true = attributes guessed from genre, not measured
+  structure: { beatOffset, introEnd, outroStart, drops: [s], breakdowns: [{start,end}], phraseBeats } | null,
+}
+```
+
+### Analysis interface (`src/analysis/index.js`)
+
+```js
+analyzeTrack(samples /* Float32Array, mono */, sampleRate, opts?) => {
+  duration, bpm, bpmConfidence, beatInterval, beatOffset /* first downbeat, s */,
+  key: { tonic: 'A', mode: 'minor', camelot: '8A', confidence },
+  energy /* 0..1 */, danceability /* 0..1 */,
+  loudness: { rmsDb, peakDb, lufs /* approx. integrated */ },
+  structure: { introEnd, outroStart, drops: [s], breakdowns: [{start,end}], phraseBeats, sections: [{start,end,energy}] },
+  waveform: [0..1 x 200]   // energy overview for the UI
+}
+```
+
+## 4. Remote-control protocol (WebSocket `/ws`)
+
+Authentication: the desktop shows a 6-digit **pairing code**. The phone calls `POST /api/pair {code}` and gets a
+random 32-byte token, then opens `ws://<host>:<port>/ws?role=remote&token=<token>`. The host page gets its token from
+`/api/host-token`, which only answers requests from the same machine (loopback). Tokens are stored in
+`data/tokens.json` and can be revoked with "Forget paired phones". For access outside the home network, use a VPN such
+as Tailscale; the server is not meant to be exposed to the internet.
+
+Messages are JSON.
+
+Remote → host: `{ "type": "command", "id": "<uuid>", "cmd": "<name>", "args": {...} }`
+
+| cmd | args |
+|---|---|
+| `start` | `{ mood?: string, text?: string }` |
+| `stop`, `pause`, `resume`, `skip` | – |
+| `setMood` | `{ mood: string, text?: string }` (mood id, or `"custom"` with `text`) |
+| `setVolume` | `{ value: 0..1 }` |
+| `setIntensity` | `{ value: 0..1 }` |
+| `setEq` | `{ bass, mid, treble }` dB, each −12..+12 |
+| `setBassBoost` | `{ enabled: bool, amount: 0..1 }` |
+| `setProfile` | `{ id: string }` |
+| `setFx` | `{ name: 'reverb'|'delay'|'width'|'compressor'|'loudness'|'filter', enabled: bool, amount: 0..1 }` |
+| `saveProfile` | `{ name: string }` (saves current sound settings as a custom profile) |
+| `setOutput` | `{ deviceId: string }` (`''` = system default; ≤ 256 chars). Works in every mode; unknown device / unsupported browser → `ack { ok: false, error }` |
+
+`start` is refused with a plain-language `error` while the selected source can't play yet (capture mode: extension
+missing, decks not open or not connected), the same reason the desktop Start view shows.
+
+Host → remote replies `{ "type": "ack", "id", "ok": bool, "error"? }` and broadcasts
+`{ "type": "state", "state": DJState }` on every change (and at least once per second while playing):
+
+```js
+DJState = {
+  running, paused, provider: 'local'|'youtube'|'youtube-capture',
+  capabilities: { eq, fx, tempo },          // false in YouTube mode, true in local and capture mode
+  mood: { id, label, text? }, intensity, energy /* current 0..1 */,
+  track: { title, artist, artwork, bpm, key, energy, position, duration } | null,
+  upcoming: [{ title, artist, artwork, bpm, key }],
+  transition: { inSeconds, style, label } | null,   // label is plain language: "Smooth blend into ..."
+  session: { startedAt, elapsed, tracksPlayed },
+  volume, eq: { bass, mid, treble }, bassBoost: { enabled, amount },
+  profile: string, profiles: [{ id, name, custom }],
+  fx: { reverb: {enabled, amount}, delay: {...}, width: {...}, compressor: {...}, loudness: {...}, filter: {...} },
+  meters: { peakDb, clipping: bool, limiterReductionDb },
+  output: { deviceId, label },              // '' = system default; phones may ignore it
+  status: string
+}
+```
+
+Server → client: `{ "type": "hello", "role" }`, `{ "type": "hostStatus", "connected": bool }`.
+
+## 5. Transition strategies
+
+| Strategy | When | What happens |
+|---|---|---|
+| `blend` | BPM within reach (≤6 % stretch), keys compatible, both tracks analysed | Long phrase-aligned overlap (32 beats); incoming tempo-matched; bass swapped at a phrase boundary so the two bass lines never play at once. |
+| `bassSwap` | BPM close but keys clash | Short overlap (16 beats), mids lowered on both, hard bass swap on the downbeat. |
+| `filter` | BPM too far apart for stretching, similar energy | High-pass sweep out on A, short 8-beat overlap with B rising from a low-pass. |
+| `echoOut` | Big jump in tempo/genre, or the energy drops | A's last beat echoes out; B starts on its first downbeat. |
+| `cut` | High energy and B has a drop near its start | Hard cut on the phrase boundary straight into B's drop. |
+| `crossfade` | YouTube mode (volume is the only control) | Equal-power volume crossfade over the outro, timed from estimated outro length. |
+
+## 6. Known limitations
+
+- YouTube mode can't beatmatch, EQ or apply effects (see §1). Some YouTube videos refuse embedding (errors 101/150); the session skips them automatically.
+- YouTube discovery without `YOUTUBE_API_KEY` uses an unofficial endpoint that can change without notice.
+- **YouTube capture mode** (full mixing on YouTube Music):
+  - Needs Chrome/Chromium 116+ with the SONARA Capture extension, and the SONARA page on `http://localhost` or
+    `http://127.0.0.1`. Firefox and Safari can't do it.
+  - Chrome only grants tab capture after the user invokes the extension on each deck tab: **one click per deck per
+    browser session** (toolbar icon, Alt+Shift+S or the right-click menu). After a SONARA reload the decks usually
+    reconnect without a click; after closing a deck tab or leaving YouTube Music the click is needed again, and the
+    performer re-asks for it on its own (Chrome brings that deck tab to the front, even mid-set).
+  - Only one local page owns the decks (the first that opened them); another page gets `NOT_PAIRED` until the user
+    clicks the SONARA icon while that page is in front.
+  - **Ads** play in the deck tabs (they are ordinary YouTube Music tabs). SONARA never mixes into a deck showing an
+    ad (it waits up to 90 s, then postpones the mix while the current track plays on), ducks a live deck that hits
+    one and moves to the prepared next track. Ads still break the flow; YouTube Premium avoids them.
+  - **Pre-listen analysis**: each next track is played once on the idle deck, muted, at 2× without pitch correction,
+    and recorded (the recording is the track sampled at half the record rate, so it is analysed at `recordRate / 2`).
+    A full pass takes half the track's length; when the live track ends sooner, a partial pass (first + last 60 s)
+    gives tempo, key, intro and outro but no drops in the middle, and the result is kept only for the session. Full
+    results are cached as `analysis/yt-<videoId>.json`. If the pre-listen can't finish (silence, repeated ads), the
+    track falls back to genre estimates.
+  - Tempo changes use the tab's `playbackRate`; beat phase is corrected from the tab's ~10 Hz position reports, so
+    phase lock is looser than with local files. Deck tabs must stay at full volume (muting a tab silences its capture).
+  - The deck agent drives YouTube Music's internal player; a YouTube Music update can break it.
+- **Output device**: needs `AudioContext.setSinkId` or `HTMLMediaElement.setSinkId` (Chrome/Edge). The plain YouTube
+  mode can't be routed (its IFrame players bypass the mixer). Device names appear only after a one-time microphone
+  permission.
+- Tempo matching uses the browser's built-in pitch-preserving time-stretch (`preservesPitch`), which sounds clean up to about ±8 %.
+- Analysis is heuristic: BPM is reliable for steady electronic music, less so for rubato or live recordings; keys are estimated with ~70–80 % accuracy, like most key detectors.
+- Remote access outside the local network needs a VPN (e.g. Tailscale). The protocol uses plain `ws://`, protected by pairing tokens only.

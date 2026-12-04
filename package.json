@@ -1,0 +1,29 @@
+{
+  "name": "sonara",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SONARA, an autonomous AI DJ: desktop web app, local Node server and Android remote.",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test \"test/**/*.test.js\" \"mobile/test/**/*.test.js\"",
+    "build:ytm": "node extension-ytm/build.mjs",
+    "lint:ytm": "web-ext lint -s extension-ytm/dist/firefox",
+    "test:ytm": "node --test \"test/ytm-*.test.js\"",
+    "run:ytm:firefox": "web-ext run -s extension-ytm/dist/firefox --start-url https://music.youtube.com",
+    "package:ytm": "node extension-ytm/build.mjs --prod --zip",
+    "export:ytm": "node extension-ytm/scripts/export-desktop.mjs",
+    "icons:ytm": "node extension-ytm/scripts/make-icons.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "web-ext": "^10.9.0"
+  }
+}

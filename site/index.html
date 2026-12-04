@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SONARA: the autonomous AI DJ</title>
+  <meta name="description" content="Choose a mood. Press Start. Let the DJ take over. SONARA plans a mood journey, picks the tracks and mixes them with beatmatched, phrase-aligned transitions.">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="./" aria-label="SONARA home">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a855f7"/><stop offset="1" stop-color="#6d28d9"/></linearGradient></defs><circle cx="32" cy="32" r="7" fill="url(#lg)"/><path d="M19 32a13 13 0 0 1 26 0" fill="none" stroke="url(#lg)" stroke-width="4" stroke-linecap="round"/><path d="M45 32a13 13 0 0 1-26 0" fill="none" stroke="#a78bfa" stroke-opacity=".45" stroke-width="4" stroke-linecap="round"/><path d="M9 32a23 23 0 0 1 46 0" fill="none" stroke="url(#lg)" stroke-opacity=".6" stroke-width="3" stroke-linecap="round"/></svg>
+        <span class="wordmark">Sonara</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+        <span class="sr-only">Menu</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <ul>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#modes">Music sources</a></li>
+          <li><a href="docs/">Setup guide</a></li>
+          <li><a href="#faq">FAQ</a></li>
+          <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></li>
+        </ul>
+        <a class="btn btn-primary btn-sm" href="#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 1. Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">The autonomous AI DJ</span>
+          <h1 id="hero-title">
+            <span>Choose a mood.</span>
+            <span>Press Start.</span>
+            <span class="gradient-text">Let the DJ take over.</span>
+          </h1>
+          <p class="lede">SONARA plans a journey for your mood, picks every next track and mixes it in with beatmatched, phrase-aligned transitions. No playlists, no fiddling. Just keep it running.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="#download">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+              Download
+            </a>
+            <a class="btn btn-ghost" href="#how">How it works</a>
+          </div>
+          <ul class="platforms" aria-label="Available as">
+            <li class="badge">Desktop: Windows · macOS · Linux</li>
+            <li class="badge">Android remote</li>
+            <li class="badge badge-dev">Chrome extension: in development</li>
+          </ul>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="ring ring-2"></div>
+          <div class="ring ring-1"></div>
+          <div class="orb"></div>
+          <div class="ring ring-3"></div>
+          <div class="core">
+            <div>
+              <div class="start-disc"><span>START</span></div>
+              <strong>Late Night</strong>
+              <span>Deep, dark, hypnotic</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wave-band" aria-hidden="true">
+        <!-- Two layers, each two periods (2400 units) wide; CSS slides each <svg> box by half its width. -->
+        <svg class="slow" viewBox="0 0 2400 220" preserveAspectRatio="none" focusable="false">
+          <g id="wave-bars" fill="#1f1f2b"></g>
+        </svg>
+        <svg viewBox="0 0 2400 220" preserveAspectRatio="none" focusable="false">
+          <defs>
+            <linearGradient id="wave-grad" x1="0" y1="0" x2="1" y2="0" spreadMethod="repeat">
+              <stop offset="0" stop-color="#6d28d9"/>
+              <stop offset=".25" stop-color="#a855f7"/>
+              <stop offset=".5" stop-color="#6d28d9"/>
+              <stop offset=".75" stop-color="#a855f7"/>
+              <stop offset="1" stop-color="#6d28d9"/>
+            </linearGradient>
+            <filter id="wave-glow" x="-10%" y="-50%" width="120%" height="200%">
+              <feGaussianBlur stdDeviation="6" result="b"/>
+              <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <g id="wave-lines" filter="url(#wave-glow)"></g>
+        </svg>
+      </div>
+    </section>
+
+    <!-- 2. How it works -->
+    <section class="section" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">How it works</span>
+          <h2 id="how-title">Three steps. Then it's the DJ's job.</h2>
+          <p>SONARA is built to run on its own for hours. You set the vibe; it handles everything between the tracks.</p>
+        </div>
+        <ol class="steps">
+          <li class="step">
+            <span class="step-num">01</span>
+            <div class="step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7M17.5 14v7"/></svg></div>
+            <h3>Choose a mood</h3>
+            <p>Tap one of 15 moods, from Deep House to Focus, or describe your own in plain words: “start melodic, build into techno”.</p>
+          </li>
+          <li class="step">
+            <span class="step-num">02</span>
+            <div class="step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z" fill="currentColor"/></svg></div>
+            <h3>Press Start</h3>
+            <p>SONARA turns the mood into an energy journey with a tempo and genre plan, then finds the first track and starts playing.</p>
+          </li>
+          <li class="step">
+            <span class="step-num">03</span>
+            <div class="step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h2l2-5 3 10 3-14 3 12 2-5h3"/></svg></div>
+            <h3>The DJ takes over</h3>
+            <p>It keeps choosing what fits next and mixes each track in at the right moment. Change the mood or intensity at any time without stopping the music.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 3. Features -->
+    <section class="section section-alt" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Features</span>
+          <h2 id="features-title">A real DJ brain, not a shuffle button.</h2>
+          <p>Every decision has a reason you can see: why this track, why now, and how it will blend.</p>
+        </div>
+
+        <div class="features">
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17c3 0 4-8 7-8s3 6 6 6 3-9 5-9"/><circle cx="3" cy="17" r="1"/><circle cx="21" cy="6" r="1"/></svg>
+            <h3>Mood journeys</h3>
+            <p>Each mood is a planned arc of energy, tempo and genre over the session. Describe a vibe in your own words and <strong>Claude</strong> turns it into a journey. Without a Claude key, a built-in keyword parser does the job instead.</p>
+          </article>
+
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="12" r="4"/><circle cx="17" cy="12" r="4"/><path d="M11 12h2"/></svg>
+            <h3>Real mixing</h3>
+            <ul>
+              <li>Beatmatching: tempo-matched with pitch kept, phase-locked during the overlap</li>
+              <li>Harmonic mixing on the Camelot wheel</li>
+              <li>Phrase-aligned transitions: blend, bass swap, filter, echo out, cut</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h10"/><path d="m16 14 2 2 4-4"/></svg>
+            <h3>Smart track selection</h3>
+            <p>Each candidate is scored on tempo, key, energy, genre, variety and flow, and a two-track look-ahead helps the DJ avoid mixing itself into a corner. Artists heard in the last few tracks are strongly penalised.</p>
+          </article>
+
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 4v16M12 4v16M18 4v16"/><circle cx="6" cy="9" r="2" fill="#0b0b10"/><circle cx="12" cy="15" r="2" fill="#0b0b10"/><circle cx="18" cy="7" r="2" fill="#0b0b10"/></svg>
+            <h3>Sound engine</h3>
+            <p>Bass/mid/treble EQ, a 10-band graphic EQ, bass boost, reverb, delay, stereo width, compression and loudness, plus 8 sound profiles (Club, Hard Bass, Subwoofer, Techno, Festival, Studio, Balanced, Night Mode). A limiter and soft clipper keep it clean.</p>
+          </article>
+
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+            <h3>Android remote</h3>
+            <p>Pair your phone with a 6-digit code and run the set from the room: start, stop, skip, mood, volume, intensity, EQ and profiles. It connects over your own Wi-Fi.</p>
+          </article>
+
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="14" rx="2"/><path d="M2.5 8h19M7 21h10"/><path d="M8 13l2-2 2 3 2-4 2 3"/></svg>
+            <h3>YouTube Music capture <span class="badge badge-dev">In development</span></h3>
+            <p>Planned: with the SONARA Capture Chrome extension, two YouTube Music tabs become Deck A and Deck B. Their audio is captured live, so beatmatching, EQ and effects work there too. Nothing is downloaded or saved.</p>
+          </article>
+
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><circle cx="12" cy="7.5" r="1"/></svg>
+            <h3>Output device picker <span class="badge badge-dev">Coming soon</span></h3>
+            <p>Planned: send the mix to the speakers you choose, such as an audio interface, a Bluetooth speaker or HDMI. Until then, SONARA plays through your browser's default output.</p>
+          </article>
+
+          <article class="card card-wide">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2-6 4 12 2-6h7"/></svg>
+            <h3>Analysis on your machine</h3>
+            <p>BPM, key, energy, drops and phrase structure are measured by SONARA's own signal processing, in your browser, and cached on disk. No cloud service listens to your music. It works best on steady electronic music; key detection is estimated, like in every key detector.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mixer illustration -->
+    <section class="section" id="inside" aria-labelledby="inside-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Inside a set</span>
+          <h2 id="inside-title">Two decks. One decision-maker.</h2>
+          <p>SONARA always has the next track loaded, analysed and cued on the idle deck, and tells you in plain words what it is about to do.</p>
+        </div>
+
+        <figure class="mixer" aria-labelledby="mixer-caption">
+          <div class="mixer-top">
+            <span class="live">Live · Late Night</span>
+            <span class="meta">00:47:12 · 14 tracks</span>
+          </div>
+          <div class="mixer-body">
+            <div class="deck is-live">
+              <div class="deck-head"><span class="deck-label">DECK A</span><span class="deck-sub">playing</span></div>
+              <div class="platter" aria-hidden="true"></div>
+              <div><div class="deck-title">Example track one</div><div class="deck-sub">Example artist</div></div>
+              <svg class="mini-wave" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true" data-miniwave="a"></svg>
+              <dl class="stats">
+                <div class="stat"><dt>BPM</dt><dd>124.0</dd></div>
+                <div class="stat"><dt>Key</dt><dd>8A</dd></div>
+                <div class="stat"><dt>Energy</dt><dd>0.72</dd></div>
+              </dl>
+            </div>
+
+            <div class="center-strip" aria-hidden="true">
+              <div class="knobs">
+                <div class="knob"><i style="--r:-40deg"></i>Low A</div>
+                <div class="knob"><i style="--r:-130deg"></i>Low B</div>
+                <div class="knob"><i style="--r:10deg"></i>Mid A</div>
+                <div class="knob"><i style="--r:-30deg"></i>Mid B</div>
+                <div class="knob"><i style="--r:20deg"></i>High A</div>
+                <div class="knob"><i style="--r:0deg"></i>High B</div>
+              </div>
+              <div class="fader" style="--x:38%">
+                <div class="fader-track"><div class="fader-thumb"></div></div>
+                <div class="fader-labels"><span>A</span><span>B</span></div>
+              </div>
+            </div>
+
+            <div class="deck">
+              <div class="deck-head"><span class="deck-label">DECK B</span><span class="deck-sub">cued · tempo matched</span></div>
+              <div class="platter" aria-hidden="true"></div>
+              <div><div class="deck-title">Example track two</div><div class="deck-sub">Another artist</div></div>
+              <svg class="mini-wave" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true" data-miniwave="b"></svg>
+              <dl class="stats">
+                <div class="stat"><dt>BPM</dt><dd>122.5</dd></div>
+                <div class="stat"><dt>Key</dt><dd>9A</dd></div>
+                <div class="stat"><dt>Energy</dt><dd>0.78</dd></div>
+              </dl>
+            </div>
+          </div>
+
+          <div class="transition-card">
+            <div>
+              <strong>Smooth blend into “Example track two”</strong>
+              <div class="muted">32-beat blend on the next phrase · keys compatible (8A → 9A) · bass swap at the phrase boundary</div>
+            </div>
+            <span class="countdown">in 0:42</span>
+          </div>
+
+          <div class="journey">
+            <div class="journey-head"><span>Energy journey</span><span class="journey-now">now</span></div>
+            <div class="journey-chart">
+              <svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="j-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b5cf6" stop-opacity=".35"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></linearGradient>
+                  <linearGradient id="j-line" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d28d9"/><stop offset="1" stop-color="#a855f7"/></linearGradient>
+                </defs>
+                <path d="M0 78 C60 76 100 70 150 62 S240 40 300 36 S380 22 430 28 S520 46 600 52 L600 100 L0 100 Z" fill="url(#j-fill)"/>
+                <path d="M0 78 C60 76 100 70 150 62 S240 40 300 36 S380 22 430 28 S520 46 600 52" fill="none" stroke="url(#j-line)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+                <line x1="352" y1="0" x2="352" y2="100" stroke="#c4b5fd" stroke-dasharray="3 4" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="journey-dot" aria-hidden="true"></span>
+            </div>
+          </div>
+          <figcaption class="caption" id="mixer-caption">Illustration of the live view. Track names and values are examples, not real data.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Modes comparison -->
+    <section class="section section-alt" id="modes" aria-labelledby="modes-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Music sources</span>
+          <h2 id="modes-title">Three ways to play. Honestly compared.</h2>
+          <p>How much SONARA can do depends on how much of the audio it can actually reach. Here's what each source gives you, including capture mode, which is still in development.</p>
+        </div>
+
+        <p class="swipe-hint" aria-hidden="true">Swipe the table sideways to compare all three sources →</p>
+        <div class="table-frame">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Feature support by music source">
+          <table class="compare">
+            <caption>Feature support by music source</caption>
+            <colgroup><col class="c-label"><col class="c-src"><col class="c-src"><col class="c-src"></colgroup>
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col" class="featured">Your music files<small>MP3, FLAC, WAV, OGG, M4A, AAC, Opus</small></th>
+                <th scope="col">YouTube Music capture<small>Chrome + SONARA Capture extension · planned</small></th>
+                <th scope="col">YouTube Music basic<small>Official embedded player</small></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Mixing</th>
+                <td class="featured"><span class="yes">Full DJ mixing</span></td>
+                <td><span class="yes">Full DJ mixing</span></td>
+                <td><span class="part">Volume crossfades only</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Beatmatching and tempo</th>
+                <td class="featured"><span class="yes">Yes</span></td>
+                <td><span class="yes">Yes</span></td>
+                <td><span class="no">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">EQ, bass boost, effects, profiles</th>
+                <td class="featured"><span class="yes">Yes</span></td>
+                <td><span class="yes">Yes</span></td>
+                <td><span class="no">No (controls are greyed out)</span></td>
+              </tr>
+              <tr>
+                <th scope="row">BPM, key and structure</th>
+                <td class="featured"><span class="yes">Measured, cached on disk</span></td>
+                <td><span class="yes">Planned: measured by a quick 2× pre-listen</span></td>
+                <td><span class="part">Estimated from genre</span></td>
+              </tr>
+              <tr>
+                <th scope="row">What you need</th>
+                <td class="featured">A folder of music on your computer</td>
+                <td>Chrome, two YouTube Music tabs (opened for you). YouTube Music Premium recommended, because ads break the flow.</td>
+                <td>Any modern browser and an internet connection</td>
+              </tr>
+              <tr>
+                <th scope="row">Status</th>
+                <td class="featured"><span class="badge badge-ready badge-dot">Ready</span></td>
+                <td><span class="badge badge-dev">In development</span></td>
+                <td><span class="badge badge-ready badge-dot">Ready</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        </div>
+        <p class="table-note">Why the difference? The official YouTube player runs in a separate, locked frame, so a web page can only change its volume. Capture mode, once it ships, gets around that by capturing the audio of two real YouTube Music tabs in your own browser. Read the <a href="#faq-legal">FAQ on what's allowed</a> before you use it.</p>
+      </div>
+    </section>
+
+    <!-- Downloads -->
+    <section class="section" id="download" aria-labelledby="download-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Download</span>
+          <h2 id="download-title">Get SONARA</h2>
+          <p>SONARA runs on your own computer. The desktop app is the DJ; the phone app and the Chrome extension are optional.</p>
+        </div>
+
+        <div class="downloads">
+          <article class="card download" data-platform="desktop">
+            <div class="head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+              <span class="badge badge-ready badge-dot">v<span data-version>0.1.0</span></span>
+            </div>
+            <span class="recommend-note">Suggested for this device</span>
+            <h3>Desktop app</h3>
+            <p>The DJ itself: a small local server plus the app in your browser. Windows, macOS and Linux.</p>
+            <ol>
+              <li>Install Node.js 22 or newer</li>
+              <li>Get the source and run <code>npm install</code></li>
+              <li>Run <code>npm start</code> and open <code>http://localhost:4870</code></li>
+            </ol>
+            <div class="actions">
+              <a class="btn btn-primary btn-sm is-soon" data-link="repo" role="link" aria-disabled="true" title="Coming soon">Get the source <span class="soon-tag">Coming soon</span></a>
+              <a class="btn btn-ghost btn-sm" href="docs/#install">Install guide</a>
+            </div>
+          </article>
+
+          <article class="card download" data-platform="android">
+            <div class="head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+              <span class="badge badge-ready badge-dot">Android</span>
+            </div>
+            <span class="recommend-note">Suggested for this device</span>
+            <h3>Android remote</h3>
+            <p>Control the DJ from your phone over Wi-Fi. Not in the Play Store yet: build the APK yourself or try it in Expo Go.</p>
+            <ol>
+              <li>APK, in the <code>mobile/</code> folder:
+<pre class="cmd"><code>cd mobile
+npm install
+npx eas-cli@latest login
+npx eas-cli@latest build -p android --profile preview</code></pre></li>
+              <li>Or, in <code>mobile/</code>, run <code>npx expo start</code> and scan the code with Expo Go</li>
+              <li>Pair with the 6-digit code shown on your computer</li>
+            </ol>
+            <div class="actions">
+              <a class="btn btn-primary btn-sm is-soon" data-link="apk" role="link" aria-disabled="true" title="Coming soon">Download APK <span class="soon-tag">Coming soon</span></a>
+              <a class="btn btn-ghost btn-sm" href="docs/#phone">Phone guide</a>
+            </div>
+          </article>
+
+          <article class="card download" data-platform="extension">
+            <div class="head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3a2 2 0 1 0 4 0h2v6h-3a2 2 0 1 0 0 4h3v5H3V6h6V3z"/></svg>
+              <span class="badge badge-dev">In development</span>
+            </div>
+            <span class="recommend-note">Suggested for this device</span>
+            <h3>Chrome extension</h3>
+            <p>SONARA Capture, for full mixing on YouTube Music. It is still being built: the desktop app doesn't offer the capture source yet. Once it does, you'll load the extension from the source folder like this:</p>
+            <ol>
+              <li>Open <code>chrome://extensions</code> and turn on Developer mode</li>
+              <li>Click <strong>Load unpacked</strong> and pick the <code>extension</code> folder</li>
+              <li>Choose the capture source in SONARA's Start view</li>
+            </ol>
+            <div class="actions">
+              <a class="btn btn-primary btn-sm is-soon" data-link="extension" role="link" aria-disabled="true" title="Coming soon">Get the extension <span class="soon-tag">Coming soon</span></a>
+              <a class="btn btn-ghost btn-sm" href="docs/#capture">Capture guide</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick start -->
+    <section class="section section-alt" id="setup" aria-labelledby="setup-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Setup</span>
+          <h2 id="setup-title">From zero to first mix in about ten minutes.</h2>
+          <p>The full walkthrough covers every platform, the phone, capture mode and troubleshooting.</p>
+        </div>
+        <ol class="quickstart">
+          <li><span class="n">01</span><strong>Requirements</strong><span>Node.js 22+, a Chromium browser, a music folder</span></li>
+          <li><span class="n">02</span><strong>Install</strong><span><code>npm install</code> in the project folder</span></li>
+          <li><span class="n">03</span><strong>Run</strong><span><code>npm start</code>, open localhost:4870</span></li>
+          <li><span class="n">04</span><strong>Pair the phone</strong><span>Enter the address and the 6-digit code</span></li>
+          <li><span class="n">05</span><strong>Connect decks</strong><span>Later: capture mode for YouTube Music (in development)</span></li>
+        </ol>
+        <a class="btn btn-primary" href="docs/">Open the setup guide</a>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section" id="faq" aria-labelledby="faq-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">FAQ</span>
+          <h2 id="faq-title">Straight answers.</h2>
+        </div>
+
+        <div class="faq-group">
+          <h3>Music and rights</h3>
+          <div class="faq">
+            <details id="faq-legal">
+              <summary>Is it legal? Is it allowed?</summary>
+              <div class="answer">
+                <p><strong>Your own music files:</strong> SONARA plays and mixes files you already have on your computer, for your own listening. That is the mode we recommend, and every feature works in it.</p>
+                <p><strong>YouTube Music basic:</strong> plays through YouTube's official embedded player. SONARA only changes each player's volume and timing.</p>
+                <p><strong>YouTube Music capture</strong> (in development): SONARA processes the audio of two YouTube Music tabs in your browser, live, for you only. Nothing is downloaded, recorded to disk or shared. Be aware that YouTube's Terms of Service restrict changing or separating their audio outside their player, so this mode may not be in line with those terms. Whether you use it is your decision.</p>
+                <p><strong>Playing in public</strong> (a bar, a shop, an event) needs the usual public-performance licences, whatever the source. This is general information, not legal advice.</p>
+              </div>
+            </details>
+            <details>
+              <summary>Why no Spotify?</summary>
+              <div class="answer">
+                <p>Spotify's audio is DRM-protected and can't be routed through an audio engine, so there's nothing to beatmatch or EQ. Its developer terms also place strict limits on altering or combining Spotify content, and the endpoint that gave BPM and key data was closed to new apps in November 2024. SONARA measures BPM and key itself instead, which needs real audio.</p>
+              </div>
+            </details>
+            <details>
+              <summary>Do I need YouTube Music Premium?</summary>
+              <div class="answer">
+                <p>Not for your own files or for basic YouTube mode. For capture mode (in development) it will be recommended: SONARA detects ads in a deck, never mixes into one and moves on if the live deck hits one, but ads still break the flow of a set.</p>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="faq-group">
+          <h3>Privacy and connection</h3>
+          <div class="faq">
+            <details>
+              <summary>Does it need the internet?</summary>
+              <div class="answer">
+                <p>Not for your own music. The server, the analysis and the mixing all run on your computer, and the phone talks to it over your local Wi-Fi. You need internet for YouTube Music (both modes) and for Claude's mood planning. Without Claude, SONARA uses its built-in mood parser.</p>
+              </div>
+            </details>
+            <details>
+              <summary>What data leaves my computer?</summary>
+              <div class="answer">
+                <p>Everything runs locally: your music, its analysis, your settings and the phone pairing stay on your machine. If you set a Claude API key, the only thing sent to Claude is the mood you picked and the text you typed to describe it. YouTube modes send search queries to YouTube, and YouTube Music plays as it normally would. There's no account, no analytics and no tracking, on the app or this website.</p>
+              </div>
+            </details>
+            <details>
+              <summary>Can I control it from outside my home?</summary>
+              <div class="answer">
+                <p>The server is meant for your local network only and uses plain <code>ws://</code> protected by pairing tokens. For remote access, use a VPN such as Tailscale. Don't expose the server to the internet.</p>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="faq-group">
+          <h3>Platforms</h3>
+          <div class="faq">
+            <details>
+              <summary>Is there an iPhone app?</summary>
+              <div class="answer"><p>Not yet. The remote is an Android app. The desktop app runs in any modern Chromium-based browser on Windows, macOS and Linux.</p></div>
+            </details>
+            <details>
+              <summary>Why do I have to build or load things myself?</summary>
+              <div class="answer"><p>SONARA isn't in the Play Store or the Chrome Web Store yet. Until it is, the setup guide shows how to build the APK and load the extension from the source folder. It takes a few minutes.</p></div>
+            </details>
+          </div>
+        </div>
+
+        <div class="stuck">
+          <div>
+            <h3>Still stuck?</h3>
+            <p>Check the troubleshooting section, or ask on GitHub.</p>
+          </div>
+          <div class="cta-row">
+            <a class="btn btn-ghost btn-sm" href="docs/#troubleshooting">Troubleshooting</a>
+            <a class="btn btn-primary btn-sm is-soon" data-link="issues" role="link" aria-disabled="true" title="Coming soon">Open an issue <span class="soon-tag">Coming soon</span></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Open source -->
+    <section class="section section-alt" id="open-source" aria-labelledby="oss-title">
+      <div class="container oss">
+        <div>
+          <span class="eyebrow">Open source</span>
+          <h2 id="oss-title">Built in the open.</h2>
+          <p class="lede">Plain JavaScript, no build step, tested with Node's own test runner. Read the architecture, run the tests, send a fix.</p>
+        </div>
+        <ul class="oss-list">
+          <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon"><span>Source code<small>Desktop app, server, Android remote, extension</small></span> <span class="soon-tag">Coming soon</span></a></li>
+          <li><a data-link="contributing" class="is-soon" role="link" aria-disabled="true" title="Coming soon"><span>How to contribute<small>Issues, pull requests and the module contracts</small></span> <span class="soon-tag">Coming soon</span></a></li>
+          <li><a data-link="roadmap" class="is-soon" role="link" aria-disabled="true" title="Coming soon"><span>Roadmap<small>What's planned next</small></span> <span class="soon-tag">Coming soon</span></a></li>
+          <li><div class="row"><span>License<small data-license-text>Not chosen yet. Until a license is published, all rights are reserved.</small></span></div></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <a class="brand" href="./" aria-label="SONARA home">
+            <img src="assets/logo.svg" alt="" width="30" height="30">
+            <span class="wordmark">Sonara</span>
+          </a>
+          <p style="margin-top:16px">Choose a mood. Press Start. Let the DJ take over.</p>
+        </div>
+        <nav aria-label="Product">
+          <h2>Product</h2>
+          <ul>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#modes">Music sources</a></li>
+            <li><a href="#download">Download</a></li>
+          </ul>
+        </nav>
+        <nav aria-label="Help">
+          <h2>Help</h2>
+          <ul>
+            <li><a href="docs/">Setup guide</a></li>
+            <li><a href="docs/#troubleshooting">Troubleshooting</a></li>
+            <li><a href="#faq">FAQ</a></li>
+          </ul>
+        </nav>
+        <nav aria-label="Project">
+          <h2>Project</h2>
+          <ul>
+            <li><a data-link="repo" class="is-soon" role="link" aria-disabled="true" title="Coming soon">GitHub <span class="soon-tag">Coming soon</span></a></li>
+            <li><a data-link="releases" class="is-soon" role="link" aria-disabled="true" title="Coming soon">Releases <span class="soon-tag">Coming soon</span></a></li>
+            <li><a data-link="issues" class="is-soon" role="link" aria-disabled="true" title="Coming soon">Issues <span class="soon-tag">Coming soon</span></a></li>
+          </ul>
+        </nav>
+      </div>
+      <div class="footer-bottom">
+        <span>SONARA v<span data-version>0.1.0</span> · <span data-license-short>License not chosen yet</span></span>
+        <span>This site uses no cookies, no analytics and no external resources.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

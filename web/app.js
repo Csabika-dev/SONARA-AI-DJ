@@ -1,0 +1,509 @@
+// SONARA desktop host: boots the real modules (audio engine, catalogs, performers, DJ session), connects to the
+// server as the host, and wires the views to the controller. All command logic lives in controller.js.
+
+import { createController } from './controller.js';
+import { h, toast } from './ui/dom.js';
+import { analysisStatus, hexToRgbTriplet } from './ui/format.js';
+import { createStartView } from './ui/startView.js';
+import { createLiveView } from './ui/liveView.js';
+import { createSoundDrawer } from './ui/soundDrawer.js';
+import { createSettingsPanel } from './ui/settingsPanel.js';
+import { createCaptureSetupPanel } from './ui/captureSetupPanel.js';
+import { createOutputManager } from './output.js';
+import { createCaptureSetup } from './captureSetup.js';
+
+const TICK_MS = 250;
+const LIBRARY_POLL_MS = 60_000;
+const SOURCE_KEY = 'sonara.source';
+const SOURCES = ['local', 'youtube', 'youtube-capture'];
+const CAPTURE = 'youtube-capture';
+
+// ---------------------------------------------------------------- small infrastructure
+
+/** localStorage as the { get, set } storage the session and controller expect (JSON values). */
+const storage = {
+  get(key) {
+    try { const raw = localStorage.getItem(key); return raw === null ? null : JSON.parse(raw); } catch { return null; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or disabled */ }
+  },
+};
+
+async function fetchJson(path, init) {
+  const res = await fetch(path, init);
+  if (!res.ok) throw new Error(`${path} answered ${res.status}`);
+  return res.json();
+}
+
+const fetchHostInfo = () => fetchJson('/api/host-token', { cache: 'no-store' });
+
+/**
+ * Host WebSocket with reconnect + exponential backoff (0.5 s … 10 s, with jitter). The host token is fetched again
+ * before every attempt, because the server issues a new one each time it restarts.
+ */
+function createHostSocket({ getToken, onMessage, onStatus }) {
+  let ws = null;
+  let attempt = 0;
+  let timer = null;
+
+  async function connect() {
+    clearTimeout(timer);
+    let token;
+    try { token = await getToken(); } catch { scheduleReconnect(); return; }
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(`${proto}//${location.host}/ws?role=host&token=${encodeURIComponent(token)}`);
+    ws = socket;
+    socket.addEventListener('open', () => { attempt = 0; onStatus('connected'); });
+    socket.addEventListener('message', (e) => {
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      onMessage(msg);
+    });
+    socket.addEventListener('close', () => {
+      if (ws !== socket) return;
+      ws = null;
+      onStatus('reconnecting');
+      scheduleReconnect();
+    });
+  }
+
+  function scheduleReconnect() {
+    const delay = Math.min(10_000, 500 * 2 ** attempt) * (0.8 + Math.random() * 0.4);
+    attempt += 1;
+    timer = setTimeout(connect, delay);
+  }
+
+  return {
+    connect,
+    send(message) {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+    },
+  };
+}
+
+function showBootError(title, detail) {
+  const boot = document.getElementById('boot');
+  boot.replaceChildren(h('div.boot-card', { role: 'alert' }, h('div.wordmark', {}, 'SONARA'), h('h1', {}, title), h('p', {}, detail)));
+  boot.hidden = false;
+}
+
+// ---------------------------------------------------------------- boot
+
+async function boot() {
+  let hostInfo;
+  try {
+    hostInfo = await fetchHostInfo();
+  } catch {
+    showBootError('Open SONARA on the computer that runs it',
+      'The DJ runs in the browser of the computer where you started `npm start` (http://localhost:4870). Phones connect with the SONARA Remote app.');
+    return;
+  }
+
+  let mods;
+  try {
+    mods = await loadModules();
+  } catch (err) {
+    showBootError('SONARA could not load', `A part of the app failed to load: ${err.message}`);
+    return;
+  }
+
+  // An api object whose token follows server restarts (performers keep a reference to it).
+  let token = hostInfo.token;
+  let apiImpl = mods.createApi({ token });
+  const api = {
+    get: (p) => apiImpl.get(p),
+    put: (p, b) => apiImpl.put(p, b),
+    post: (p, b) => apiImpl.post(p, b),
+    raw: (p, opts) => apiImpl.raw(p, opts),
+    url: (p) => apiImpl.url(p),
+    withToken: (p) => apiImpl.withToken(p),
+    get token() { return token; },
+    get base() { return apiImpl.base; },
+  };
+  const refreshToken = async () => {
+    const info = await fetchHostInfo();
+    if (info.token !== token) { token = info.token; apiImpl = mods.createApi({ token }); }
+    return token;
+  };
+
+  const engine = mods.createAudioEngine();
+  const analyzer = mods.createAnalyzer({ api });
+  const planner = {
+    async planJourney({ moodId, text }) {
+      try { return (await api.post('/api/plan', { moodId, text }))?.spec ?? null; } catch { return null; }
+    },
+  };
+
+  // Providers log as log(level, message); session 'log' events carry { level, message }. Accept both.
+  const log = (a, b) => {
+    const { level = 'info', message = '' } = typeof a === 'object' && a ? a : { level: a, message: b };
+    (level === 'error' ? console.error : level === 'warn' ? console.warn : console.info)(`[sonara] ${message}`);
+  };
+
+  // ---- audio output (Settings → Audio output): remembered in sonara.output, re-applied now and on every start
+  const output = createOutputManager({ engine, mediaDevices: navigator.mediaDevices || null, storage });
+  let lastOutputNotice = null;
+  output.subscribe(() => {
+    if (output.notice && output.notice !== lastOutputNotice) toast(output.notice, { error: true });
+    lastOutputNotice = output.notice;
+  });
+  output.watch();
+  output.restore().catch((err) => console.warn('[sonara] output restore', err));
+
+  // ---- YouTube Music (full mixing): the SONARA Capture bridge + setup checklist
+  let bridge = null;
+  if (mods.capture.createCaptureBridge) {
+    try { bridge = mods.capture.createCaptureBridge({ window }); } catch (err) { console.warn('[sonara] capture bridge', err); }
+  }
+  const captureMissing = !mods.capture.createCapturePerformer || !mods.capture.createCaptureCatalog
+    ? `YouTube Music (full mixing) is not available in this build: ${mods.capture.error || 'the capture player modules are missing'}.`
+    : null;
+
+  const sources = {
+    local: {
+      catalog: mods.createLocalCatalog({ api, analyzer, log }),
+      performer: mods.createLocalPerformer({ engine, api, log }),
+    },
+    youtube: null, // created on first use: it loads the YouTube IFrame API
+    [CAPTURE]: null, // created on first use
+  };
+  const ensureSource = (id) => {
+    if (id === 'youtube' && !sources.youtube) {
+      sources.youtube = {
+        catalog: mods.createYouTubeCatalog({ api, log }),
+        performer: mods.createYouTubePerformer({ container: document.getElementById('yt-players'), log }),
+      };
+    }
+    if (id === CAPTURE && !sources[CAPTURE]) {
+      if (captureMissing) throw new Error(captureMissing);
+      if (!bridge) throw new Error('the SONARA Capture bridge could not start in this browser');
+      const performer = mods.capture.createCapturePerformer({ engine, bridge, log });
+      const catalog = mods.capture.createCaptureCatalog({
+        api, bridge, engine, performer, log, youtube: mods.createYouTubeCatalog({ api, log }),
+      });
+      sources[CAPTURE] = { catalog, performer };
+      // The performer re-captures a deck by itself after a lost stream: keep the checklist in step with it.
+      performer.onStatus?.((s) => {
+        setup.syncConnected(s?.connected);
+        if (s?.message && controller?.getState().running) errorToast(s.message);
+      });
+    }
+    return sources[id];
+  };
+
+  /** Captures a deck tab and attaches its audio to the engine deck (the capture performer owns the streams). */
+  async function connectCaptureDeck(deck) {
+    const performer = ensureSource(CAPTURE).performer;
+    await performer.ensureStream(deck);
+    setup.syncConnected(performer.status?.().connected);
+  }
+  const setup = createCaptureSetup({ bridge, connectDeck: connectCaptureDeck });
+  const captureBlock = () => captureMissing || setup.blockingReason();
+  // Session errors surface as toasts, but the same message at most once every 15 s (tick errors can repeat).
+  const recentErrors = new Map();
+  const errorToast = (message) => {
+    const now = Date.now();
+    if (now - (recentErrors.get(message) || 0) < 15_000) return;
+    recentErrors.set(message, now);
+    toast(message, { error: true });
+  };
+  const createSession = (id) => {
+    const { catalog, performer } = ensureSource(id);
+    const session = new mods.DJSession({ catalog, performer, planner, storage, rng: Math.random, log });
+    session.on('log', (e) => { if (e?.level === 'error') errorToast(e.message); }); // console logging via `log`
+    return session;
+  };
+
+  const saved = storage.get(SOURCE_KEY);
+  let source = SOURCES.includes(saved) ? saved : 'local';
+  let firstSession;
+  try {
+    firstSession = createSession(source);
+  } catch (err) {
+    console.warn(`[sonara] ${source} unavailable, using your music`, err);
+    source = 'local';
+    firstSession = createSession(source);
+  }
+  const socket = createHostSocket({
+    getToken: refreshToken,
+    onMessage: (msg) => controller.handleMessage(msg),
+    onStatus: (s) => setLinkStatus(s),
+  });
+  const controller = createController({
+    session: firstSession, engine, storage, socket, profiles: mods.profiles, output,
+    // Phones can press START too: refuse with the same plain reason the Start view shows.
+    startGuard: () => (source === CAPTURE ? captureBlock() : null),
+  });
+
+  async function setSource(next) {
+    if (next === source || !SOURCES.includes(next)) return;
+    if (controller.getState().running) { toast('Stop the session to switch source', { error: true }); return; }
+    try {
+      controller.attachSession(createSession(next));
+      source = next;
+      storage.set(SOURCE_KEY, source);
+      document.body.classList.toggle('yt-mode', source === 'youtube');
+      if (source === 'local') library.start(); else library.stop();
+      if (source === CAPTURE) setup.activate(); else setup.deactivate();
+    } catch (err) {
+      toast(`Couldn't switch source: ${err.message}`, { error: true });
+    }
+  }
+
+  const library = createLibraryWatcher({
+    api, analyzer, controller, isAnalysed: mods.isAnalysed, isActive: () => source === 'local',
+    // Analyse tracks that fit the selected mood first, so a new library is useful within minutes.
+    prioritize: (t) => {
+      const genres = mods.getMood(controller.prefs.moodId)?.genres || [];
+      return (t.genres || []).filter((g) => genres.includes(g)).length;
+    },
+    onReloaded: () => sources.local.catalog.invalidate?.(),
+  });
+
+  // ---- journey for the curve: the session's own journey when it exposes it, else the same deterministic plan
+  const journeyCache = new Map();
+  function journeyFor(state) {
+    const own = controller.session?.journey;
+    if (own && Array.isArray(own.segments)) {
+      // A restored session continues its journey timeline, so the journey clock can run ahead of the session clock.
+      const journeyMin = controller.session.getState?.().journey?.elapsedMin;
+      const offsetMin = Number.isFinite(journeyMin) ? Math.max(0, journeyMin - state.session.elapsed / 60) : 0;
+      return { journey: own, targetAt: mods.journey.targetAt, offsetMin };
+    }
+    if (!state.mood.id) return null;
+    const key = `${state.mood.id}|${state.mood.text || ''}`;
+    if (!journeyCache.has(key)) {
+      let j = null;
+      try {
+        j = state.mood.id === 'custom'
+          ? mods.journey.journeyFromSpec(mods.journey.parseMoodText(state.mood.text || ''), { moodId: 'custom', text: state.mood.text })
+          : mods.journey.journeyFromMood(state.mood.id);
+      } catch { j = null; }
+      journeyCache.set(key, j);
+    }
+    const journey = journeyCache.get(key);
+    return journey ? { journey, targetAt: mods.journey.targetAt } : null;
+  }
+
+  // ---- views
+  const moodById = new Map(mods.MOODS.map((m) => [m.id, m]));
+  const moodColor = (id) => moodById.get(id)?.color || '#8b5cf6';
+  const capturePanel = createCaptureSetupPanel({ setup });
+  const start = createStartView({
+    controller, moods: mods.MOODS, getSource: () => source, setSource, capturePanel,
+    getStartBlock: () => (source === CAPTURE ? captureBlock() : null),
+  });
+  let lastSetupError = null;
+  setup.subscribe((s) => {
+    capturePanel.update(s);
+    start.refresh();
+    // While a set runs the panel is hidden: surface deck problems (deck lost, ads are handled by the DJ) as toasts.
+    const msg = s.error?.message || null;
+    if (msg && msg !== lastSetupError && controller.getState().running) toast(msg, { error: true });
+    lastSetupError = msg;
+  });
+  capturePanel.update(setup.state);
+  const live = createLiveView({ controller, moodColor, journeyFor, onChangeMood: () => showView('start') });
+  const sound = createSoundDrawer({ controller, bands: mods.profiles.GRAPHIC_BANDS, onClose: () => soundBtn.focus() });
+  const settings = createSettingsPanel({
+    services: {
+      health: () => fetchJson('/api/health', { cache: 'no-store' }),
+      hostInfo: fetchHostInfo,
+      setMusicDir: async (path) => { await api.post('/api/library/path', { path }); await library.reload(); },
+      regeneratePairing: () => api.post('/api/pairing/regenerate', {}),
+      forgetPhones: () => api.post('/api/tokens/revoke-all', {}),
+      libraryProgress: () => library.progress(),
+      output,
+      setOutput: (deviceId) => controller.dispatch('setOutput', { deviceId }),
+    },
+  });
+
+  const views = document.getElementById('views');
+  views.append(start.el, live.el);
+  document.getElementById('overlays').append(sound.el, settings.el);
+
+  const tabStart = document.getElementById('tab-start');
+  const tabLive = document.getElementById('tab-live');
+  const soundBtn = document.getElementById('btn-sound');
+  const statusEl = document.getElementById('status');
+  const linkEl = document.getElementById('link');
+  tabStart.addEventListener('click', () => showView('start'));
+  tabLive.addEventListener('click', () => showView('live'));
+  soundBtn.addEventListener('click', () => (sound.isOpen() ? sound.close() : sound.open()));
+  document.getElementById('btn-settings').addEventListener('click', () => settings.open());
+
+  let view = null;
+  let wasRunning = null;
+  function showView(name) {
+    view = name;
+    start.el.hidden = name !== 'start';
+    live.el.hidden = name !== 'live';
+    tabStart.setAttribute('aria-selected', String(name === 'start'));
+    tabLive.setAttribute('aria-selected', String(name === 'live'));
+  }
+
+  function setLinkStatus(s) {
+    linkEl.dataset.state = s;
+    linkEl.textContent = s === 'connected' ? 'Remote ready' : 'Reconnecting…';
+    linkEl.title = s === 'connected' ? 'Phones can control this session' : 'Lost the connection to the SONARA server; retrying';
+  }
+
+  function render(state) {
+    if (state.running !== wasRunning) {
+      // Follow the session: Live when a set starts, Start when it stops.
+      showView(state.running ? 'live' : 'start');
+      wasRunning = state.running;
+    }
+    tabLive.disabled = !state.running;
+    if (statusEl.textContent !== state.status) statusEl.textContent = state.status;
+    document.body.classList.toggle('yt-mode', state.provider === 'youtube');
+    document.body.classList.toggle('is-running', state.running);
+    document.documentElement.style.setProperty('--mood-rgb', hexToRgbTriplet(moodColor(state.mood.id))); // ambient glow
+    start.update(state);
+    live.update(state); // also when hidden: Space/pause reads its state; the curve skips drawing while hidden
+    sound.update(state);
+    syncYouTubeVolume(state);
+  }
+
+  // The YouTube performer owns its players; forward master volume if it exposes a volume control.
+  let ytVolume = null;
+  function syncYouTubeVolume(state) {
+    const performer = sources.youtube?.performer;
+    if (state.provider !== 'youtube' || typeof performer?.setVolume !== 'function' || state.volume === ytVolume) return;
+    ytVolume = state.volume;
+    performer.setVolume(state.volume);
+  }
+
+  controller.subscribe(render);
+  installKeyboard({ controller, live, sound });
+  document.addEventListener('pointerdown', () => engine.resume?.(), { once: true }); // unlock audio on first gesture
+
+  document.getElementById('boot').hidden = true;
+  document.getElementById('app').hidden = false;
+  render(controller.getState());
+  setInterval(() => controller.tick(), TICK_MS);
+  socket.connect();
+  if (source === 'local') library.start();
+  if (source === CAPTURE) setup.activate();
+}
+
+/** Loads every module the host needs; a failure is reported on the boot screen. */
+async function loadModules() {
+  const [session, engineMod, api, localCatalog, analyzer, ytCatalog, localPerformer, ytPerformer, profiles, moods, journey, common] = await Promise.all([
+    import('../src/engine/session.js'), import('../src/audio/engine.js'), import('../src/providers/api.js'),
+    import('../src/providers/localCatalog.js'), import('../src/providers/analyzerClient.js'),
+    import('../src/providers/youtubeCatalog.js'), import('../src/providers/localPerformer.js'),
+    import('../src/providers/youtubePerformer.js'), import('../src/audio/profiles.js'),
+    import('../src/engine/moods.js'), import('../src/engine/journey.js'), import('../src/providers/common.js'),
+  ]);
+  return {
+    DJSession: session.DJSession, createAudioEngine: engineMod.createAudioEngine, createApi: api.createApi,
+    createLocalCatalog: localCatalog.createLocalCatalog, createAnalyzer: analyzer.createAnalyzer,
+    createYouTubeCatalog: ytCatalog.createYouTubeCatalog, createLocalPerformer: localPerformer.createLocalPerformer,
+    createYouTubePerformer: ytPerformer.createYouTubePerformer, profiles, MOODS: moods.MOODS, getMood: moods.getMood, journey,
+    isAnalysed: common.isAnalysed,
+    capture: await loadCaptureModules(),
+  };
+}
+
+/**
+ * The YouTube Music (full mixing) modules are optional: without them the other sources still work and the Start
+ * view explains why that source can't start.
+ */
+async function loadCaptureModules() {
+  const [bridge, performer, catalog] = await Promise.allSettled([
+    import('../src/providers/captureBridge.js'), import('../src/providers/capturePerformer.js'),
+    import('../src/providers/captureCatalog.js'),
+  ]);
+  const failed = [bridge, performer, catalog].find((r) => r.status === 'rejected');
+  if (failed) console.warn('[sonara] capture modules', failed.reason);
+  return {
+    createCaptureBridge: bridge.status === 'fulfilled' ? bridge.value.createCaptureBridge : null,
+    createCapturePerformer: performer.status === 'fulfilled' ? performer.value.createCapturePerformer : null,
+    createCaptureCatalog: catalog.status === 'fulfilled' ? catalog.value.createCaptureCatalog : null,
+    error: failed ? (failed.reason?.message || String(failed.reason)) : null,
+  };
+}
+
+/**
+ * Keeps the library list fresh, queues background analysis of every track, and reports progress in the status line
+ * ("Analysing your library… 12 of 340") while no set is playing.
+ */
+function createLibraryWatcher({ api, analyzer, controller, isAnalysed, isActive, prioritize, onReloaded }) {
+  let tracks = [];
+  let analysedAtLoad = 0;
+  let signature = null; // track ids of the last load: a change restarts the analysis queue
+  let timer = null;
+
+  async function reload({ force = false } = {}) {
+    let res;
+    try { res = await api.get('/api/library'); } catch { report(); return; } // the next poll retries
+    tracks = Array.isArray(res?.tracks) ? res.tracks : [];
+    analysedAtLoad = tracks.filter(isAnalysed).length;
+    const next = tracks.map((t) => t.id).join(',');
+    const changed = next !== signature;
+    signature = next;
+    if (changed || force) {
+      onReloaded?.();
+      if (isActive()) {
+        // analyzeLibrary skips analysed tracks, replaces any earlier queue, and resolves when the queue drains.
+        analyzer.analyzeLibrary(tracks, { prioritize, onProgress: report })
+          .then(() => { if (!analyzer.progress().active) reload(); })
+          .catch((err) => console.warn('[sonara] library analysis', err));
+      }
+    }
+    report();
+  }
+
+  function progress() {
+    const p = analyzer.progress();
+    const analysed = p.active ? Math.min(tracks.length, analysedAtLoad + p.done) : analysedAtLoad;
+    return { total: tracks.length, analysed };
+  }
+
+  function report() {
+    const { total, analysed } = progress();
+    controller.setHostStatus(!isActive() ? null
+      : total === 0 ? 'Add a music folder in Settings to play your own music'
+        : analysed < total && analyzer.progress().active ? analysisStatus(analysed, total)
+          : `Ready · ${total} tracks`);
+  }
+
+  function start() {
+    clearInterval(timer);
+    signature = null;
+    reload();
+    // Pick up files added to the folder; never while the queue is busy (it reloads itself when done).
+    timer = setInterval(() => {
+      if (!isActive()) { controller.setHostStatus(null); return; }
+      if (!analyzer.progress().active) reload();
+    }, LIBRARY_POLL_MS);
+  }
+
+  function stop() {
+    clearInterval(timer);
+    analyzer.cancelLibrary();
+    controller.setHostStatus(null);
+  }
+
+  return { start, stop, reload: () => reload({ force: true }), progress };
+}
+
+/** Space = pause/resume, → = skip, Escape closes the Sound drawer. Ignored while typing or on focused controls. */
+function installKeyboard({ controller, live, sound }) {
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    const t = e.target;
+    const typing = t instanceof HTMLElement && (t.isContentEditable || t.closest('input, textarea, select, button, [role="switch"], dialog'));
+    if (e.key === 'Escape' && sound.isOpen()) { sound.close(); return; }
+    if (typing) return;
+    if (e.code === 'Space') { e.preventDefault(); live.togglePause(); }
+    else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (controller.getState().running) controller.dispatch('skip').then((r) => { if (!r.ok) toast(r.error, { error: true }); });
+    }
+  });
+}
+
+boot();
