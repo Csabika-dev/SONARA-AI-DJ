@@ -4,6 +4,7 @@
 
 import { MSG, STORAGE_PREFIX, isStorageKey } from './client.js';
 import { LLM_MESSAGE_TYPE, cleanLlmRequest } from '../ai/messages.js';
+import { installKeyGuard } from '../ui/keyGuard.js';
 
 const MAX_VALUE_CHARS = 2_000_000;
 
@@ -207,4 +208,7 @@ export function createBridge({ win = globalThis.window, ext = globalThis.browser
 // Entry point: start automatically when running as a content script (never under Node tests).
 if (typeof window !== 'undefined' && (globalThis.browser?.runtime?.id || globalThis.chrome?.runtime?.id)) {
   createBridge({ log: (level, m) => console[level === 'warn' ? 'warn' : 'log']('[sonara]', m) }).start();
+  // document_start: registered before YouTube Music's own key listeners, so its shortcuts never see keys typed
+  // into SONARA's text fields (ui/keyGuard.js).
+  installKeyGuard({ win: window });
 }

@@ -13,7 +13,9 @@ import { deckCaption, matchShortcut, isTypingTarget } from './format.js';
 import { TABS } from '../app/settings.js';
 import { tr, t, getLang, setLang, localizeStatus } from '../i18n/index.js';
 
-export const ROOT_ID = 'sonara-ytm-root';
+import { ROOT_ID, TYPING_ATTR } from './keyGuard.js';
+
+export { ROOT_ID };
 
 /** Where the dock goes: 'in-panel' | 'floating' | 'hidden'. Pure. */
 export function dockMode({ panelOpen = false, running = false, starting = false, hasDecks = false } = {}) {
@@ -195,6 +197,23 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
   }
   doc.addEventListener('keydown', onKey, true);
 
+  // Tell the page-level key guard (keyGuard.js, installed at document_start) when one of our text fields has focus,
+  // so YouTube Music's shortcuts don't fire while typing in "Describe a vibe" and the other fields.
+  const syncTyping = () => {
+    const typing = isTypingTarget(shadow.activeElement || null);
+    if (typing) host.setAttribute?.(TYPING_ATTR, '1');
+    else host.removeAttribute?.(TYPING_ATTR);
+  };
+  const onFocusOut = () => { (win?.queueMicrotask || queueMicrotask)(syncTyping); };
+  shadow.addEventListener?.('focusin', syncTyping);
+  shadow.addEventListener?.('focusout', onFocusOut);
+  // Second line of defence for page listeners that run after ours: keys typed in a field stop at the shadow root.
+  const stopTypingKeys = (e) => {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    if (isTypingTarget(path[0] || e.target) && !['Enter', 'Escape', 'Tab'].includes(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) e.stopPropagation?.();
+  };
+  for (const type of ['keydown', 'keypress', 'keyup']) shadow.addEventListener?.(type, stopTypingKeys);
+
   setTab('mix');
   setOpen(false);
 
@@ -212,6 +231,9 @@ export function mountUi({ doc = globalThis.document, win = globalThis.window, di
     parts: { launcher, panel, dock, dockspace, status, mix, music, sound, tabButtons, captions, glyph: waveGlyph },
     destroy() {
       doc.removeEventListener('keydown', onKey, true);
+      shadow.removeEventListener?.('focusin', syncTyping);
+      shadow.removeEventListener?.('focusout', onFocusOut);
+      for (const type of ['keydown', 'keypress', 'keyup']) shadow.removeEventListener?.(type, stopTypingKeys);
       host.remove?.();
     },
   };
