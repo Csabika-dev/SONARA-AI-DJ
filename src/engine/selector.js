@@ -4,6 +4,7 @@
 import { tempoScore, foldBpm } from './tempo.js';
 import { harmonicScore, harmonicLabel } from './camelot.js';
 import { normalizeGenre } from './moods.js';
+import { trackMatchesTheme } from '../ai/themes.js';
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const known = (x) => Number.isFinite(x);
@@ -118,7 +119,8 @@ export function scoreCandidate(track, ctx) {
     tempo: tempoPart(track, c),
     harmonic: c.current ? harmonicScore(c.current.key, track.key) : 0.5,
     energy: energyPart(track, target),
-    genre: genreMatch(track.genres, target.genres),
+    // A themed set ("christmas pop") also accepts a song whose title names the theme ("Last Christmas").
+    genre: trackMatchesTheme(track, target.genres) ? 1 : genreMatch(track.genres, target.genres),
     diversity: diversityPart(track, c.history),
     familiarity: familiarityPart(track, c),
     danceability: danceabilityPart(track, target),

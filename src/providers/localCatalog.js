@@ -2,6 +2,7 @@
 // Discovery only narrows the library down to plausible candidates; choosing the next track is the engine's job.
 
 import { estimateFromGenres } from '../engine/moods.js';
+import { trackMatchesTheme } from '../ai/themes.js';
 import { unplayable, normalizeGenres, normalizeKey, isAnalysed, mergeAnalysis } from './common.js';
 
 const LIBRARY_TTL_MS = 60_000;
@@ -186,7 +187,8 @@ export function prefilter(tracks, target, limit, rng = Math.random) {
   const tiers = [[], [], []];
   for (const t of tracks) {
     const tempoOk = bpmInRange(t.bpm, target.bpm);
-    const genreOk = genreOverlap(t.genres, targetGenres);
+    // Library files are rarely tagged "christmas pop": a title naming the theme counts as a genre match.
+    const genreOk = genreOverlap(t.genres, targetGenres) || trackMatchesTheme(t, targetGenres);
     tiers[tempoOk && genreOk ? 0 : tempoOk ? 1 : 2].push(t);
   }
   const pool = [];

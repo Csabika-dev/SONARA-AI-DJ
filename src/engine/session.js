@@ -3,7 +3,7 @@
 // playback/discovery failures. Pure orchestration: all I/O goes through the injected catalog/performer/planner.
 
 import { getMood } from './moods.js';
-import { journeyFromMood, journeyFromSpec, parseMoodText, targetAt } from './journey.js';
+import { applyThemeToSpec, journeyFromMood, journeyFromSpec, parseMoodText, targetAt } from './journey.js';
 import { pickNext } from './selector.js';
 import { planTransition, planInstantStart, describeTransition } from './transitions.js';
 import { planDropBuild } from './fxAutomation.js';
@@ -721,7 +721,8 @@ export class DJSession {
         this.#log('warn', `Planner failed, using the built-in planner: ${errText(e)}`);
       }
     }
-    if (spec && Array.isArray(spec.segments) && spec.segments.length) return journeyFromSpec(spec, opts);
+    // A theme in the text ("Christmas songs") must survive a planner reply that ignored it (applyThemeToSpec).
+    if (spec && Array.isArray(spec.segments) && spec.segments.length) return journeyFromSpec(applyThemeToSpec(spec, text), opts);
     if (text) return journeyFromSpec(parseMoodText(text), opts);
     return journeyFromMood(moodId, opts);
   }

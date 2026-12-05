@@ -170,6 +170,18 @@ export const GENRE_PROFILES = {
   'chillout': { bpm: 95, energy: 0.3, danceability: 0.5 },
   'downtempo': { bpm: 100, energy: 0.38, danceability: 0.58 },
   'ambient': { bpm: 90, energy: 0.15, danceability: 0.2 },
+  // Seasonal and occasion songs (src/ai/themes.js): typical values; their real tempos vary widely.
+  'christmas pop': { bpm: 115, energy: 0.62, danceability: 0.68 },
+  'christmas classics': { bpm: 108, energy: 0.45, danceability: 0.55 },
+  'christmas jazz': { bpm: 100, energy: 0.35, danceability: 0.5 },
+  'christmas party': { bpm: 120, energy: 0.75, danceability: 0.75 },
+  'halloween party': { bpm: 118, energy: 0.72, danceability: 0.75 },
+  'halloween pop': { bpm: 115, energy: 0.66, danceability: 0.7 },
+  'new years eve party': { bpm: 124, energy: 0.82, danceability: 0.82 },
+  'party anthems': { bpm: 124, energy: 0.82, danceability: 0.82 },
+  'wedding songs': { bpm: 112, energy: 0.66, danceability: 0.78 },
+  'birthday party': { bpm: 118, energy: 0.74, danceability: 0.8 },
+  'party pop': { bpm: 120, energy: 0.76, danceability: 0.8 },
 };
 
 const DEFAULT_PROFILE = { bpm: 120, energy: 0.6, danceability: 0.65 };

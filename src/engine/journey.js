@@ -2,6 +2,10 @@
 // Built from a mood preset, from Claude's JourneySpec, or from free text with a deterministic keyword parser.
 
 import { getMood, estimateFromGenres, normalizeGenre } from './moods.js';
+import {
+  HUNGARIAN_THEME_SYNONYMS, detectTheme, isSongGenre, stripThemeWords, themeBpmFor, themeGenres, themeIsHungarian,
+  themeQueries,
+} from '../ai/themes.js';
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const clamp01 = (x) => clamp(x, 0, 1);
@@ -350,6 +354,8 @@ const HUNGARIAN_SYNONYMS = [
   // genre spellings Hungarian text uses
   ['technó', 'techno'], ['hiphop', 'hip hop'], ['háusz', 'house'], ['diszkó', 'disco'], ['dzsessz', 'jazz'], ['dzsungel', 'jungle'],
   ['transz', 'trance'], ['popzene', 'pop'], ['elektronikus', 'electro'],
+  // seasonal and occasion themes ("karácsonyi zenék" = Christmas songs; src/ai/themes.js)
+  ...HUNGARIAN_THEME_SYNONYMS,
   // postpositions with no meaning for the parser ("techno felé" = towards techno)
   ['felé', ' '], ['irányába', ' '], ['zenével', ' '], ['zen[eé]', ' '], ['és', 'and', true],
 ].sort((a, b) => b[0].length - a[0].length)
@@ -382,18 +388,85 @@ export function parseMoodText(text) {
   const original = String(text || '').toLowerCase().replace(/[“”„"]/g, '').replace(/\s+/g, ' ').trim();
   const hungarian = translateHungarianVibe(original);
   const raw = hungarian ?? original;
+  // A seasonal or occasion theme ("christmas songs") shapes genres, tempo, familiarity and queries.
+  const theme = detectTheme(raw);
   const phases = splitPhases(raw);
   const familiarity = familiarityFrom(raw);
-  const spec = phases
-    ? twoPhaseSpec(analysePhrase(phases[0]), analysePhrase(phases[1], phases[1]), raw)
-    : singlePhaseSpec(analysePhrase(raw), raw);
-  spec.familiarity = familiarity ?? spec.familiarity;
+  // Each part keeps its own theme: "start with deep house and build into christmas songs" opens with plain deep house.
+  let themes = phases ? phases.map(detectTheme) : [theme];
+  if (theme && !themes.some(Boolean)) themes = themes.map(() => theme);
+  const parts = phases
+    ? [analysePhrase(phases[0], '', themes[0]), analysePhrase(phases[1], phases[1], themes[1])]
+    : [analysePhrase(raw, '', theme)];
+  const spec = phases ? twoPhaseSpec(parts[0], parts[1], raw) : singlePhaseSpec(parts[0], raw);
+  const themed = parts.filter((p) => p.theme);
+  const allThemed = themed.length === parts.length;
+  const named = themed.flatMap((p) => p.named);
+  spec.familiarity = familiarity ?? (themed.length
+    ? (named.length || !allThemed ? 0.6 : themed[0].theme.familiarity)
+    : spec.familiarity);
   // Hungarian text keeps the listener's own words as the label (the phases are in the translated words).
   spec.label = labelFrom(text, hungarian === null ? phases : null);
   // Descriptive words stay with the phase they were said about ("energetic techno", not "energetic melodic house").
   const words = phases ? [phases[0], phases[0], phases[1]] : spec.segments.map(() => raw);
-  spec.searchQueries = queriesFor(spec.segments, words);
+  if (!themed.length) {
+    spec.searchQueries = queriesFor(spec.segments, words);
+    return spec;
+  }
+  const hu = (th) => themeIsHungarian(th, original);
+  if (allThemed && parts.every((p) => p.theme === parts[0].theme)) {
+    spec.searchQueries = themedQueries(parts[0].theme, parts, hu(parts[0].theme));
+    return spec;
+  }
+  // Two parts, only one themed (or two different themes): each part brings its own searches, in playing order.
+  const ends = [spec.segments[0], spec.segments.at(-1)];
+  const perPart = parts.map((p, i) => (p.theme ? themedQueries(p.theme, [p], hu(p.theme)) : queriesFor([ends[i]], [phases[i]])));
+  spec.searchQueries = [...new Set(perPart.flatMap((q) => q.slice(0, 6)))].slice(0, MAX_QUERIES);
   return spec;
+}
+
+// Famous songs of the theme for phases without a named genre, remixes for phases with one ("christmas house").
+function themedQueries(theme, parts, hungarian) {
+  const pure = parts.filter((p) => !p.named.length);
+  const named = [...new Set(parts.flatMap((p) => p.named))];
+  const energy = pure.length ? pure.reduce((a, p) => a + (p.energy ?? theme.energy), 0) / pure.length : theme.energy;
+  const songs = pure.length ? themeQueries(theme, { energy, hungarian }) : [];
+  const remixes = named.length ? themeQueries(theme, { named }) : [];
+  if (!songs.length || !remixes.length) return [...songs, ...remixes].slice(0, MAX_QUERIES);
+  return [...new Set([...songs.slice(0, 6), ...remixes.slice(0, 6)])].slice(0, MAX_QUERIES);
+}
+
+/**
+ * A theme named in the text ("Christmas songs") must survive an AI plan. When the plan ignored the theme
+ * (e.g. a model answered with house and melodic techno), the deterministic themed plan replaces it; when the
+ * plan kept the theme, it gains the theme's song queries, its wide tempo window and crowd-pleaser familiarity.
+ * Specs for texts without a theme are returned unchanged.
+ */
+export function applyThemeToSpec(spec, text) {
+  const theme = detectTheme(text);
+  if (!theme || !spec || !Array.isArray(spec.segments) || !spec.segments.length) return spec;
+  const parsed = parseMoodText(text);
+  const segs = spec.segments.filter((s) => s && typeof s === 'object');
+  const themedSegment = (s) => detectTheme((Array.isArray(s.genres) ? s.genres : []).join(' , ')) === theme;
+  const queries = Array.isArray(spec.searchQueries) ? spec.searchQueries.filter((q) => typeof q === 'string') : [];
+  const themedQueries = queries.filter((q) => detectTheme(q) === theme);
+  const pureTheme = parsed.segments.every((s) => themeBpmFor(s.genres));
+  // For a pure theme ("Christmas songs") the plan's genres must carry it: a house plan with two Christmas searches
+  // would still select house at house tempos.
+  const kept = segs.some(themedSegment) || (!pureTheme && themedQueries.length >= 2);
+  if (!kept) return parsed;
+  const segments = segs.map((s) => {
+    const wide = themeBpmFor(s.genres);
+    if (!wide || !Number.isFinite(s.bpmMin) || !Number.isFinite(s.bpmMax)) return { ...s };
+    return { ...s, bpmMin: Math.min(s.bpmMin, wide[0]), bpmMax: Math.max(s.bpmMax, wide[1]) };
+  });
+  const familiarity = Number.isFinite(spec.familiarity) ? spec.familiarity : parsed.familiarity;
+  return {
+    ...spec,
+    segments,
+    familiarity: pureTheme ? Math.max(familiarity, 0.7) : familiarity,
+    searchQueries: [...new Set([...queries.slice(0, 8), ...parsed.searchQueries])].slice(0, MAX_QUERIES),
+  };
 }
 
 function splitPhases(raw) {
@@ -405,9 +478,9 @@ function splitPhases(raw) {
 }
 
 /** Genres, energy and flags implied by a phrase. Energy is null when nothing in it hints at a level. */
-function analysePhrase(phrase, directionText = '') {
+function analysePhrase(phrase, directionText = '', theme = null) {
   const genres = [];
-  let rest = ` ${phrase} `;
+  let rest = ` ${theme ? stripThemeWords(theme, phrase) : phrase} `;
   for (const [word, tags] of GENRE_LEXICON) {
     const re = new RegExp(`(^|[^a-z&])${escapeRegExp(word)}(?=[^a-z]|$)`);
     if (re.test(rest)) {
@@ -436,8 +509,17 @@ function analysePhrase(phrase, directionText = '') {
     else if (DOWN_WORDS.test(directionText)) energy = 0.3;
   }
   if (energy === null && genres.length) energy = estimateFromGenres(genres).energy;
+  if (theme) {
+    // A theme brings its own songs; a named genre becomes the theme's flavour of it ("christmas house").
+    // Song styles ("christmas pop", "christmas jazz") are the theme's own songs; only dance genres count as named.
+    energy ??= theme.energy;
+    return {
+      genres: themeGenres(theme, genres, energy).slice(0, MAX_GENRES),
+      energy, theme, styles: genres, named: genres.filter((g) => !isSongGenre(g)), ...flags,
+    };
+  }
   const finalGenres = genres.length ? genres : [...new Set(feelingGenres)];
-  return { genres: finalGenres.slice(0, MAX_GENRES), energy, ...flags };
+  return { genres: finalGenres.slice(0, MAX_GENRES), energy, theme: null, named: genres, ...flags };
 }
 
 function twoPhaseSpec(a, b, raw) {
@@ -452,10 +534,15 @@ function twoPhaseSpec(a, b, raw) {
   if (up && a.energy !== null) eA = Math.min(eA, eB - 0.3);
   eA = clamp01(eA);
   eB = clamp01(eB);
-  const gA = a.genres.length ? a.genres : genresForEnergy(eA);
-  const gB = b.genres.length ? b.genres : genresForEnergy(eB);
-  // The bridge mixes both ends plus what sits between them on the energy ladder (chill → house → techno).
-  const between = Math.abs(eB - eA) >= 0.3 ? genresForEnergy((eA + eB) / 2) : [];
+  // A themed part picks its tags at its final energy ("christmas party" for a part that was pushed up to a peak).
+  const ends = (p, e) => (p.theme ? themeGenres(p.theme, p.styles, e).slice(0, MAX_GENRES) : p.genres);
+  const gA = a.genres.length ? ends(a, eA) : genresForEnergy(eA);
+  const gB = b.genres.length ? ends(b, eB) : genresForEnergy(eB);
+  // The bridge mixes both ends plus what sits between them on the energy ladder (chill → house → techno); between
+  // two parts of the same theme it stays in the theme.
+  const mid = (eA + eB) / 2;
+  const sameTheme = a.theme && a.theme === b.theme;
+  const between = sameTheme ? themeGenres(a.theme, [], mid) : Math.abs(eB - eA) >= 0.3 ? genresForEnergy(mid) : [];
   const bridge = [...new Set([...gA.slice(0, 2), ...between, ...gB.slice(0, 2)])];
   // "Gradually" spends longer in the bridge; otherwise the switch happens faster.
   const shares = GRADUAL_WORDS.test(raw) ? [0.3, 0.4, 0.3] : [0.4, 0.2, 0.4];
@@ -522,8 +609,10 @@ function segmentSpec(share, genres, energyStart, energyEnd) {
   const { bpm } = estimateFromGenres(genres);
   // Wider tempo window when genres span different tempos (e.g. a bridge between house and techno).
   const bpms = genres.map((g) => estimateFromGenres([g]).bpm);
-  const lo = Math.min(bpm * 0.95, ...bpms.map((b) => b * 0.97));
-  const hi = Math.max(bpm * 1.05, ...bpms.map((b) => b * 1.03));
+  // Seasonal songs (christmas pop …) span a wide range of tempos: never force a club window on them.
+  const wide = themeBpmFor(genres) || [Infinity, -Infinity];
+  const lo = Math.min(bpm * 0.95, wide[0], ...bpms.map((b) => b * 0.97));
+  const hi = Math.max(bpm * 1.05, wide[1], ...bpms.map((b) => b * 1.03));
   return {
     share,
     genres: [...genres],

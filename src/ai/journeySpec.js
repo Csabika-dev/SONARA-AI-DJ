@@ -3,6 +3,8 @@
 // The zod schema used by the Claude path stays in server/ai.js; `matchesSpecShape` is its zod-free mirror
 // (test/ai-journeySpec.test.js proves they agree).
 
+import { detectTheme } from './themes.js';
+
 export const MAX_TEXT_LENGTH = 1000;
 
 export const MOOD_IDS = ['club', 'techno', 'hard-techno', 'house', 'deep-house', 'progressive-house', 'edm', 'rnb',
@@ -16,13 +18,15 @@ Design the set as segments in playing order (usually 2 to 6). For each segment g
 - share: the fraction of the set it lasts. Shares must sum to 1.
 - genres: 1 to 4 lower-case genre tags that a music search would understand ("melodic techno", "deep house", "uk garage", "r&b", "lo-fi hip hop").
 - energyStart and energyEnd between 0 and 1 (0.2 = calm background, 0.5 = warm groove, 0.75 = peak dance floor, 0.95 = all-out peak).
-- bpmMin and bpmMax: a realistic, fairly narrow tempo window for those genres (a span of about 4 to 12 BPM). Typical tempos: hip-hop 85-100, r&b 65-100, lo-fi 70-90, downtempo/chill 90-110, deep house 118-124, house 120-128, tech house 124-128, progressive house 122-128, melodic techno 120-126, techno 128-138, hard techno 140-155, trance 136-142, edm/big room 126-130, drum and bass 170-176, dubstep 140, afrobeats 100-115, reggaeton 88-100, disco/funk 110-125.
+- bpmMin and bpmMax: a realistic, fairly narrow tempo window for those genres (a span of about 4 to 12 BPM; wider for a seasonal or occasion theme, see below). Typical tempos: hip-hop 85-100, r&b 65-100, lo-fi 70-90, downtempo/chill 90-110, deep house 118-124, house 120-128, tech house 124-128, progressive house 122-128, melodic techno 120-126, techno 128-138, hard techno 140-155, trance 136-142, edm/big room 126-130, drum and bass 170-176, dubstep 140, afrobeats 100-115, reggaeton 88-100, disco/funk 110-125.
 
 Shape the energy like a real DJ: an arc that matches the request (a warm-up that builds, a plateau that holds, waves of tension and release, or a gentle descent). Neighbouring segments must connect: the next segment's energyStart should be close to the previous energyEnd, and tempo should move in steps a DJ could mix (at most about 6% per segment, unless the request calls for a deliberate switch such as halftime). Follow explicit instructions in the listener's description over the preset.
 
 familiarity: 0..1, how much the set should lean on well-known tracks (0.2 = underground, 0.5 = balanced, 0.8 = crowd-pleasers).
 
 searchQueries: 6 to 12 YouTube Music search queries that will surface fitting individual songs (not DJ mixes, not compilations, not "1 hour" videos). Mix well-known artists or tracks that define the sound with deeper, less obvious picks, and cover every segment. Write them the way a person searches: an artist name, an artist plus a track, or a precise sub-genre phrase ("afro house vocal", "Bicep Glue").
+
+Seasonal and occasion themes (Christmas / xmas / holidays, Halloween, New Year's Eve, a wedding, a birthday; also in Hungarian: karácsony, mikulás, szilveszter, lagzi, esküvő, szülinap) are about the songs people expect, not about a club style. When the description names one, plan the theme's own music: genre tags such as "christmas pop", "christmas classics" or "halloween party"; a wide tempo window that real songs of the theme span (Christmas songs run from about 90 to 140 BPM, so a span of up to 50 BPM is right; do not force a 118-130 club window); familiarity around 0.8 to 0.9 (crowd-pleasers); and searchQueries that name well-known individual songs as artist plus title ("Mariah Carey All I Want for Christmas Is You", "Wham! Last Christmas", "Chris Rea Driving Home for Christmas"). Never answer a theme with an unrelated house or techno set. Only when the listener also names a dance genre ("christmas house") plan that genre with the theme's flavour: tags like "christmas house" and queries like "christmas house remix". "Chill christmas" means softer, calmer classics.
 
 label: a short evocative name for the set, at most 6 words.
 
@@ -144,6 +148,13 @@ export function buildUserMessage({ moodId, text }) {
   lines.push(mood === 'custom' ? 'Preset: none (custom request).' : `Preset mood: ${mood}.`);
   const description = cleanText(text, MAX_TEXT_LENGTH);
   if (description) lines.push(`Listener's description:\n<description>\n${description}\n</description>`);
+  // Small local models tend to answer every request with a club set: name a seasonal/occasion theme outright.
+  const theme = description ? detectTheme(description) : null;
+  if (theme) {
+    lines.push(`Theme: ${theme.en}. Plan songs of this theme (theme genre tags such as "${theme.genres[0]}", a wide realistic `
+      + `tempo window, familiarity around 0.85, well-known songs as artist plus title in searchQueries such as "${theme.queries[0]}"), `
+      + 'unless the description also names a dance genre to give the theme\'s flavour.');
+  }
   lines.push('Plan the journey for a set of about 60 minutes (it may run longer; the last segment then keeps going).');
   return lines.join('\n\n');
 }
