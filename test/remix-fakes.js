@@ -75,6 +75,10 @@ export function fakeRemixWorld({ device = 'cuda', ready = true, speed = 20 } = {
         }
         if (cmd === 'render') {
           await writeFile(args.output, Buffer.alloc(256, 3));
+          if (args.plan?.kind === 'vocal-remix') {
+            const p = args.plan;
+            return { duration: p.duration, sampleRate: 44100, gainDb: 2, peakDb: -1.3, truePeakDb: -1.05, loudnessDb: p.master.targetLufs, targetLufs: p.master.targetLufs, hits: p.hits.length };
+          }
           return { duration: 30.01, sampleRate: 44100, gainDb: 1.5, peakDb: -1.2, loudnessDb: -10 };
         }
         if (cmd === 'pcm') {
@@ -128,4 +132,33 @@ export const SOURCE_ANALYSIS = Object.freeze({
   key: { tonic: 'A', mode: 'minor', camelot: '8A', confidence: 0.8 }, energy: 0.6, danceability: 0.7,
   loudness: { rmsDb: -12, peakDb: -0.5, lufs: -9 },
   structure: { introEnd: 4.25, outroStart: 26.25, drops: [8.25], breakdowns: [], phraseBeats: 32, sections: [] },
+});
+
+/**
+ * A synthetic stored analysis for the vocal-remix planners: `bpm`, first downbeat `offset` (s), `bars` long, vocal
+ * regions as [startBar, endBar] pairs (fractions allowed: a pickup is e.g. [15.75, 30]) and section labels as
+ * [startBar, endBar, label] (bars count from the first downbeat; 4/4 unless `meter` is given).
+ */
+export function vocalAnalysis({ bpm = 124, offset = 0.3, bars = 96, meter = 4, meterConfidence = 0.1, vocals = [], labels = [], danceability = 0.5, bpmConfidence = 0.9, lufs = -11, drift = false } = {}) {
+  const beat = 60 / bpm;
+  const bar = beat * meter;
+  const at = (b) => Math.round((offset + b * bar) * 1000) / 1000;
+  const duration = Math.round((offset + bars * bar + 1) * 1000) / 1000;
+  return {
+    duration, bpm, beatInterval: beat, beatOffset: offset, bpmConfidence, danceability, energy: 0.6,
+    loudness: { rmsDb: -11, peakDb: -0.3, lufs },
+    key: { tonic: 'A', mode: 'minor', camelot: '8A', confidence: 0.8 },
+    meter: { beats: meter, confidence: meterConfidence }, drift: { detected: drift, ms: drift ? 40 : 2 },
+    structure: { introEnd: at(16), outroStart: at(bars - 16), drops: [], breakdowns: [], phraseBeats: 32, sections: [] },
+    sectionLabels: labels.map(([a, b, label]) => ({ start: at(a), end: Math.min(duration, at(b)), label, confidence: 0.6 })),
+    vocalRegions: vocals.map(([a, b]) => ({ start: at(a), end: at(b), confidence: 0.8 })),
+    version: 2,
+  };
+}
+
+/** A pop-shaped song: 16 intro bars, verse/chorus × 2, a bridge, a last chorus, an outro; vocals with pickups. */
+export const POP_SONG = Object.freeze({
+  bars: 112,
+  vocals: [[15.75, 30], [32.5, 47.5], [48.5, 62], [64, 79.5], [80, 87], [88.5, 95.5]],
+  labels: [[0, 16, 'intro'], [16, 32, 'verse'], [32, 48, 'chorus'], [48, 64, 'verse'], [64, 80, 'chorus'], [80, 88, 'breakdown'], [88, 96, 'chorus'], [96, 112, 'outro']],
 });

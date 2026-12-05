@@ -1,0 +1,605 @@
+{
+ "house": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -8,
+   "kickMusicDb": -3,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 140
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.14,
+   "roomSize": 0.5,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.08,
+   "beats": 0.75,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "deep-house": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -7,
+   "kickMusicDb": -2,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 140
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.2,
+   "roomSize": 0.62,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.1,
+   "beats": 0.75,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "tech-house": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -9,
+   "kickMusicDb": -4,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 140
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.1,
+   "roomSize": 0.5,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.08,
+   "beats": 0.5,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "techno": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2.5,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -10,
+   "kickMusicDb": -5,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 120
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.12,
+   "roomSize": 0.6,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.08,
+   "beats": 0.75,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "melodic-techno": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -8,
+   "kickMusicDb": -4,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 140
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.2,
+   "roomSize": 0.7,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.12,
+   "beats": 0.75,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "progressive-house": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -8,
+   "kickMusicDb": -3,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 140
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.17,
+   "roomSize": 0.6,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.1,
+   "beats": 0.75,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "drum-and-bass": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -6,
+   "kickMusicDb": -3,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 90
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.1,
+   "roomSize": 0.5,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.08,
+   "beats": 0.5,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "hip-hop": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2,
+   "airHz": 10000,
+   "airDb": 1.5
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -4,
+   "kickMusicDb": -1,
+   "vocalBeatDb": -3,
+   "attackMs": 2,
+   "releaseMs": 140
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.07,
+   "roomSize": 0.35,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.05,
+   "beats": 0.5,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.05
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ },
+ "rnb": {
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "vocalEq": {
+   "on": true,
+   "hpfHz": 120,
+   "presenceHz": 3500,
+   "presenceDb": 2.5,
+   "airHz": 10000,
+   "airDb": 2
+  },
+  "musicEq": {
+   "on": true,
+   "hz": 2000,
+   "q": 0.7,
+   "dipDb": -3
+  },
+  "busComp": {
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  "sidechain": {
+   "on": true,
+   "kickBassDb": -4,
+   "kickMusicDb": -1,
+   "vocalBeatDb": -2,
+   "attackMs": 2,
+   "releaseMs": 140
+  },
+  "reverb": {
+   "on": true,
+   "send": 0.18,
+   "roomSize": 0.55,
+   "damping": 0.5,
+   "width": 1
+  },
+  "delay": {
+   "on": true,
+   "send": 0.07,
+   "beats": 0.75,
+   "feedback": 0.3
+  },
+  "width": {
+   "on": true,
+   "amount": 1.12
+  },
+  "loudness": {
+   "on": true,
+   "targetLufs": null
+  },
+  "limiter": {
+   "on": true,
+   "ceilingDbTP": -1
+  }
+ }
+}

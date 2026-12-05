@@ -11,3 +11,5 @@ mobile/.expo/
 Thumbs.db
 extension-ytm/dist/
 extension-ytm/node_modules/
+__pycache__/
+*.pyc

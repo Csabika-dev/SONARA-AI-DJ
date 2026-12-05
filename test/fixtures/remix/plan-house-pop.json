@@ -1,0 +1,929 @@
+{
+ "version": 2,
+ "kind": "vocal-remix",
+ "style": "house",
+ "seed": 3,
+ "stretch": 1,
+ "bpm": 124,
+ "beat": 0.4838709677419355,
+ "beatsPerBar": 4,
+ "phraseBeats": 32,
+ "bars": 144,
+ "duration": 278.709677,
+ "beatOffset": 0,
+ "stems": [
+  "vocals",
+  "bass",
+  "other"
+ ],
+ "clips": [
+  {
+   "stem": "bass",
+   "from": 31.267742,
+   "to": 186.106452,
+   "at": 61.935484,
+   "gainDb": 0,
+   "fadeIn": 0.005,
+   "fadeOut": 0.005
+  },
+  {
+   "stem": "other",
+   "from": 31.267742,
+   "to": 186.106452,
+   "at": 61.935484,
+   "gainDb": 0,
+   "fadeIn": 0.005,
+   "fadeOut": 0.005
+  },
+  {
+   "stem": "vocals",
+   "from": 30.734,
+   "to": 186.106452,
+   "at": 61.401742,
+   "gainDb": 0,
+   "fadeIn": 0.005,
+   "fadeOut": 0.005
+  }
+ ],
+ "kit": {
+  "clap": {
+   "duration": 0.45,
+   "gainDb": -2,
+   "drive": 0,
+   "layers": [
+    {
+     "osc": "noise",
+     "attack": 0.0005,
+     "decay": 0.008,
+     "level": 0.8,
+     "filter": {
+      "type": "bp",
+      "hz": 1200,
+      "q": 1.1
+     },
+     "bursts": [
+      0,
+      0.011,
+      0.022
+     ],
+     "seed": 21
+    },
+    {
+     "osc": "noise",
+     "attack": 0.001,
+     "decay": 0.16,
+     "level": 0.7,
+     "filter": {
+      "type": "bp",
+      "hz": 1200,
+      "q": 0.9
+     },
+     "bursts": [
+      0.03
+     ],
+     "seed": 22
+    }
+   ]
+  },
+  "crash": {
+   "duration": 2.5,
+   "gainDb": -12,
+   "drive": 0,
+   "layers": [
+    {
+     "osc": "noise",
+     "attack": 0.001,
+     "decay": 0.9,
+     "level": 0.7,
+     "filter": {
+      "type": "hp",
+      "hz": 4500,
+      "q": 0.7
+     },
+     "seed": 61
+    },
+    {
+     "osc": "metal",
+     "freq": 75,
+     "ratios": [
+      2,
+      3,
+      4.16,
+      5.43,
+      6.79,
+      8.21
+     ],
+     "attack": 0.001,
+     "decay": 0.7,
+     "level": 0.4,
+     "filter": {
+      "type": "hp",
+      "hz": 3000,
+      "q": 0.7
+     }
+    }
+   ]
+  },
+  "hat": {
+   "duration": 0.22499999999999998,
+   "gainDb": -9,
+   "drive": 0,
+   "layers": [
+    {
+     "osc": "metal",
+     "freq": 40,
+     "ratios": [
+      2,
+      3,
+      4.16,
+      5.43,
+      6.79,
+      8.21
+     ],
+     "attack": 0.0003,
+     "decay": 0.045,
+     "level": 0.6,
+     "filter": {
+      "type": "hp",
+      "hz": 7500,
+      "q": 0.7
+     }
+    },
+    {
+     "osc": "noise",
+     "attack": 0.0003,
+     "decay": 0.036,
+     "level": 0.5,
+     "filter": {
+      "type": "hp",
+      "hz": 9000,
+      "q": 0.7
+     },
+     "seed": 41
+    }
+   ]
+  },
+  "kick": {
+   "duration": 0.624,
+   "gainDb": 0,
+   "drive": 0.15,
+   "layers": [
+    {
+     "osc": "sine",
+     "freq": 140,
+     "freqEnd": 50,
+     "sweep": 0.04,
+     "attack": 0.001,
+     "decay": 0.26,
+     "level": 1
+    },
+    {
+     "osc": "noise",
+     "attack": 0,
+     "decay": 0.006,
+     "level": 0.25,
+     "filter": {
+      "type": "hp",
+      "hz": 2500,
+      "q": 0.7
+     },
+     "seed": 11
+    }
+   ]
+  },
+  "openHat": {
+   "duration": 1.1,
+   "gainDb": -12,
+   "drive": 0,
+   "layers": [
+    {
+     "osc": "metal",
+     "freq": 40,
+     "ratios": [
+      2,
+      3,
+      4.16,
+      5.43,
+      6.79,
+      8.21
+     ],
+     "attack": 0.0003,
+     "decay": 0.22,
+     "level": 0.6,
+     "filter": {
+      "type": "hp",
+      "hz": 7500,
+      "q": 0.7
+     }
+    },
+    {
+     "osc": "noise",
+     "attack": 0.0003,
+     "decay": 0.17600000000000002,
+     "level": 0.5,
+     "filter": {
+      "type": "hp",
+      "hz": 9000,
+      "q": 0.7
+     },
+     "seed": 41
+    }
+   ]
+  },
+  "perc": {
+   "duration": 0.16,
+   "gainDb": -13,
+   "drive": 0,
+   "layers": [
+    {
+     "osc": "noise",
+     "attack": 0.012,
+     "decay": 0.035,
+     "level": 1,
+     "filter": {
+      "type": "bp",
+      "hz": 6500,
+      "q": 1.4
+     },
+     "seed": 51
+    }
+   ]
+  },
+  "ride": {
+   "duration": 1.4,
+   "gainDb": -15,
+   "drive": 0,
+   "layers": [
+    {
+     "osc": "metal",
+     "freq": 60,
+     "ratios": [
+      2,
+      3,
+      4.16,
+      5.43,
+      6.79,
+      8.21
+     ],
+     "attack": 0.0005,
+     "decay": 0.55,
+     "level": 0.5,
+     "filter": {
+      "type": "bp",
+      "hz": 5200,
+      "q": 0.6
+     }
+    },
+    {
+     "osc": "sine",
+     "freq": 2600,
+     "attack": 0.0005,
+     "decay": 0.25,
+     "level": 0.12
+    }
+   ]
+  },
+  "riser": {
+   "duration": 8,
+   "gainDb": -16,
+   "drive": 0,
+   "sustain": true,
+   "layers": [
+    {
+     "osc": "noise",
+     "attack": 0,
+     "decay": 0,
+     "rise": 2.2,
+     "level": 0.8,
+     "filter": {
+      "type": "hp",
+      "hz": 1800,
+      "q": 0.7
+     },
+     "seed": 71
+    },
+    {
+     "osc": "sine",
+     "freq": 220,
+     "freqEnd": 1760,
+     "attack": 0,
+     "decay": 0,
+     "rise": 3,
+     "level": 0.15
+    }
+   ]
+  },
+  "tom": {
+   "duration": 0.5,
+   "gainDb": -5,
+   "drive": 0.1,
+   "layers": [
+    {
+     "osc": "sine",
+     "freq": 192,
+     "freqEnd": 120,
+     "sweep": 0.05,
+     "attack": 0.001,
+     "decay": 0.2,
+     "level": 1
+    }
+   ]
+  }
+ },
+ "automation": [
+  {
+   "target": "drums",
+   "param": "gain",
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     278.699677,
+     0
+    ]
+   ]
+  },
+  {
+   "target": "bass",
+   "param": "gain",
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     61.925484,
+     0
+    ],
+    [
+     61.935484,
+     1
+    ],
+    [
+     77.419355,
+     1
+    ],
+    [
+     92.893226,
+     0.4
+    ],
+    [
+     92.903226,
+     1
+    ],
+    [
+     139.354839,
+     1
+    ],
+    [
+     154.82871,
+     0.4
+    ],
+    [
+     154.83871,
+     1
+    ],
+    [
+     185.796452,
+     1
+    ],
+    [
+     185.806452,
+     0.35
+    ],
+    [
+     201.280323,
+     0.35
+    ],
+    [
+     201.290323,
+     1
+    ],
+    [
+     216.764194,
+     1
+    ],
+    [
+     216.774194,
+     0
+    ],
+    [
+     278.699677,
+     0
+    ]
+   ]
+  },
+  {
+   "target": "other",
+   "param": "gain",
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     61.925484,
+     0
+    ],
+    [
+     61.935484,
+     1
+    ],
+    [
+     216.764194,
+     1
+    ],
+    [
+     216.774194,
+     0
+    ],
+    [
+     278.699677,
+     0
+    ]
+   ]
+  },
+  {
+   "target": "beat",
+   "param": "gain",
+   "points": [
+    [
+     0,
+     1
+    ],
+    [
+     185.796452,
+     1
+    ],
+    [
+     185.806452,
+     0.6
+    ],
+    [
+     201.280323,
+     0.6
+    ],
+    [
+     201.290323,
+     1
+    ],
+    [
+     278.699677,
+     1
+    ]
+   ]
+  },
+  {
+   "target": "music",
+   "param": "hpf",
+   "points": [
+    [
+     0,
+     20
+    ],
+    [
+     77.419355,
+     20
+    ],
+    [
+     92.893226,
+     900
+    ],
+    [
+     92.903226,
+     20
+    ],
+    [
+     139.354839,
+     20
+    ],
+    [
+     154.82871,
+     900
+    ],
+    [
+     154.83871,
+     20
+    ]
+   ]
+  }
+ ],
+ "mix": {
+  "version": 1,
+  "gainStaging": {
+   "on": true,
+   "targetRmsDb": -18,
+   "trimDb": {
+    "vocals": 1,
+    "drums": -2,
+    "bass": -1,
+    "other": -3,
+    "beat": -1
+   }
+  },
+  "buses": [
+   {
+    "id": "vocals",
+    "sources": [
+     "vocals"
+    ],
+    "gainDb": 0,
+    "chain": [
+     {
+      "type": "hpf",
+      "on": true,
+      "hz": 120,
+      "order": 2
+     },
+     {
+      "type": "peak",
+      "on": true,
+      "hz": 3500,
+      "gainDb": 2,
+      "q": 0.9
+     },
+     {
+      "type": "highShelf",
+      "on": true,
+      "hz": 10000,
+      "gainDb": 1.5,
+      "q": 0.7
+     },
+     {
+      "type": "compressor",
+      "on": true,
+      "thresholdDb": -20,
+      "ratio": 2.5,
+      "attackMs": 5,
+      "releaseMs": 100
+     }
+    ],
+    "sidechain": [],
+    "sends": [
+     {
+      "bus": "reverb",
+      "amount": 0.14
+     },
+     {
+      "bus": "delay",
+      "amount": 0.08
+     }
+    ]
+   },
+   {
+    "id": "bass",
+    "sources": [
+     "bass"
+    ],
+    "gainDb": 0,
+    "chain": [],
+    "sidechain": [
+     {
+      "on": true,
+      "key": "kick",
+      "depthDb": -8,
+      "attackMs": 2,
+      "releaseMs": 140
+     }
+    ],
+    "sends": []
+   },
+   {
+    "id": "music",
+    "sources": [
+     "drums",
+     "other"
+    ],
+    "gainDb": 0,
+    "chain": [
+     {
+      "type": "width",
+      "on": true,
+      "amount": 1.12,
+      "monoBelowHz": 150
+     }
+    ],
+    "sidechain": [
+     {
+      "on": true,
+      "key": "kick",
+      "depthDb": -3,
+      "attackMs": 2,
+      "releaseMs": 140
+     }
+    ],
+    "duck": {
+     "on": true,
+     "key": "vocals",
+     "hz": 2000,
+     "q": 0.7,
+     "depthDb": -3
+    },
+    "sends": []
+   },
+   {
+    "id": "beat",
+    "sources": [
+     "beat"
+    ],
+    "gainDb": -2,
+    "chain": [],
+    "sidechain": [
+     {
+      "on": true,
+      "key": "vocals",
+      "depthDb": -2,
+      "attackMs": 2,
+      "releaseMs": 140
+     }
+    ],
+    "sends": []
+   }
+  ],
+  "returns": [
+   {
+    "id": "reverb",
+    "chain": [
+     {
+      "type": "reverb",
+      "on": true,
+      "roomSize": 0.5,
+      "damping": 0.5,
+      "width": 1
+     },
+     {
+      "type": "hpf",
+      "on": true,
+      "hz": 250,
+      "order": 1
+     }
+    ]
+   },
+   {
+    "id": "delay",
+    "chain": [
+     {
+      "type": "delay",
+      "on": true,
+      "seconds": 0.363,
+      "feedback": 0.3
+     },
+     {
+      "type": "hpf",
+      "on": true,
+      "hz": 300,
+      "order": 1
+     }
+    ]
+   }
+  ],
+  "master": [
+   {
+    "type": "compressor",
+    "on": true,
+    "thresholdDb": -12,
+    "ratio": 2,
+    "attackMs": 10,
+    "releaseMs": 150
+   },
+   {
+    "type": "loudness",
+    "on": true,
+    "targetLufs": -11
+   },
+   {
+    "type": "limiter",
+    "on": true,
+    "ceilingDbTP": -1,
+    "releaseMs": 80,
+    "truePeak": true
+   }
+  ]
+ },
+ "master": {
+  "targetLufs": -11,
+  "ceilingDbTP": -1
+ },
+ "arrangement": [
+  {
+   "section": "intro",
+   "startBar": 0,
+   "bars": 32,
+   "layers": {
+    "vocals": 0,
+    "drums": 0,
+    "bass": 0,
+    "other": 0,
+    "beat": 1
+   }
+  },
+  {
+   "section": "main",
+   "startBar": 32,
+   "bars": 8,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 1,
+    "other": 1,
+    "beat": 1
+   }
+  },
+  {
+   "section": "build",
+   "startBar": 40,
+   "bars": 8,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 1,
+    "other": 1,
+    "beat": 1
+   }
+  },
+  {
+   "section": "drop",
+   "startBar": 48,
+   "bars": 16,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 1,
+    "other": 1,
+    "beat": 1
+   }
+  },
+  {
+   "section": "main",
+   "startBar": 64,
+   "bars": 8,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 1,
+    "other": 1,
+    "beat": 1
+   }
+  },
+  {
+   "section": "build",
+   "startBar": 72,
+   "bars": 8,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 1,
+    "other": 1,
+    "beat": 1
+   }
+  },
+  {
+   "section": "drop",
+   "startBar": 80,
+   "bars": 16,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 1,
+    "other": 1,
+    "beat": 1
+   }
+  },
+  {
+   "section": "breakdown",
+   "startBar": 96,
+   "bars": 8,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 0.35,
+    "other": 1,
+    "beat": 0.6
+   }
+  },
+  {
+   "section": "drop",
+   "startBar": 104,
+   "bars": 8,
+   "layers": {
+    "vocals": 1,
+    "drums": 0,
+    "bass": 1,
+    "other": 1,
+    "beat": 1
+   }
+  },
+  {
+   "section": "outro",
+   "startBar": 112,
+   "bars": 32,
+   "layers": {
+    "vocals": 0,
+    "drums": 0,
+    "bass": 0,
+    "other": 0,
+    "beat": 1
+   }
+  }
+ ],
+ "drums": "replace",
+ "fit": {
+  "sourceBpm": 124,
+  "feel": "normal",
+  "fold": 1,
+  "patternBpm": 124
+ },
+ "mixFlags": {
+  "gainStaging": true,
+  "vocalEq": true,
+  "musicEq": true,
+  "busComp": true,
+  "sidechain": true,
+  "reverb": true,
+  "delay": true,
+  "width": true,
+  "loudness": true,
+  "limiter": true
+ },
+ "source": {
+  "downbeat0": 0.3,
+  "bar": 1.935484,
+  "phase": 0,
+  "fromBar": 16,
+  "toBar": 96,
+  "from": 31.267742,
+  "to": 186.106452
+ },
+ "introBars": 32,
+ "outroBars": 32,
+ "bodyFromBar": 32,
+ "bodyToBar": 112,
+ "hits": {
+  "count": 2829,
+  "digest": "74340f0aa82f75ec",
+  "first": [
+   {
+    "t": 0,
+    "voice": "kick",
+    "velocity": 0.8602
+   },
+   {
+    "t": 0.242613,
+    "voice": "hat",
+    "velocity": 0.7019
+   },
+   {
+    "t": 0.483871,
+    "voice": "kick",
+    "velocity": 0.8602
+   },
+   {
+    "t": 0.727742,
+    "voice": "hat",
+    "velocity": 0.6799
+   },
+   {
+    "t": 0.967742,
+    "voice": "kick",
+    "velocity": 0.8602
+   },
+   {
+    "t": 1.21079,
+    "voice": "hat",
+    "velocity": 0.6763
+   },
+   {
+    "t": 1.451613,
+    "voice": "kick",
+    "velocity": 0.8602
+   },
+   {
+    "t": 1.694238,
+    "voice": "hat",
+    "velocity": 0.6998
+   },
+   {
+    "t": 1.826262,
+    "voice": "hat",
+    "velocity": 0.4877
+   },
+   {
+    "t": 1.935484,
+    "voice": "kick",
+    "velocity": 0.8602
+   },
+   {
+    "t": 2.179306,
+    "voice": "hat",
+    "velocity": 0.7131
+   },
+   {
+    "t": 2.419355,
+    "voice": "kick",
+    "velocity": 0.8602
+   }
+  ]
+ }
+}

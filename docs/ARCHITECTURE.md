@@ -72,7 +72,8 @@ Track = {
   // analysis v2 (all optional; local tracks): beats per bar, labelled sections, vocal activity, the analysis version
   meter?: 3 | 4, meterConfidence?, sectionLabels?: [{start,end,label,confidence}], vocalRegions?: [{start,end,confidence}] | null,
   analysisVersion?: 1 | 2,
-  remix?: { kind: 'stem-edit', preset, sources: [trackId], status: 'ready' | 'stale' }, // only Remix Studio remixes (id 'rx-' + 16 hex), docs/REMIX.md
+  remix?: { kind: 'stem-edit' | 'vocal-remix', preset /* null for a vocal remix */, style? /* vocal remix only */,
+            sources: [trackId], status: 'ready' | 'stale' }, // only Remix Studio remixes (id 'rx-' + 16 hex), docs/REMIX.md
 }
 ```
 

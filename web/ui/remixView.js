@@ -1,13 +1,16 @@
-// Remix Studio tab (docs/REMIX.md, phase 1): set up the remix engine, pick one of your own tracks and an edit
-// (instrumental, acapella, rebalance, extended intro), follow the job, preview the result on the page's own <audio>
-// element (never decks A/B; off while a set plays) and add it to the running set. The server owns jobs and the setup;
-// this view only starts, follows and cancels them, and re-attaches after a reload.
+// Remix Studio tab (docs/REMIX.md): set up the remix engine, pick one of your own tracks and either a stem edit
+// (instrumental, acapella, rebalance, extended intro) or a vocal remix (a style, sliders for intensity, vocal level,
+// beat, effects, energy and length, and per-step bypass switches for the mix chain under Advanced), follow the job,
+// preview the result on the page's own <audio> element (never decks A/B; off while a set plays) and add it to the
+// running set. The server owns jobs and the setup; this view only starts, follows and cancels them, and re-attaches
+// after a reload.
 
 import { h, setFlag, setText, toast } from './dom.js';
 import { L, Lx, t } from '../i18n/index.js';
 import {
-  DEFAULT_REBALANCE, GAIN_MAX_DB, GAIN_MIN_DB, INTRO_BARS, QUALITIES, STEMS, STEM_EDIT_PRESETS, anyActive, buildRemixRequest,
-  filterSources, gainLabel, jobView, remixSources, runtimeView, serverError,
+  DEFAULT_REBALANCE, DRUM_MODES, GAIN_MAX_DB, GAIN_MIN_DB, INTRO_BARS, LENGTH_IDS, MIX_BLOCKS, QUALITIES, REMIX_MODES, STEMS,
+  STEM_EDIT_PRESETS, VOCAL_LEVEL_DB, VOCAL_REMIX_DEFAULTS, anyActive, buildRemixRequest, buildVocalRemixRequest, filterSources,
+  gainLabel, jobView, percentLabel, remixLabel, remixSources, runtimeView, serverError, styleChoices, tempoHint,
 } from '../remixStudio.js';
 
 export const REMIX_POLL_MS = 1000;
@@ -30,6 +33,10 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   let quality = 'fast';
   let introBars = 32;
   const gains = { ...DEFAULT_REBALANCE };
+  let mode = 'edit';
+  const vocal = { ...VOCAL_REMIX_DEFAULTS }; // style, intensity, vocalLevel, beatIntensity, effects, energy, length, drums
+  const bypass = Object.fromEntries(MIX_BLOCKS.map((b) => [b, true])); // block → on
+  let styleKey = ''; // the source + language the style options were built for
   let previewId = null;
   const knownDone = new Set();
   let primed = false; // the first poll only learns which jobs were already done
@@ -76,12 +83,57 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     ...QUALITIES.map((q) => h('option', { value: q }, L(`remix.quality.${q}`))));
   const createBtn = h('button.btn-start.remix-create', { type: 'button', onclick: () => create() }, L('remix.createButton'));
   const createHint = h('p.hint', { role: 'status' });
+  const modeButtons = Object.fromEntries(REMIX_MODES.map((id) => [id,
+    h('button.seg', { type: 'button', role: 'radio', onclick: () => { mode = id; renderForm(); } }, L(`remix.mode.${id}`))]));
+  const modeHint = h('p.hint');
+  const editBox = h('div.remix-edit', {},
+    h('div.field', {}, h('span.label', {}, L('remix.preset')),
+      h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('remix.preset') }, ...Object.values(presetButtons)), presetHint),
+    gainBox, barsBox);
+
+  // ---- vocal remix
+  const styleSelect = h('select.select-input', { id: 'remix-style', onchange: () => { vocal.style = styleSelect.value; renderForm(); } });
+  const styleHint = h('p.hint');
+  const slider = (id, label, { min, max, step, key, format }) => {
+    const out = h('output.value', { for: id });
+    const input = h('input.slider', {
+      id, type: 'range', min, max, step, value: vocal[key],
+      oninput: () => { vocal[key] = +input.value; setText(out, format(vocal[key])); },
+    });
+    setText(out, format(vocal[key]));
+    return h('div.field.remix-gain', {}, h('label', { for: id }, h('span', {}, L(label)), out), input);
+  };
+  const lengthButtons = Object.fromEntries(LENGTH_IDS.map((id) => [id,
+    h('button.seg', { type: 'button', role: 'radio', onclick: () => { vocal.length = id; renderForm(); } }, L(`remix.length.${id}`))]));
+  const lengthHint = h('p.hint');
+  const drumsSelect = h('select.select-input', { id: 'remix-drums', onchange: () => { vocal.drums = drumsSelect.value; } },
+    ...DRUM_MODES.map((d) => h('option', { value: d }, L(`remix.drums.${d}`))));
+  drumsSelect.value = vocal.drums;
+  const blockSwitches = MIX_BLOCKS.map((block) => {
+    const input = h('input.switch', { type: 'checkbox', role: 'switch', checked: true, onchange: () => { bypass[block] = input.checked; } });
+    return h('label.switch-row.remix-block', {}, input, h('span', {}, L(`remix.block.${block}`)));
+  });
+  const vocalBox = h('div.remix-vocal', { hidden: true },
+    h('div.field', {}, h('label', { for: 'remix-style' }, L('remix.style')), styleSelect, styleHint),
+    h('div.remix-gains', {},
+      slider('remix-intensity', 'remix.intensity', { min: 0, max: 1, step: 0.05, key: 'intensity', format: percentLabel }),
+      slider('remix-vocal-level', 'remix.vocalLevel', { min: VOCAL_LEVEL_DB[0], max: VOCAL_LEVEL_DB[1], step: 0.5, key: 'vocalLevel', format: gainLabel }),
+      slider('remix-beat', 'remix.beatIntensity', { min: 0, max: 1, step: 0.05, key: 'beatIntensity', format: percentLabel }),
+      slider('remix-effects', 'remix.effects', { min: 0, max: 1, step: 0.05, key: 'effects', format: percentLabel }),
+      slider('remix-energy', 'remix.energy', { min: 0, max: 1, step: 0.05, key: 'energy', format: percentLabel })),
+    h('div.field', {}, h('span.label', {}, L('remix.length')),
+      h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('remix.length') }, ...Object.values(lengthButtons)), lengthHint),
+    h('details.remix-advanced', {},
+      h('summary', {}, L('remix.advanced')),
+      h('div.field', {}, h('label', { for: 'remix-drums' }, L('remix.drums')), drumsSelect, h('p.hint', {}, L('remix.drumsHint'))),
+      h('div.field', {}, h('span.label', {}, L('remix.mixBlocks')), h('div.remix-blocks', {}, ...blockSwitches))));
+
   const formCard = h('section.card.remix-form', { 'aria-labelledby': 'remix-form-title' },
     h('h2#remix-form-title.eyebrow', {}, L('remix.create')),
     h('div.field', {}, h('label', { for: 'remix-source' }, L('remix.source')), search, select, noSources),
-    h('div.field', {}, h('span.label', {}, L('remix.preset')),
-      h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('remix.preset') }, ...Object.values(presetButtons)), presetHint),
-    gainBox, barsBox,
+    h('div.field', {}, h('span.label', {}, L('remix.mode')),
+      h('div.segmented', { role: 'radiogroup', 'aria-label': L('remix.mode') }, ...Object.values(modeButtons)), modeHint),
+    editBox, vocalBox,
     h('div.field', {}, h('label', { for: 'remix-quality' }, L('remix.quality')), qualitySelect),
     createBtn, createHint);
 
@@ -133,17 +185,39 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     renderForm();
   }
 
+  function renderStyles(source) {
+    const choices = styleChoices(source);
+    const key = `${source?.id ?? ''}|${source?.bpm ?? ''}|${choices.map((c) => c.label).join(',')}`;
+    if (key !== styleKey) {
+      styleKey = key;
+      styleSelect.replaceChildren(...choices.map((c) => h('option', { value: c.id, disabled: c.disabled }, c.label)));
+      // a style that does not fit this track's tempo: the first one that does
+      if (choices.find((c) => c.id === vocal.style)?.disabled) vocal.style = choices.find((c) => !c.disabled)?.id ?? vocal.style;
+    }
+    styleSelect.value = vocal.style;
+    setText(styleHint, tempoHint(source, vocal.style));
+    return choices.find((c) => c.id === vocal.style);
+  }
+
   function renderForm() {
+    for (const [id, btn] of Object.entries(modeButtons)) btn.setAttribute('aria-checked', String(id === mode));
+    setText(modeHint, t(`remix.modeHint.${mode}`));
+    editBox.hidden = mode !== 'edit';
+    vocalBox.hidden = mode !== 'vocal';
     for (const [id, btn] of Object.entries(presetButtons)) btn.setAttribute('aria-checked', String(id === preset));
     setText(presetHint, t(`remix.presetHint.${preset}`));
     gainBox.hidden = preset !== 'rebalance';
     barsBox.hidden = preset !== 'extended-intro';
+    for (const [id, btn] of Object.entries(lengthButtons)) btn.setAttribute('aria-checked', String(id === vocal.length));
+    setText(lengthHint, t(`remix.lengthHint.${vocal.length}`));
     const source = sources.find((s) => s.id === select.value);
+    const style = renderStyles(source);
+    const needsGrid = mode === 'vocal' || preset === 'extended-intro';
     let hint = '';
     if (!runtime?.installed) hint = t('remix.needsEngine');
-    else if (preset === 'extended-intro' && source && !source.analysed) hint = t('remix.needsAnalysis');
+    else if (needsGrid && source && !source.analysed) hint = mode === 'vocal' ? t('remix.needsAnalysisVocal') : t('remix.needsAnalysis');
     setText(createHint, hint);
-    createBtn.disabled = !runtime?.installed || !source || (preset === 'extended-intro' && !source.analysed);
+    createBtn.disabled = !runtime?.installed || !source || (needsGrid && !source.analysed) || (mode === 'vocal' && Boolean(style?.disabled));
   }
 
   function row(tone) {
@@ -231,7 +305,7 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     r.asset = a;
     r.li.dataset.tone = a.status === 'stale' ? 'wait' : 'ok';
     setText(r.name, a.title || '');
-    setText(r.status, `${t(`remix.preset.${a.settings?.preset}`)}${a.status === 'stale' ? ` · ${t('remix.stale')}` : ''}`);
+    setText(r.status, `${remixLabel(a)}${a.status === 'stale' ? ` · ${t('remix.stale')}` : ''}`);
     setText(r.preview, playing ? t('remix.stopPreview') : t('remix.preview'));
     r.preview.disabled = running && !playing;
     setTitle(r.preview, running ? t('remix.previewOff') : '');
@@ -281,7 +355,9 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   }
 
   async function create() {
-    const req = buildRemixRequest({ trackId: select.value, preset, gains, introBars, quality });
+    const req = mode === 'vocal'
+      ? buildVocalRemixRequest({ trackId: select.value, ...vocal, quality, bypass })
+      : buildRemixRequest({ trackId: select.value, preset, gains, introBars, quality });
     if (!req.ok) { toast(req.error, { error: true }); return; }
     createBtn.disabled = true;
     try {

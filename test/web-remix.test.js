@@ -8,8 +8,9 @@ import { setLanguage } from '../web/i18n/index.js';
 import en from '../web/i18n/en.js';
 import hu from '../web/i18n/hu.js';
 import {
-  anyActive, buildRemixRequest, filterSources, formatSize, gainLabel, jobStatusText, jobView, remixSources, runtimeView,
-  serverError, JOB_ERRORS, SETUP_ERRORS, SETUP_STAGES,
+  anyActive, buildRemixRequest, buildVocalRemixRequest, filterSources, formatSize, gainLabel, jobStatusText, jobView,
+  percentLabel, remixLabel, remixSources, runtimeView, serverError, styleChoices, tempoHint, JOB_ERRORS, MIX_BLOCKS, REMIX_MODES,
+  SETUP_ERRORS, SETUP_STAGES, STYLE_IDS,
 } from '../web/remixStudio.js';
 
 const LOCAL = 'aaaaaaaaaaaaaaaa';
@@ -126,6 +127,48 @@ describe('remixStudio helpers', () => {
     const err = new Error('POST /api/remix failed: HTTP 400 (Remix Studio works only with your own music files)');
     assert.equal(serverError(err), 'A Remix Stúdió csak a saját zenefájljaiddal működik');
     assert.equal(serverError(new Error('Tracks longer than 20 minutes can\'t be remixed yet')), '20 percnél hosszabb számokból egyelőre nem készíthető remix');
+  });
+
+  test('vocal remix helpers: style choices per tempo, tempo hint, request, labels', () => {
+    assert.deepEqual(REMIX_MODES, ['edit', 'vocal']);
+    const at124 = styleChoices({ id: LOCAL, bpm: 124 });
+    assert.equal(at124.length, 9);
+    assert.deepEqual(at124.filter((c) => c.disabled).map((c) => c.id), ['drum-and-bass', 'hip-hop']);
+    assert.equal(at124.find((c) => c.id === 'house').label, 'House');
+    assert.equal(at124.find((c) => c.id === 'techno').label, 'Techno – 125 BPM');
+    assert.equal(at124.find((c) => c.id === 'rnb').label, 'R&B – half time');
+    assert.match(at124.find((c) => c.id === 'hip-hop').label, /doesn’t fit/);
+    assert.ok(styleChoices({ id: LOCAL, bpm: null }).every((c) => !c.disabled), 'unknown tempo: the server decides');
+    assert.equal(tempoHint({ bpm: 124 }, 'house'), 'The remix plays at 124 BPM, like the track.');
+    assert.match(tempoHint({ bpm: 116 }, 'tech-house'), /122 BPM \(the track: 116 BPM\)/);
+    assert.match(tempoHint({ bpm: 124 }, 'drum-and-bass'), /pick another style/);
+    assert.equal(tempoHint({}, 'house'), '');
+    const req = buildVocalRemixRequest({ trackId: LOCAL, style: 'techno', intensity: 0.8, vocalLevel: 2, beatIntensity: 0.6, effects: 0.4, energy: 0.9, length: 'extended', drums: 'enhance', quality: 'high', bypass: { reverb: false, limiter: true } });
+    assert.equal(req.ok, true, req.error);
+    assert.deepEqual(req.body, {
+      trackId: LOCAL, kind: 'vocal-remix', style: 'techno', quality: 'high', intensity: 0.8, beatIntensity: 0.6, effects: 0.4, energy: 0.9,
+      vocalLevel: 2, length: 'extended', drums: 'enhance', seed: 1, mix: { reverb: { on: false } },
+    });
+    assert.equal(buildVocalRemixRequest({ trackId: '', style: 'house' }).ok, false);
+    assert.equal(buildVocalRemixRequest({ trackId: LOCAL, style: 'polka' }).ok, false);
+    assert.equal(percentLabel(0.65), '65%');
+    assert.equal(remixLabel({ kind: 'vocal-remix', bpm: 124, settings: { kind: 'vocal-remix', style: 'deep-house' } }), 'Deep house – 124 BPM');
+    assert.equal(remixLabel({ kind: 'stem-edit', settings: { preset: 'acapella' } }), 'Acapella');
+    const run = jobView({ state: 'running', kind: 'vocal-remix', stage: 'arrange', spec: { kind: 'vocal-remix', style: 'techno' } });
+    assert.match(run.status, /Arranging/);
+    assert.equal(run.presetLabel, 'Techno');
+    assert.match(jobStatusText({ state: 'running', kind: 'vocal-remix', stage: 'analyse' }), /new beat grid/);
+    assert.match(jobStatusText({ state: 'error', error: { code: 'style-tempo', message: 'x' } }), /does not fit/);
+    for (const id of STYLE_IDS) for (const d of [en, hu]) assert.ok(d[`remix.style.${id}`], id);
+    for (const b of MIX_BLOCKS) for (const d of [en, hu]) assert.ok(d[`remix.block.${b}`], b);
+  });
+
+  test('Hungarian: vocal remix refusals from the server are translated', () => {
+    setLanguage('hu', { doc: null });
+    assert.equal(serverError(new Error('POST /api/remix failed: HTTP 409 (This style does not fit the track’s tempo: pick another style)')), hu['msg.srv.remixStyleTempo']);
+    assert.equal(serverError(new Error('HTTP 409 (No vocals were found in this track: a vocal remix needs a track with vocals)')), hu['msg.srv.remixNoVocals']);
+    assert.equal(tempoHint({ bpm: 124 }, 'house'), 'A remix 124 BPM-es lesz, mint a szám.');
+    assert.equal(styleChoices({ bpm: 124 }).find((c) => c.id === 'rnb').label, 'R&B – fél tempó');
   });
 
   test('every setup stage, setup error and job error has EN and HU text', () => {
@@ -334,6 +377,74 @@ describe('Remix Studio view (fake DOM, fake services)', () => {
     }
   });
 
+  test('vocal remix mode: style picker fitted to the track, sliders, Advanced bypass switches; Create posts a vocal-remix request', async () => {
+    const { createRemixView } = await import('../web/ui/remixView.js');
+    const { calls, world, services } = fakeServices();
+    services.library = async () => ({ tracks: [{ id: LOCAL, provider: 'local', artist: 'Abba', title: 'First', bpm: 124, analyzed: true }] });
+    const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+    try {
+      await view.attach();
+      const vocalBox = find(view.el, (n) => n.className?.includes?.('remix-vocal'));
+      assert.equal(vocalBox.hidden, true, 'stem edits first');
+      button(view.el, 'Vocal remix').dispatchEvent(new Event('click'));
+      assert.equal(vocalBox.hidden, false);
+      assert.equal(find(view.el, (n) => n.className?.includes?.('remix-edit')).hidden, true);
+      const styleSelect = find(view.el, (n) => n.id === 'remix-style');
+      const opts = styleSelect.children;
+      assert.equal(opts.length, 9);
+      assert.equal(opts.find((o) => o.getAttribute('value') === 'hip-hop').disabled, true, 'does not fit 124 BPM');
+      assert.match(view.el.textContent, /The remix plays at 124 BPM/);
+      // sliders and an Advanced switch
+      const intensity = find(view.el, (n) => n.id === 'remix-intensity');
+      intensity.value = '0.9';
+      intensity.dispatchEvent(new Event('input'));
+      const level = find(view.el, (n) => n.id === 'remix-vocal-level');
+      level.value = '3';
+      level.dispatchEvent(new Event('input'));
+      assert.match(view.el.textContent, /\+3 dB/);
+      const switches = findAll(view.el, (n) => n.className?.includes?.('switch') && n.tagName?.toLowerCase() === 'input');
+      assert.equal(switches.length, MIX_BLOCKS.length);
+      switches[MIX_BLOCKS.indexOf('delay')].checked = false;
+      switches[MIX_BLOCKS.indexOf('delay')].dispatchEvent(new Event('change'));
+      button(view.el, 'Extended').dispatchEvent(new Event('click'));
+      styleSelect.value = 'techno';
+      styleSelect.dispatchEvent(new Event('change'));
+      assert.match(view.el.textContent, /125 BPM \(the track: 124 BPM\)/);
+      world.jobs = [];
+      const create = find(view.el, (n) => n.className?.includes?.('remix-create'));
+      assert.equal(create.disabled, false);
+      create.dispatchEvent(new Event('click'));
+      await new Promise((r) => setTimeout(r, 10));
+      const made = calls.find((c) => c[0] === 'create');
+      assert.ok(made);
+      assert.deepEqual(made[1], {
+        trackId: LOCAL, kind: 'vocal-remix', style: 'techno', quality: 'fast', intensity: 0.9, beatIntensity: 0.7, effects: 0.5,
+        energy: 0.6, vocalLevel: 3, length: 'extended', drums: 'auto', seed: 1, mix: { delay: { on: false } },
+      });
+    } finally {
+      view.stop();
+    }
+  });
+
+  test('vocal remix mode: an unanalysed track cannot be remixed yet (hint, Create off); vocal remix rows show style and tempo', async () => {
+    const { createRemixView } = await import('../web/ui/remixView.js');
+    const { world, services } = fakeServices();
+    services.library = async () => ({ tracks: [{ id: LOCAL, provider: 'local', artist: 'Abba', title: 'First' }] });
+    world.assets = [{ id: RX, kind: 'vocal-remix', bpm: 126, title: 'First (Tech house Remix)', settings: { kind: 'vocal-remix', style: 'tech-house' }, status: 'ready' }];
+    world.jobs = [{ id: 'job-000000000009', kind: 'vocal-remix', state: 'running', stage: 'arrange', percent: 60, title: 'First (Tech house Remix)', spec: { kind: 'vocal-remix', style: 'tech-house' } }];
+    const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+    try {
+      await view.attach();
+      button(view.el, 'Vocal remix').dispatchEvent(new Event('click'));
+      assert.equal(find(view.el, (n) => n.className?.includes?.('remix-create')).disabled, true);
+      assert.match(view.el.textContent, /A vocal remix needs the track’s beat grid/);
+      assert.match(view.el.textContent, /Tech house – 126 BPM/);
+      assert.match(view.el.textContent, /Arranging the remix/);
+    } finally {
+      view.stop();
+    }
+  });
+
   test('in Hungarian the page has no English UI words left', async () => {
     setLanguage('hu', { doc: null });
     const { createRemixView } = await import('../web/ui/remixView.js');
@@ -344,7 +455,8 @@ describe('Remix Studio view (fake DOM, fake services)', () => {
     try {
       await view.attach();
       const text = view.el.textContent;
-      for (const s of ['Remix Stúdió', 'Remixmotor', 'Új remix', 'Remix készítése', 'A remixeid', 'Az új változat keverése', 'Hozzáadás a szetthez', 'Csak saját használatra']) {
+      for (const s of ['Remix Stúdió', 'Remixmotor', 'Új remix', 'Remix készítése', 'A remixeid', 'Az új változat keverése', 'Hozzáadás a szetthez', 'Csak saját használatra',
+        'Vokálos remix', 'Stílus', 'A remix erőssége', 'Haladó', 'Eredeti dobok', 'Keverési lánc', 'Csúcslimiter (−1 dBTP)']) {
         assert.ok(text.includes(s), s);
       }
       assert.doesNotMatch(text, /\b(Settings|Choose|Source|Library|Create remix|Add to set|Delete|Cancel|Listen|Your remixes|Quality)\b/);

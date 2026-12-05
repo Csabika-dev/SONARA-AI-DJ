@@ -2,12 +2,20 @@
 // The view (web/ui/remixView.js) renders these; Node tests check them directly.
 
 import { normalizeStemEdit, STEM_EDIT_PRESETS, STEMS, INTRO_BARS, QUALITIES, GAIN_MIN_DB, GAIN_MAX_DB, DEFAULT_REBALANCE } from '../src/remix/recipes.js';
+import {
+  DRUM_MODES, LENGTH_IDS, MIX_BLOCKS, STYLE_IDS, VOCAL_LEVEL_DB, VOCAL_REMIX_DEFAULTS, normalizeVocalRemix,
+} from '../src/remix/vocalRemix.js';
+import { fitStyleTempo } from '../src/remix/beats.js';
 import { DEFAULT_LANGUAGE, LANGUAGES, localizeMessage, lm, t } from './i18n/index.js';
 
 export { STEM_EDIT_PRESETS, STEMS, INTRO_BARS, QUALITIES, GAIN_MIN_DB, GAIN_MAX_DB, DEFAULT_REBALANCE };
+export { DRUM_MODES, LENGTH_IDS, MIX_BLOCKS, STYLE_IDS, VOCAL_LEVEL_DB, VOCAL_REMIX_DEFAULTS };
+/** The Studio's two kinds of remix: stem edits (phase 1) and vocal remixes (phase 3). */
+export const REMIX_MODES = Object.freeze(['edit', 'vocal']);
 export const SETUP_STAGES = Object.freeze(['check', 'gpu', 'download-uv', 'python', 'venv', 'torch', 'packages', 'model', 'selftest']);
 export const SETUP_ERRORS = Object.freeze(['download', 'checksum', 'extract', 'python', 'venv', 'torch', 'packages', 'model', 'selftest', 'busy']);
-export const JOB_ERRORS = Object.freeze(['low-vram', 'low-memory', 'decode', 'cuda', 'worker-crashed', 'spawn', 'not-installed', 'source-missing', 'source-changed', 'needs-analysis', 'too-long', 'model', 'internal']);
+export const JOB_ERRORS = Object.freeze(['low-vram', 'low-memory', 'decode', 'cuda', 'worker-crashed', 'spawn', 'not-installed', 'source-missing', 'source-changed', 'needs-analysis', 'too-long', 'model', 'internal', 'drift', 'meter-uncertain', 'style-tempo', 'no-vocals', 'stretch']);
+const JOB_STAGE_NAMES = Object.freeze(['separate', 'arrange', 'render', 'analyse', 'register']);
 const ACTIVE = new Set(['queued', 'running']);
 
 /** True for an English server message the UI knows how to say in every language (not raw technical text). */
@@ -37,7 +45,10 @@ export function serverError(err) {
 export function remixSources(tracks) {
   return (Array.isArray(tracks) ? tracks : [])
     .filter((x) => x && typeof x.id === 'string' && (x.provider ?? 'local') === 'local' && !x.remix && !x.unplayable && /^[0-9a-f]{16}$/.test(x.id))
-    .map((x) => ({ id: x.id, label: `${x.artist || t('live.unknownArtist')} – ${x.title || t('live.unknownTitle')}`, analysed: x.analyzed === true || Number.isFinite(x.bpm) }))
+    .map((x) => ({
+      id: x.id, label: `${x.artist || t('live.unknownArtist')} – ${x.title || t('live.unknownTitle')}`,
+      analysed: x.analyzed === true || Number.isFinite(x.bpm), bpm: Number.isFinite(x.bpm) && x.bpm > 0 ? x.bpm : null,
+    }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
@@ -61,6 +72,59 @@ export function buildRemixRequest({ trackId, preset, gains, introBars, quality }
   if (v.gains) body.gains = v.gains;
   if (v.introBars) body.introBars = v.introBars;
   return { ok: true, body };
+}
+
+/**
+ * The style picker for a source: every style with its fit for the source's tempo (needs the source's BPM; without
+ * it every style is offered and the server checks). → [{ id, label, disabled, fit }]
+ */
+export function styleChoices(source) {
+  const bpm = source?.bpm;
+  return STYLE_IDS.map((id) => {
+    const style = t(`remix.style.${id}`);
+    if (!Number.isFinite(bpm)) return { id, label: style, disabled: false, fit: null };
+    const fit = fitStyleTempo(id, bpm);
+    if (!fit.ok) return { id, label: t('remix.styleNoFit', { style }), disabled: true, fit };
+    const label = Math.abs(fit.stretch - 1) > 1e-4 ? t('remix.styleAt', { style, bpm: Math.round(fit.targetBpm * 10) / 10 })
+      : fit.feel !== 'normal' ? t('remix.styleFeel', { style, feel: t(`remix.feel.${fit.feel}`) }) : style;
+    return { id, label, disabled: false, fit };
+  });
+}
+
+/** The line under the style picker: the remix's tempo. */
+export function tempoHint(source, styleId) {
+  if (!Number.isFinite(source?.bpm)) return '';
+  const fit = fitStyleTempo(styleId, source.bpm);
+  if (!fit.ok) return t('remix.styleUnavailable');
+  const bpm = Math.round(fit.targetBpm * 10) / 10;
+  if (Math.abs(fit.stretch - 1) > 1e-4) return t('remix.tempoHintStretched', { bpm, source: Math.round(source.bpm * 10) / 10 });
+  return t('remix.tempoHint', { bpm });
+}
+
+/**
+ * The POST /api/remix body for a vocal remix, checked with the same rules as the server. `bypass`: { block: false }
+ * for the mix blocks switched off. → { ok: true, body } | { ok: false, error }
+ */
+export function buildVocalRemixRequest({ trackId, bypass = {}, ...settings }) {
+  if (typeof trackId !== 'string' || !trackId) return { ok: false, error: t('remix.pickTrack') };
+  const mix = Object.fromEntries(Object.entries(bypass || {}).filter(([, on]) => on === false).map(([b]) => [b, { on: false }]));
+  const checked = normalizeVocalRemix({ ...settings, mix });
+  if (!checked.ok) return { ok: false, error: lm(checked.error) };
+  return { ok: true, body: { trackId, ...checked.value } };
+}
+
+/** 0.6 → '60%'. */
+export const percentLabel = (v) => `${Math.round((Number(v) || 0) * 100)}%`;
+
+/** What a job or asset row says about the remix: the stem edit's preset, or the vocal remix's style and tempo. */
+export function remixLabel(item) {
+  const s = item?.settings || item?.spec || {};
+  if (item?.kind === 'vocal-remix' || s.kind === 'vocal-remix') {
+    const style = STYLE_IDS.includes(s.style) ? t(`remix.style.${s.style}`) : t('remix.mode.vocal');
+    const bpm = Number(item?.bpm ?? item?.summary?.bpm);
+    return Number.isFinite(bpm) && bpm > 0 ? t('remix.styleAt', { style, bpm: Math.round(bpm * 10) / 10 }) : style;
+  }
+  return STEM_EDIT_PRESETS.includes(s.preset) ? t(`remix.preset.${s.preset}`) : '';
 }
 
 /** '+3 dB', '−6 dB', 'off'. */
@@ -117,7 +181,10 @@ export function jobStatusText(job) {
     if (job.waiting === 'runtime' || job.waiting === 'setup') return t('remix.job.waitEngine');
     return t('remix.job.queued');
   }
-  if (job.state === 'running') return t(`remix.job.${['separate', 'render', 'analyse', 'register'].includes(job.stage) ? job.stage : 'queued'}`);
+  if (job.state === 'running') {
+    if (job.stage === 'analyse' && job.kind === 'vocal-remix') return t('remix.job.analyseVocal');
+    return t(`remix.job.${JOB_STAGE_NAMES.includes(job.stage) ? job.stage : 'queued'}`);
+  }
   if (job.state === 'done') return job.existing ? t('remix.job.existing') : t('remix.job.done');
   if (job.state === 'cancelled') return t('remix.job.cancelled');
   // Known codes and known server messages in plain words; anything else (an unexpected Python exception) gets a
@@ -140,7 +207,7 @@ export function jobView(job) {
     showCancel: active,
     showRunNow: job?.state === 'queued' && job.waiting === 'set-running',
     tone: job?.state === 'done' ? 'ok' : job?.state === 'error' ? 'error' : 'wait',
-    presetLabel: STEM_EDIT_PRESETS.includes(job?.spec?.preset) ? t(`remix.preset.${job.spec.preset}`) : '',
+    presetLabel: remixLabel(job),
   };
 }
 

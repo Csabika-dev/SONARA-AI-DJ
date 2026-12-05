@@ -1,13 +1,15 @@
 # SONARA Remix Studio
 
 Remix Studio makes new versions of **your own music files**: an instrumental, an acapella, a rebalanced mix (each part
-louder or quieter) or an extended intro (drums only for the first 8 to 64 bars, on the track's own beat grid, then the
-whole track). A finished remix is a normal track of your library: it streams, has its beat grid, and the DJ can play it
+louder or quieter), an extended intro (drums only for the first 8 to 64 bars, on the track's own beat grid, then the
+whole track) or a **vocal remix** (the track's vocals over a new beat in a club style, arranged in phrases and mixed
+to a club master, §6). A finished remix is a normal track of your library: it streams, has its beat grid, and the DJ can play it
 in any set.
 
 Everything runs on your computer. Nothing is uploaded. YouTube tracks can't be remixed.
 
-This page is the phase 1 guide (stems engine and stem edits). The full plan for later phases is in
+This page covers phase 1 (stems engine and stem edits) and phase 3 (single-track vocal remix, §6). The full plan for
+later phases is in
 [REMIX-STUDIO-PLAN.md](REMIX-STUDIO-PLAN.md).
 
 ## 1. Using it
@@ -99,6 +101,7 @@ Remixes appear in `/api/library` with `provider: 'local'` and:
 
 ```js
 remix: { kind: 'stem-edit', preset: 'instrumental'|'acapella'|'rebalance'|'extended-intro', sources: [trackId], status: 'ready'|'stale' }
+remix: { kind: 'vocal-remix', preset: null, style: 'house'|…, sources: [trackId], status: 'ready'|'stale' }
 ```
 
 ## 3. HTTP routes
@@ -112,6 +115,7 @@ All `/api/remix/*` routes need the host token and a loopback client (`401`/`403`
 | `POST /api/remix/runtime/setup` | `202 { setup }`; `409` while a job runs |
 | `POST /api/remix/runtime/cancel` | `{ ok, setup }` |
 | `POST /api/remix` `{ trackId, preset, quality?, gains?, introBars? }` | `202 { job }`. `400` for YouTube ids, remix ids, bad input, tracks over 20 min; `404` unknown track; `409` engine not set up, beat grid missing (extended intro), queue full |
+| `POST /api/remix` `{ trackId, kind: 'vocal-remix', style, quality?, intensity?, vocalLevel?, beatIntensity?, effects?, energy?, length?, drums?, seed?, mix? }` | `202 { job }` (§6). `400` unknown `kind`/style or bad input; `409` with `code` `needs-analysis`, `drift`, `meter-uncertain`, `style-tempo` or `no-vocals` (known vocal regions) and a plain `error` |
 | `GET /api/remix/jobs` | `{ jobs }` newest first |
 | `GET /api/remix/jobs/:id` | `{ job }` (`job-` + 12 hex) |
 | `POST /api/remix/jobs/:id/cancel` | `{ job }`; `409` when already finished |
@@ -123,7 +127,8 @@ All `/api/remix/*` routes need the host token and a loopback client (`401`/`403`
 Job: `{ id, state: 'queued'|'running'|'done'|'error'|'cancelled', stage, percent, waiting?, title, spec, assetId,
 existing?, error?: { code, message }, createdAt, startedAt?, finishedAt? }`. Error codes: `low-vram`, `low-memory`,
 `decode`, `cuda`, `worker-crashed`, `spawn`, `not-installed`, `source-missing`, `source-changed`, `needs-analysis`,
-`too-long`, `model`; anything else (`internal`) is shown as a generic message (the details stay in the server log).
+`too-long`, `model`, and for vocal remixes `drift`, `meter-uncertain`, `style-tempo`, `no-vocals`, `stretch` (the
+installed worker cannot time-stretch: set the engine up again); anything else (`internal`) is shown as a generic message (the details stay in the server log).
 
 ## 4. Configuration (`data/config.json`, key `remix`)
 
@@ -152,3 +157,109 @@ existing?, error?: { code, message }, createdAt, startedAt?, finishedAt? }`. Err
   (`<runtimeDir>/venv/Scripts/python.exe -u -X utf8 server/remix/worker.py` on Windows, `.../venv/bin/python`
   elsewhere), wait for the `ready` line, then send `{"id":1,"cmd":"selftest","args":{}}` and check the result's
   `device` and `speed`.
+
+## 6. Vocal remix (phase 3)
+
+The **Vocal remix** mode of the Remix tab keeps the track's vocals and builds a new song around them: a generated beat
+in a club style, the track's own bass and instruments where they help, a beat-only DJ intro and outro, and a mix chain
+that ends at a club loudness. Pick a style, set the sliders, press **Create remix**. **Advanced** has the drum mode and
+an on/off switch per mix block. The track needs its beat grid (analyse it first) and vocals.
+
+### Settings (`POST /api/remix` with `kind: 'vocal-remix'`)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `style` | `house` | `house` 118–130 BPM, `deep-house` 114–126, `tech-house` 122–130, `techno` 125–145, `melodic-techno` 118–128, `progressive-house` 120–130, `drum-and-bass` 160–180, `hip-hop` 70–105, `rnb` 60–105 |
+| `quality` | `fast` | separation model, as for stem edits |
+| `intensity` | `0.6` | 0–1: how busy the generated beat is (lanes, ghost notes, fills) |
+| `beatIntensity` | `0.7` | 0–1: level of the generated beat against the stems |
+| `vocalLevel` | `0` | −12 to +6 dB, 0.5 dB steps |
+| `effects` | `0.5` | 0–1: reverb and delay sends, width |
+| `energy` | `0.6` | 0–1: more drops, builds before later drops, fewer quiet sections |
+| `length` | `standard` | `short` (16-bar intro/outro, body at most 64 bars), `standard` (32/32, at most 192), `extended` (32/32, the whole body plus an instrumental drop) |
+| `drums` | `auto` | `keep`, `blend`, `enhance` (percussion on top of the original drums), `replace`; `auto` enhances a strong electronic beat (danceability and BPM confidence ≥ 0.6, 110–140 BPM, 4/4) and replaces otherwise (blends at low intensity) |
+| `seed` | `1` | pattern variation (the page keeps it at 1) |
+| `mix` | all on | `{ <block>: { on: false } }` bypasses a block: `gainStaging`, `vocalEq`, `musicEq`, `busComp`, `sidechain`, `reverb`, `delay`, `width`, `loudness`, `limiter` |
+
+Values are normalised (`src/remix/vocalRemix.js` `normalizeVocalRemix`) before the remix id is computed, so the same
+settings make the same remix once.
+
+### Tempo, meter and refusals
+
+A style fits when the track's tempo, its double or its half is inside the style's range after at most ±8 % time
+stretch (half/double-time feel otherwise is kept as the "feel"; the page shows only fitting styles and the resulting
+tempo). The remix tempo is exact: the stems are time-stretched (pedalboard `time_stretch`, pitch unchanged), the new
+beat runs on the remix grid. One Rubber Band pass over a whole stem drifts (about 100 ms after two minutes at ±5 %),
+so the worker stretches about 2 s of whole source bars at a time, with context around each piece, puts every piece at
+its exact position (source time t → t / stretch), lines it up in phase with the previous one (±4 ms) and crossfades
+20 ms at the seam: the groove stays within a few ms of the grid over the whole track. Refused before the job starts (`409`): no beat grid (`needs-analysis`), a drifting
+tempo (`drift`), 3/4 with meter confidence below 0.5 (`meter-uncertain`: a new beat would not stay in time; the
+same code, with its own message, when `replace` drums are asked for on a track whose meter is not sure enough), a style that does not fit (`style-tempo`),
+known vocal regions that are empty (`no-vocals`). When the regions are measured during the job and are empty, the job
+fails with `no-vocals`. The stored analysis is bounded by the real source before planning (its duration by the
+length the separation decoded, or the library's, and by 20 minutes; vocal regions past that end are dropped or
+clipped), and a plan longer than 45 minutes is refused (`too-long`; the worker refuses one too, before it allocates). With an uncertain 4/4 (BPM and meter confidence low) the original drums are never replaced
+(`replace` becomes `blend`).
+
+### The arrangement (`src/remix/arrange.js`)
+
+The source grid comes from the analysis: bars from the first downbeat, phrases of 4, 8 or 16 bars from
+`structure.phraseBeats`, with the phrase phase fitted to the section labels and vocal starts. The body runs from the
+first to the last vocal phrase. A pickup or tail within one bar of a phrase boundary is kept whole and belongs to the
+neighbouring phrase; the body is only trimmed at a phrase boundary that no vocal region crosses, so a vocal is never
+cut. Every section starts and ends on a phrase boundary of the remix. Roles: `intro` (beat only), the first hook is a
+`drop` with a `build` before it (the intro's last phrase when the vocals open with the hook), `main` for the other
+vocal phrases, one `breakdown` (vocals carry, no kick, bass low) followed by a drop, `outro` (beat only). Builds get
+a snare roll, a riser, a falling bass level and a high-pass sweep on the music bus; drops start with a crash. Fills
+every 8 and 16 bars.
+
+### The render graph (`server/remix/worker.py`)
+
+The plan (`buildVocalRemixPlan`) lists stems, clips (source time → remix time), the drum kit (synth recipes from
+`src/remix/kit.js`: sine/triangle/noise/metal oscillators, pitch and amplitude envelopes, filters), every drum hit,
+gain and filter automation, the mix chain (`src/remix/mix.js`) and the master target. The worker:
+
+1. loads the stems (FLAC, or WAV), time-stretches them when needed and places the clips (5 ms fades);
+2. gain staging: each stem to −18 dB RMS (active parts) plus a per-stem trim;
+3. synthesises the beat from the hits (deterministic: seeded patterns and noise);
+4. applies the automation, then the buses: vocals (high-pass, presence EQ, air shelf, compressor; reverb and delay
+   sends), bass (sidechained to the kick), music = drums + other (EQ, width, kick sidechain, a dip keyed by the
+   vocals), beat (a light vocal-keyed duck); reverb and delay returns;
+5. master: glue compressor, loudness to the target (the source's analysed integrated loudness clamped to −19…−9 LUFS,
+   −12 when unknown; up to 6 passes). The target and the measure are in SONARA's analysis units: BS.1770 of the mono
+   downmix, as `src/analysis/loudness.js` measures `loudness.lufs` (about 3 LU below the stereo figure of normal
+   stereo; −12 ≈ −9 LUFS stereo), so the remix analyses at the source's loudness; true-peak limiter at −1 dBTP (4× oversampled measure), 16-bit FLAC.
+
+A bypassed block is skipped. The result reports `peakDb`, `truePeakDb`, `loudnessDb` (mono downmix, the analysis's
+unit), `stereoLoudnessDb` (stereo BS.1770), `gainDb`, `stemGainsDb`.
+
+### Job
+
+Stages `separate` (56 %), `arrange` (8 %: vocal regions measured on the vocal stem when the source has none, then the
+plan), `render` (24 %), `analyse` (8 %: the rendered file is decoded and analysed in the worker_thread), `register`
+(4 %). The asset's analysis uses the plan's exact grid (BPM, `beatOffset` 0, meter, sections from the arrangement,
+vocal regions mapped to remix time, the source's key) and keeps the measured BPM and loudness in
+`asset.render.verify`. A failing measure does not fail the job. The asset stores the settings and the arrangement;
+the stems and vocal regions of the source are reused by later remixes and stem edits of the same track. The job's
+`summary` lists BPM, source BPM, feel, drum mode, bars, duration and sections.
+
+### Manual check with the real engine
+
+`npm run remix:check` (`scripts/remix-sidecar-check.mjs`; options `-- --style techno`, `-- --bpm 114`, `-- --keep`)
+needs the engine set up on this computer and never runs in `npm test`. It writes synthetic stems of a 124 BPM song
+(or `--bpm`) with a vocal pickup to a temporary folder, builds a short vocal-remix plan, renders it with the real
+worker, decodes it and runs `analyzeTrack`, and checks: tempo within ±0.1 BPM of the plan, integrated loudness as
+`analyzeTrack` measures it (mono) within ±1 LU of the plan's target, true peak at or below −1 dBTP, and the groove: a
+click on every source beat, rendered through the plan's stretch, lands within ±10 ms of the remix grid over the whole
+track. A tempo outside the style's range exercises the stretch (`--bpm 114` → house at 118, `--bpm 134` → 130).
+Exit code 0 when all pass. Example results (house, CUDA): 124 BPM, −11.7 LUFS for −11, −1.1 dBTP, rendered in about
+20 s for 124 s of audio; `--bpm 114`: 118 BPM, groove median 4.2 ms / max 6.2 ms, rendered in about 75 s (the
+grid-locked stretch of four stems).
+
+### Tests
+
+`test/remix-beats.test.js` (styles, tempo fit, patterns, fills, determinism), `remix-arrange.test.js` (phrase
+boundaries, no cut vocals, roles, trimming, drum modes, stretch), `remix-vocal.test.js` (settings, plan, kit, mix chain,
+snapshots in `test/fixtures/remix/`; `UPDATE_REMIX_SNAPSHOTS=1 npm test` rewrites them), `server-remix-vocal.test.js`
+(the job with a fake worker, reuse, refusals, cancel, failure, the HTTP route) and `web-remix.test.js` (the mode, the
+style picker, EN/HU).

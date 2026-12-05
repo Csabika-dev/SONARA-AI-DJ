@@ -49,7 +49,10 @@ export function createRemixAssets({ dataDir, library, log = () => {}, now = Date
       estimated: false,
       analyzed: false,
       structure: null,
-      remix: { kind: a.kind, preset: a.settings?.preset ?? null, sources: (a.sources || []).map((s) => s.trackId), status: a.status },
+      remix: {
+        kind: a.kind, preset: a.settings?.preset ?? null, ...(a.kind === 'vocal-remix' ? { style: a.settings?.style ?? null } : {}),
+        sources: (a.sources || []).map((s) => s.trackId), status: a.status,
+      },
     };
   }
 

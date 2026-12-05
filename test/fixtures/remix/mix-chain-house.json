@@ -1,0 +1,192 @@
+{
+ "version": 1,
+ "gainStaging": {
+  "on": true,
+  "targetRmsDb": -18,
+  "trimDb": {
+   "vocals": 1,
+   "drums": -2,
+   "bass": -1,
+   "other": -3,
+   "beat": -1
+  }
+ },
+ "buses": [
+  {
+   "id": "vocals",
+   "sources": [
+    "vocals"
+   ],
+   "gainDb": 1.5,
+   "chain": [
+    {
+     "type": "hpf",
+     "on": true,
+     "hz": 120,
+     "order": 2
+    },
+    {
+     "type": "peak",
+     "on": true,
+     "hz": 3500,
+     "gainDb": 2,
+     "q": 0.9
+    },
+    {
+     "type": "highShelf",
+     "on": true,
+     "hz": 10000,
+     "gainDb": 1.5,
+     "q": 0.7
+    },
+    {
+     "type": "compressor",
+     "on": true,
+     "thresholdDb": -20,
+     "ratio": 2.5,
+     "attackMs": 5,
+     "releaseMs": 100
+    }
+   ],
+   "sidechain": [],
+   "sends": [
+    {
+     "bus": "reverb",
+     "amount": 0.14
+    },
+    {
+     "bus": "delay",
+     "amount": 0.08
+    }
+   ]
+  },
+  {
+   "id": "bass",
+   "sources": [
+    "bass"
+   ],
+   "gainDb": 0,
+   "chain": [],
+   "sidechain": [
+    {
+     "on": true,
+     "key": "kick",
+     "depthDb": -8,
+     "attackMs": 2,
+     "releaseMs": 140
+    }
+   ],
+   "sends": []
+  },
+  {
+   "id": "music",
+   "sources": [
+    "drums",
+    "other"
+   ],
+   "gainDb": 0,
+   "chain": [
+    {
+     "type": "width",
+     "on": true,
+     "amount": 1.12,
+     "monoBelowHz": 150
+    }
+   ],
+   "sidechain": [
+    {
+     "on": true,
+     "key": "kick",
+     "depthDb": -3,
+     "attackMs": 2,
+     "releaseMs": 140
+    }
+   ],
+   "duck": {
+    "on": true,
+    "key": "vocals",
+    "hz": 2000,
+    "q": 0.7,
+    "depthDb": -3
+   },
+   "sends": []
+  },
+  {
+   "id": "beat",
+   "sources": [
+    "beat"
+   ],
+   "gainDb": -2,
+   "chain": [],
+   "sidechain": [
+    {
+     "on": true,
+     "key": "vocals",
+     "depthDb": -2,
+     "attackMs": 2,
+     "releaseMs": 140
+    }
+   ],
+   "sends": []
+  }
+ ],
+ "returns": [
+  {
+   "id": "reverb",
+   "chain": [
+    {
+     "type": "reverb",
+     "on": true,
+     "roomSize": 0.5,
+     "damping": 0.5,
+     "width": 1
+    },
+    {
+     "type": "hpf",
+     "on": true,
+     "hz": 250,
+     "order": 1
+    }
+   ]
+  },
+  {
+   "id": "delay",
+   "chain": [
+    {
+     "type": "delay",
+     "on": true,
+     "seconds": 0.363,
+     "feedback": 0.3
+    },
+    {
+     "type": "hpf",
+     "on": true,
+     "hz": 300,
+     "order": 1
+    }
+   ]
+  }
+ ],
+ "master": [
+  {
+   "type": "compressor",
+   "on": true,
+   "thresholdDb": -12,
+   "ratio": 2,
+   "attackMs": 10,
+   "releaseMs": 150
+  },
+  {
+   "type": "loudness",
+   "on": true,
+   "targetLufs": -11
+  },
+  {
+   "type": "limiter",
+   "on": true,
+   "ceilingDbTP": -1,
+   "releaseMs": 80,
+   "truePeak": true
+  }
+ ]
+}

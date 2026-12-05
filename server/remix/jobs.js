@@ -11,6 +11,10 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import os from 'node:os';
 import path from 'node:path';
 import { MODELS, RECIPE_VERSION, buildStemEditPlan, editAnalysis, editTitle, normalizeStemEdit, recipeKey } from '../../src/remix/recipes.js';
+import {
+  VOCAL_REMIX_ERRORS, VOCAL_REMIX_VERSION, buildVocalRemixPlan, checkVocalRemix, normalizeVocalRemix, vocalRemixAnalysis,
+  vocalRemixKey, vocalRemixTitle,
+} from '../../src/remix/vocalRemix.js';
 import { RX_ID_RE, TRACK_ID_RE, validateAnalysis } from '../analysis-store.js';
 import { PCM_RATE, createAnalyser, readPcm } from './analyse.js';
 import { rxId } from './assets.js';
@@ -18,6 +22,12 @@ import { fingerprintFile } from './stems.js';
 
 export const JOB_STAGES = Object.freeze(['separate', 'render', 'analyse', 'register']);
 export const JOB_WEIGHTS = Object.freeze({ separate: 68, render: 22, analyse: 6, register: 4 });
+export const JOB_KINDS = Object.freeze(['stem-edit', 'vocal-remix']);
+/** A vocal remix measures the vocal regions and builds its arrangement between the separation and the render. */
+export const VOCAL_REMIX_STAGES = Object.freeze(['separate', 'arrange', 'render', 'analyse', 'register']);
+export const VOCAL_REMIX_WEIGHTS = Object.freeze({ separate: 56, arrange: 8, render: 24, analyse: 8, register: 4 });
+const stagesOf = (job) => (job?.kind === 'vocal-remix' ? VOCAL_REMIX_STAGES : JOB_STAGES);
+const weightsOf = (job) => (job?.kind === 'vocal-remix' ? VOCAL_REMIX_WEIGHTS : JOB_WEIGHTS);
 export const MAX_QUEUED = 20;
 export const MAX_FINISHED = 50;
 export const MAX_SOURCE_SECONDS = 20 * 60;
@@ -41,7 +51,43 @@ export const ERROR_MESSAGES = Object.freeze({
   'source-changed': 'The source file changed after the remix was requested. Create it again',
   'too-long': `Tracks longer than ${MAX_SOURCE_SECONDS / 60} minutes can't be remixed yet`,
   'needs-analysis': 'The extended intro needs the track’s beat grid: let SONARA analyse the track first',
+  drift: VOCAL_REMIX_ERRORS.drift,
+  'meter-uncertain': VOCAL_REMIX_ERRORS['meter-uncertain'],
+  'style-tempo': VOCAL_REMIX_ERRORS['style-tempo'],
+  'no-vocals': VOCAL_REMIX_ERRORS['no-vocals'],
+  stretch: 'Changing the tempo needs a newer remix engine: set up the remix engine again',
 });
+
+/**
+ * The message of a vocal-remix refusal raised while the job runs (the arrange stage): the plan's own message when it
+ * is one of VOCAL_REMIX_ERRORS (e.g. the explicit drum-replace refusal), else the vocal-remix text of the code (not
+ * the stem edit's 'needs-analysis' text). null for other codes.
+ */
+function vocalRemixMessage(code, err) {
+  if (!Object.hasOwn(VOCAL_REMIX_ERRORS, code)) return null;
+  const own = typeof err?.message === 'string' ? err.message : '';
+  return Object.values(VOCAL_REMIX_ERRORS).includes(own) ? own : VOCAL_REMIX_ERRORS[code];
+}
+
+/**
+ * The stored analysis bounded by the real source: its duration (and so the remix plan built on it) never exceeds the
+ * source's real length (`seconds`: the length the separation decoded, else the library's) or MAX_SOURCE_SECONDS, and
+ * vocal regions past that end are dropped or clipped. Any paired device may write an analysis, so its duration and
+ * regions are not trusted to size a render. null stays null; an analysis without a duration is returned unchanged.
+ */
+export function boundedAnalysis(analysis, seconds) {
+  if (!analysis || typeof analysis !== 'object' || !Number.isFinite(analysis.duration)) return analysis;
+  const limits = [analysis.duration, MAX_SOURCE_SECONDS];
+  if (Number.isFinite(seconds) && seconds > 0) limits.push(seconds);
+  const duration = Math.min(...limits);
+  const out = { ...analysis, duration };
+  if (Array.isArray(analysis.vocalRegions)) {
+    out.vocalRegions = analysis.vocalRegions
+      .filter((r) => Number.isFinite(r?.start) && Number.isFinite(r?.end) && r.start < duration)
+      .map((r) => (r.end > duration ? { ...r, end: duration } : r));
+  }
+  return out;
+}
 
 const clip = (s, n = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const httpError = (status, code, error) => ({ ok: false, status, code, error });
@@ -70,7 +116,7 @@ export function createRemixJobs({
   let writing = Promise.resolve();
 
   const setRunning = () => hub?.state?.running === true;
-  const snapshot = (j) => (j ? { ...j, plan: [...j.plan], spec: { ...j.spec, gains: j.spec.gains ? { ...j.spec.gains } : null }, error: j.error ? { ...j.error } : null } : null);
+  const snapshot = (j) => (j ? structuredClone(j) : null);
   const find = (id) => jobs.find((j) => j.id === id) || null;
 
   function persist() {
@@ -91,15 +137,17 @@ export function createRemixJobs({
     jobs = jobs.filter((j) => !drop.has(j.id));
   }
 
-  function progressOf(stage, frac) {
+  function progressOf(job, stage, frac) {
+    const stages = stagesOf(job);
+    const weights = weightsOf(job);
     let done = 0;
-    for (const st of JOB_STAGES) {
+    for (const st of stages) {
       if (st === stage) break;
-      done += JOB_WEIGHTS[st];
+      done += weights[st];
     }
     const f = Number.isFinite(frac) ? Math.max(0, Math.min(1, frac)) : 0;
-    const total = JOB_STAGES.reduce((a, st) => a + JOB_WEIGHTS[st], 0);
-    return Math.min(100, Math.floor(((done + JOB_WEIGHTS[stage] * f) / total) * 1000) / 10);
+    const total = stages.reduce((a, st) => a + weights[st], 0);
+    return Math.min(100, Math.floor(((done + (weights[stage] || 0) * f) / total) * 1000) / 10);
   }
 
   /** Applies a patch to the running job, unless that run was cancelled or replaced (stale ctrl). */
@@ -110,7 +158,7 @@ export function createRemixJobs({
   }
 
   function enter(job, ctrl, stage) {
-    if (!update(job, ctrl, { stage, percent: Math.max(job.percent, progressOf(stage, 0)) })) return false;
+    if (!update(job, ctrl, { stage, percent: Math.max(job.percent, progressOf(job, stage, 0)) })) return false;
     persist();
     return true;
   }
@@ -134,7 +182,10 @@ export function createRemixJobs({
     if (!TRACK_ID_RE.test(trackId) || !library.isScanned?.(trackId)) return httpError(404, 'not-found', 'Unknown track');
     const entry = library.getFile(trackId);
     if (!entry) return httpError(404, 'not-found', 'Unknown track');
-    const checked = normalizeStemEdit(body);
+    const kind = body.kind ?? 'stem-edit';
+    if (!JOB_KINDS.includes(kind)) return httpError(400, 'bad-request', `kind must be one of ${JOB_KINDS.join(', ')}`);
+    const vocal = kind === 'vocal-remix';
+    const checked = vocal ? normalizeVocalRemix(body) : normalizeStemEdit(body);
     if (!checked.ok) return httpError(400, 'bad-request', checked.error);
     const spec = checked.value;
     if (!runtime.ready) return httpError(409, 'not-installed', ERROR_MESSAGES['not-installed']);
@@ -142,11 +193,18 @@ export function createRemixJobs({
     if (Number.isFinite(track.duration) && track.duration > MAX_SOURCE_SECONDS) {
       return httpError(400, 'too-long', ERROR_MESSAGES['too-long']);
     }
-    const analysis = library.analysis?.get(trackId) ?? null;
-    try {
-      buildStemEditPlan(spec, analysis);
-    } catch (err) {
-      return httpError(409, err.code || 'bad-request', err.message);
+    const stored = library.analysis?.get(trackId) ?? null;
+    const analysis = vocal ? boundedAnalysis(stored, track.duration) : stored;
+    if (vocal) {
+      // what is known before the stems exist: grid, drift, meter, tempo fit (the vocal regions are measured later)
+      const ok = checkVocalRemix(spec, analysis);
+      if (!ok.ok) return httpError(409, ok.code, ok.error);
+    } else {
+      try {
+        buildStemEditPlan(spec, analysis);
+      } catch (err) {
+        return httpError(409, err.code || 'bad-request', err.message);
+      }
     }
     let fingerprint;
     try {
@@ -154,13 +212,14 @@ export function createRemixJobs({
     } catch {
       return httpError(404, 'source-missing', ERROR_MESSAGES['source-missing']);
     }
-    const assetId = rxId(recipeKey(spec, { trackId, fingerprint }));
+    const assetId = rxId(vocal ? vocalRemixKey(spec, { trackId, fingerprint }) : recipeKey(spec, { trackId, fingerprint }));
     const active = jobs.find((j) => j.assetId === assetId && ACTIVE.has(j.state));
     if (active) return { ok: true, job: snapshot(active) };
     const base = {
-      id: `job-${randomBytes(6).toString('hex')}`, kind: 'stem-edit', trackId, spec, assetId, fingerprint,
-      title: editTitle(track.title, spec.preset), sourceTitle: clip(track.title || '', 200), artist: clip(track.artist || '', 200),
-      model: MODELS[spec.quality], plan: [...JOB_STAGES], stage: null, percent: 0, waiting: null, runNow: false,
+      id: `job-${randomBytes(6).toString('hex')}`, kind, trackId, spec, assetId, fingerprint,
+      title: vocal ? vocalRemixTitle(track.title, spec.style) : editTitle(track.title, spec.preset),
+      sourceTitle: clip(track.title || '', 200), artist: clip(track.artist || '', 200),
+      model: MODELS[spec.quality], plan: [...(vocal ? VOCAL_REMIX_STAGES : JOB_STAGES)], stage: null, percent: 0, waiting: null, runNow: false,
       device: null, error: null, existing: false, rendered: false, estimateS: estimate(track.duration, spec.quality),
       createdAt: now(), startedAt: null, finishedAt: null,
     };
@@ -249,13 +308,41 @@ export function createRemixJobs({
       if (closing || current?.ctrl !== ctrl) return;
       const code = typeof err?.code === 'string' ? err.code : 'internal';
       if (code === 'aborted') return;
-      const message = ERROR_MESSAGES[code] || clip(err?.message || 'The remix failed');
+      const message = (job.kind === 'vocal-remix' && vocalRemixMessage(code, err)) || ERROR_MESSAGES[code] || clip(err?.message || 'The remix failed');
       finish(job, ctrl, { state: 'error', error: { code, message } });
     } finally {
       release();
       if (current?.ctrl === ctrl && job.state !== 'running') current = null;
       if (!closing) setTimeout(pump, 0);
     }
+  }
+
+  /**
+   * Decodes an audio file to mono PCM at PCM_RATE with the sidecar (`pcm`) for the Node analysis; the file is deleted
+   * right after reading. Progress maps onto [from, to] of `stage`. → { samples, sampleRate }
+   */
+  async function decodePcm({ worker, job, ctrl, signal, input, name, stage: st, from, to }) {
+    await mkdir(pcmDir, { recursive: true });
+    const out = path.join(pcmDir, `${job.id}-${name}.f32`);
+    try {
+      const res = await worker.request('pcm', { input, output: out, sampleRate: PCM_RATE, maxSeconds: MAX_SOURCE_SECONDS }, {
+        signal,
+        onProgress: ({ frac }) => update(job, ctrl, { percent: Math.max(job.percent, progressOf(job, st, from + (to - from) * (Number(frac) || 0))) }),
+      });
+      return { samples: await readPcm(out), sampleRate: Number(res?.sampleRate) || PCM_RATE };
+    } finally {
+      // also the sidecar's partial file, left behind when a cancel killed it mid-write
+      await Promise.all([out, `${out}.part`].map((f) => rm(f, { force: true }).catch(() => {})));
+    }
+  }
+
+  /**
+   * Decoded audio left by an earlier cancelled job (a killed sidecar can hold its file open for a moment on Windows,
+   * so the cancelling job's own cleanup may miss it). One job runs at a time: nothing else is in use.
+   */
+  async function cleanPcm(job) {
+    await readdir(pcmDir).then((names) => Promise.all(names.filter((n) => !n.startsWith(`${job.id}-`))
+      .map((n) => rm(path.join(pcmDir, n), { force: true }).catch(() => {})))).catch(() => {});
   }
 
   async function stage(job, ctrl, setRelease) {
@@ -285,7 +372,7 @@ export function createRemixJobs({
         signal,
         onProgress: ({ stage: st, frac }) => {
           const f = st === 'load' ? 0 : st === 'write' ? 0.95 + 0.05 * frac : 0.95 * frac;
-          update(job, ctrl, { percent: Math.max(job.percent, progressOf('separate', f)) });
+          update(job, ctrl, { percent: Math.max(job.percent, progressOf(job, 'separate', f)) });
         },
       });
       if (!live()) return;
@@ -294,6 +381,10 @@ export function createRemixJobs({
       if (!cached) throw Object.assign(new Error('The separated stems are incomplete'), { code: 'internal' });
     }
     if (!live()) return;
+    if (job.kind === 'vocal-remix') {
+      await vocalRemixStages(job, ctrl, { worker, entry, cached, separatedNow, signal, live });
+      return;
+    }
 
     // 2. render (skipped when an earlier run already wrote the complete file)
     if (!enter(job, ctrl, 'render')) return;
@@ -305,7 +396,7 @@ export function createRemixJobs({
       await mkdir(path.dirname(output), { recursive: true });
       rendered = await worker.request('render', { plan, stemsDir: cached.dir, output }, {
         signal,
-        onProgress: ({ frac }) => update(job, ctrl, { percent: Math.max(job.percent, progressOf('render', frac)) }),
+        onProgress: ({ frac }) => update(job, ctrl, { percent: Math.max(job.percent, progressOf(job, 'render', frac)) }),
       });
       if (!live()) return;
       update(job, ctrl, { rendered: true, renderResult: rendered || {} });
@@ -324,24 +415,8 @@ export function createRemixJobs({
       log('warn', `Remix analysis skipped (${job.title}): ${err?.message || err}`);
       return null;
     };
-    const decode = async (input, name, from, to) => {
-      await mkdir(pcmDir, { recursive: true });
-      const out = path.join(pcmDir, `${job.id}-${name}.f32`);
-      try {
-        const res = await worker.request('pcm', { input, output: out, sampleRate: PCM_RATE, maxSeconds: MAX_SOURCE_SECONDS }, {
-          signal,
-          onProgress: ({ frac }) => update(job, ctrl, { percent: Math.max(job.percent, progressOf('analyse', from + (to - from) * (Number(frac) || 0))) }),
-        });
-        return { samples: await readPcm(out), sampleRate: Number(res?.sampleRate) || PCM_RATE };
-      } finally {
-        // also the sidecar's partial file, left behind when a cancel killed it mid-write
-        await Promise.all([out, `${out}.part`].map((f) => rm(f, { force: true }).catch(() => {})));
-      }
-    };
-    // Decoded audio left by an earlier cancelled job (a killed sidecar can hold its file open for a moment on
-    // Windows, so the cancelling job's own cleanup may miss it). One job runs at a time: nothing else is in use.
-    await readdir(pcmDir).then((names) => Promise.all(names.filter((n) => !n.startsWith(`${job.id}-`))
-      .map((n) => rm(path.join(pcmDir, n), { force: true }).catch(() => {})))).catch(() => {});
+    const decode = (input, name, from, to) => decodePcm({ worker, job, ctrl, signal, input, name, stage: 'analyse', from, to });
+    await cleanPcm(job);
     // The analysis store can change while this stage decodes and analyses (the browser re-analyses tracks and PUTs
     // the result): write against the latest entry, never the snapshot read above. A store error is soft too.
     const putAnalysis = (id, value) => Promise.resolve().then(() => library.analysis.put(id, value)).then(() => true, soft);
@@ -388,7 +463,7 @@ export function createRemixJobs({
       source = library.analysis?.get(job.trackId) ?? source;
     }
     if (!live()) return;
-    update(job, ctrl, { percent: Math.max(job.percent, progressOf('analyse', 0.9)) });
+    update(job, ctrl, { percent: Math.max(job.percent, progressOf(job, 'analyse', 0.9)) });
     let analysisState = 'pending';
     const inherited = editAnalysis(source, plan, { duration: rendered?.duration });
     let assetVocals = null;
@@ -443,6 +518,135 @@ export function createRemixJobs({
     });
     if (!live()) {
       // cancelled while registering: the job says cancelled, so the asset must not stay listed
+      if (!existed) await assets.remove(job.assetId).catch(() => {});
+      return;
+    }
+    finish(job, ctrl, { state: 'done', stage: 'register', percent: 100 });
+    stems.prune().catch((err) => log('warn', `Stem cache cleanup failed: ${err.message}`));
+  }
+
+  /**
+   * The stages of a vocal remix after the separation (docs/REMIX.md §6):
+   *  arrange   the vocal regions (measured on the vocal stem when unknown, stored on the source's analysis) and the
+   *            RenderPlan (src/remix/vocalRemix.js: arrangement, drum hits, kit, mix chain);
+   *  render    the sidecar executes the plan (skipped when an earlier run already wrote the complete file);
+   *  analyse   the rendered file is decoded and analysed in the worker_thread (verification: its grid must be the
+   *            remix tempo); the stored analysis is the plan's exact grid and sections over the measured analysis;
+   *  register  listed in the library, playable in sets.
+   * Unlike a stem edit, the vocal regions are required: their measurement errors fail the job.
+   */
+  async function vocalRemixStages(job, ctrl, { worker, entry, cached, separatedNow, signal, live }) {
+    if (!enter(job, ctrl, 'arrange')) return;
+    // the real length: what the separation decoded (host-measured), else the library's
+    const realSeconds = Number(cached.meta?.duration) || Number(library.getTrack(job.trackId)?.duration) || null;
+    let source = library.analysis?.get(job.trackId) ?? null;
+    if (!source) throw Object.assign(new Error(VOCAL_REMIX_ERRORS['needs-analysis']), { code: 'needs-analysis' });
+    await cleanPcm(job);
+    let vocalRegions = !separatedNow && Array.isArray(source.vocalRegions) ? source.vocalRegions : null;
+    if (!vocalRegions) {
+      if (!cached.files?.vocals) throw Object.assign(new Error('The vocal stem is missing'), { code: 'internal' });
+      const vocals = await decodePcm({ worker, job, ctrl, signal, input: cached.files.vocals, name: 'vocals', stage: 'arrange', from: 0, to: 0.5 });
+      if (!live()) return;
+      vocalRegions = await analyser.vocalRegions(vocals.samples, vocals.sampleRate, { signal });
+      if (!live()) return;
+      // stored on the source (against the latest entry: the browser may have re-analysed meanwhile)
+      const latest = library.analysis?.get(job.trackId) ?? source;
+      const checked = validateAnalysis({ ...latest, vocalRegions });
+      if (checked.ok) {
+        source = checked.value;
+        try {
+          await library.analysis.put(job.trackId, source);
+        } catch (err) {
+          if (!live()) return;
+          log('warn', `Vocal regions not stored (${job.title}): ${err?.message || err}`);
+        }
+      }
+    }
+    if (!live()) return;
+    const plan = buildVocalRemixPlan(job.spec, boundedAnalysis({ ...source, vocalRegions }, realSeconds));
+    update(job, ctrl, {
+      percent: Math.max(job.percent, progressOf(job, 'arrange', 1)),
+      summary: {
+        bpm: plan.bpm, sourceBpm: plan.fit.sourceBpm, feel: plan.fit.feel, drums: plan.drums, bars: plan.bars,
+        duration: plan.duration, sections: plan.arrangement.map((x) => ({ section: x.section, startBar: x.startBar, bars: x.bars })),
+      },
+    });
+    persist();
+
+    if (!enter(job, ctrl, 'render')) return;
+    const output = assets.fileFor(job.assetId);
+    let rendered = job.rendered ? await stat(output).then((st) => (st.size > 0 ? job.renderResult : null)).catch(() => null) : null;
+    if (!rendered) {
+      await mkdir(path.dirname(output), { recursive: true });
+      rendered = await worker.request('render', { plan, stemsDir: cached.dir, output }, {
+        signal,
+        onProgress: ({ frac }) => update(job, ctrl, { percent: Math.max(job.percent, progressOf(job, 'render', frac)) }),
+      });
+      if (!live()) return;
+      update(job, ctrl, { rendered: true, renderResult: rendered || {} });
+      persist();
+    }
+
+    if (!enter(job, ctrl, 'analyse')) return;
+    let measured = null;
+    try {
+      const pcm = await decodePcm({ worker, job, ctrl, signal, input: output, name: 'remix', stage: 'analyse', from: 0, to: 0.5 });
+      if (!live()) return;
+      measured = await analyser.analyse(pcm.samples, pcm.sampleRate, { signal });
+    } catch (err) {
+      if (err?.code === 'aborted' || !live()) return;
+      log('warn', `Remix analysis skipped (${job.title}): ${err?.message || err}`);
+    }
+    if (!live()) return;
+    const { analysis, verify } = vocalRemixAnalysis(measured, plan, source, { duration: Number(rendered?.duration) || plan.duration });
+    if (verify.bpmError !== null && verify.bpmError > 0.5) {
+      log('warn', `Remix tempo check (${job.title}): measured ${verify.analysedBpm} BPM, built at ${plan.bpm} BPM`);
+    }
+    let analysisState = 'pending';
+    const checked = validateAnalysis(analysis);
+    if (checked.ok) {
+      const hadAnalysis = Boolean(library.analysis.get(job.assetId));
+      try {
+        await library.analysis.put(job.assetId, checked.value);
+        analysisState = measured ? 'analysed' : 'planned';
+      } catch (err) {
+        if (live()) log('warn', `Remix analysis not stored (${job.title}): ${err?.message || err}`);
+      }
+      if (!live()) {
+        if (!hadAnalysis && !assets.has(job.assetId)) await Promise.resolve(library.analysis.remove?.(job.assetId)).catch(() => {});
+        return;
+      }
+    } else {
+      log('warn', `Remix analysis not stored (${checked.error})`);
+    }
+
+    if (!enter(job, ctrl, 'register')) return;
+    const sourceTrack = library.getTrack(job.trackId) || {};
+    const existed = assets.has(job.assetId);
+    if (!live()) return;
+    await assets.put({
+      id: job.assetId,
+      kind: 'vocal-remix',
+      title: job.title,
+      artist: sourceTrack.artist || job.artist || '',
+      album: sourceTrack.album || '',
+      genres: Array.isArray(sourceTrack.genres) ? sourceTrack.genres.slice(0, 20) : [],
+      hasArtwork: Boolean(sourceTrack.artwork),
+      duration: Number(rendered?.duration) || plan.duration,
+      bpm: plan.bpm,
+      sources: [{ trackId: job.trackId, fingerprint: job.fingerprint, role: 'full', title: job.sourceTitle, bpm: plan.fit.sourceBpm, rate: plan.stretch, semitones: 0 }],
+      stems: [{ trackId: job.trackId, model: job.model, fingerprint: job.fingerprint }],
+      settings: structuredClone(job.spec),
+      arrangement: plan.arrangement,
+      render: {
+        gainDb: rendered?.gainDb ?? null, peakDb: rendered?.peakDb ?? null, truePeakDb: rendered?.truePeakDb ?? null,
+        loudnessDb: rendered?.loudnessDb ?? null, targetLufs: rendered?.targetLufs ?? plan.master.targetLufs, verify,
+      },
+      analysis: analysisState,
+      ...(checked.ok ? { vocalRegions: checked.value.vocalRegions ?? [] } : {}),
+      engine: { sonaraVersion: version, recipeVersion: VOCAL_REMIX_VERSION, model: job.model, device: job.device },
+    });
+    if (!live()) {
       if (!existed) await assets.remove(job.assetId).catch(() => {});
       return;
     }

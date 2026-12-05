@@ -242,7 +242,12 @@ which mixed directly inside the YouTube Music tab, is kept in [`extension/legacy
 
 The **Remix** tab makes new versions of your own music files: Instrumental, Acapella, Rebalance (each of vocals,
 drums, bass and other sounds louder or quieter) and Extended intro (8 to 64 bars of the track's own drums before the
-whole track). Remixes stay on your computer, keep the source's beat grid, and you can add them to the running set.
+whole track). **Vocal remix** keeps the track's vocals and builds a new club version around them: a generated beat in
+one of nine styles (house, deep house, tech house, techno, melodic techno, progressive house, drum and bass, hip-hop,
+R&B), a beat-only DJ intro and outro, builds, drops and a breakdown on the track's phrases, and a mix chain that ends
+at club loudness (sliders for intensity, vocal level, beat, effects and energy; drum mode and mix blocks under
+Advanced). Remixes stay on your computer, keep a beat grid (the source's, or the vocal remix's exact tempo), and you
+can add them to the running set.
 While making a remix, SONARA also finds where the vocals are (from the separated vocal stem) and stores these vocal
 regions with the source track's analysis.
 
@@ -252,7 +257,8 @@ The separation model is downloaded from its original source on first use: its au
 it is for personal use only and never bundled with SONARA. YouTube tracks can't be remixed.
 
 Details, routes and settings (`remix.enabled`, `remix.stemCacheGB`, `remix.runtimeDir` in `data/config.json`):
-[docs/REMIX.md](docs/REMIX.md).
+[docs/REMIX.md](docs/REMIX.md). With the engine set up, `npm run remix:check` renders a short synthetic vocal remix
+with the real engine and checks its tempo, loudness and true peak.
 
 ## Tests
 
@@ -272,7 +278,10 @@ server/            Node HTTP + WebSocket server (no framework): REST API, librar
                    server/remix/ = Remix Studio (Python runtime setup, worker.py, job queue, stem cache, remixes, worker_thread analysis)
 web/               Desktop app (the "host"): index.html, app.js (bootstrap), controller.js (every command), ui/ views,
                    analysis-worker.js
-src/remix/         Remix Studio recipes (pure): presets, recipe ids, render plans, the remix's beat grid
+src/remix/         Remix Studio recipes (pure): presets, recipe ids, render plans, the remix's beat grid; vocal remix:
+                   beats.js (styles, patterns), kit.js (drum synth), arrange.js (phrases, sections), mix.js (mix
+                   chain), vocalRemix.js (settings, RenderPlan)
+scripts/           remix-sidecar-check.mjs (manual check of the real remix engine, `npm run remix:check`)
 src/ai/            Journey-plan schema and the local AI client (Ollama, LM Studio), shared by server, web and extension
 src/engine/        The DJ brain (pure JS, Node-testable): moods, journeys, track selection, transitions, FX automation,
                    the DJSession
