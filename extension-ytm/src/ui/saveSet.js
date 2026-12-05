@@ -39,17 +39,17 @@ export function createSaveSetSection(b, { request, clipboard = null } = {}) {
   const nameInput = h('input', { class: 'input grow', type: 'text', maxlength: '150', 'aria-label': tr('save.nameAria') });
   const question = h('div', { class: 'hint' }, '');
   const createBtn = h('button', { class: 'btn primary', type: 'button', onClick: () => save() }, t('save.create'));
-  const cancelBtn = h('button', { class: 'btn', type: 'button', onClick: () => { confirmBox.hidden = true; } }, tr('save.cancel'));
-  const confirmBox = h('div', { class: 'card', hidden: true, role: 'group', 'aria-label': tr('save.confirmAria') },
-    h('div', { class: 'label' }, tr('save.nameLabel')), nameInput, question, h('div', { class: 'row' }, createBtn, cancelBtn));
+  const cancelBtn = h('button', { class: 'btn ghost', type: 'button', onClick: () => { confirmBox.hidden = true; } }, tr('save.cancel'));
+  const confirmBox = h('div', { class: 'card accent confirm', hidden: true, role: 'group', 'aria-label': tr('save.confirmAria') },
+    h('div', { class: 'label' }, tr('save.nameLabel')), nameInput, question, h('div', { class: 'btn-row' }, createBtn, cancelBtn));
 
-  const result = h('div', { class: 'hint', role: 'status' }, '');
-  const link = h('a', { href: 'https://music.youtube.com/library/playlists', target: '_blank', rel: 'noopener noreferrer', hidden: true }, tr('save.open'));
-  const fallback = h('textarea', { class: 'input', readonly: true, rows: '8', 'aria-label': tr('save.fallbackAria'), hidden: true });
+  const result = h('div', { class: 'hint save-out', role: 'status' }, '');
+  const link = h('a', { class: 'save-link', href: 'https://music.youtube.com/library/playlists', target: '_blank', rel: 'noopener noreferrer', hidden: true }, tr('save.open'));
+  const fallback = h('textarea', { class: 'input fallback', readonly: true, rows: '8', 'aria-label': tr('save.fallbackAria'), hidden: true });
 
   const el = h('div', { class: 'section' },
     h('div', { class: 'label' }, tr('save.title')),
-    h('div', { class: 'row' }, copyBtn, saveBtn),
+    h('div', { class: 'btn-row' }, copyBtn, saveBtn),
     hint, confirmBox, result, link, fallback);
 
   function say(text) {

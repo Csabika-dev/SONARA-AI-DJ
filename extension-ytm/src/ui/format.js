@@ -147,21 +147,40 @@ function parseHex(hex) {
 
 const toHex = (rgb) => `#${rgb.map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`;
 
+/** HSL (deg, 0-1, 0-1) → [r, g, b] 0-255. */
+function hslToRgb(hue, s, l) {
+  const k = (n) => (n + hue / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  return [0, 8, 4].map((n) => 255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+}
+
 /**
- * Dark, purple-leaning tint of a mood colour (CONTRACTS §7): the hue is mixed 50 % toward #8b5cf6 and the result
- * scaled down to a dark surface, so even bright pinks/oranges render as deep violet-ish tiles.
- * Returns { bg, edge } hex colours.
+ * Dark, purple-leaning tint of a mood colour (same idea as the web app's moodTint in web/ui/startView.js): the mood
+ * hue is mapped onto the indigo → violet arc (236°-272°, never pink or magenta), so moods still differ a little while
+ * the one accent stays violet. Blues land at the indigo end, warm colours at the violet end and greens in between.
+ * Greys (Focus, Melancholic, Custom: low HSV saturation) stay calm.
+ * Returns { bg, edge } dark surface colours and `accent`, a brighter tint for small marks (the tile's corner wash).
  */
 export function moodTint(color) {
-  const base = parseHex(color) || [139, 92, 246];
-  const purple = [139, 92, 246];
-  const mixed = base.map((c, i) => c * 0.5 + purple[i] * 0.5);
-  // Blue stays the strongest channel: red above blue reads pink/magenta, green above blue reads grey-green.
-  if (mixed[0] > mixed[2]) mixed[0] = mixed[2] * 0.9;
-  if (mixed[1] > mixed[2] * 0.8) mixed[1] = mixed[2] * 0.8;
-  const bg = mixed.map((c) => c * 0.22 + 10);
-  const edge = mixed.map((c) => c * 0.55 + 20);
-  return { bg: toHex(bg), edge: toHex(edge) };
+  const [r, g, b] = (parseHex(color) || [139, 92, 246]).map((c) => c / 255);
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  let hue = 0;
+  if (d > 0) {
+    if (max === r) hue = ((g - b) / d) % 6;
+    else if (max === g) hue = (b - r) / d + 2;
+    else hue = (r - g) / d + 4;
+    hue = (hue * 60 + 360) % 360;
+  }
+  // Distance from blue (220°) on the colour wheel, smoothed: 0 at blue, 1 at orange (40°), greens about halfway.
+  const away = (1 - Math.cos(((hue - 220) * Math.PI) / 180)) / 2;
+  const out = 236 + 36 * away;
+  const vivid = max > 0 && d / max > 0.4;
+  const sat = vivid ? 0.42 : 0.16;
+  const bg = hslToRgb(out, sat, 0.12);
+  const edge = hslToRgb(out, sat, 0.24);
+  const accent = hslToRgb(out, vivid ? 0.7 : 0.25, 0.62);
+  return { bg: toHex(bg), edge: toHex(edge), accent: toHex(accent) };
 }
 
 /** Keyboard shortcuts (Alt+Shift so they never clash with YouTube Music's own single-key shortcuts). */

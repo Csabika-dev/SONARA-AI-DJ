@@ -17,7 +17,7 @@ function page() {
   return doc;
 }
 
-test('welcome.html: no inline script, loads welcome.js, has every id the script uses, §7 tokens', () => {
+test('welcome.html: no inline script, loads welcome.js, has every id the script uses, SONARA web tokens', () => {
   const html = readFileSync(join(YTM_SRC_DIR, 'pages', 'welcome.html'), 'utf8');
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1);
@@ -25,8 +25,9 @@ test('welcome.html: no inline script, loads welcome.js, has every id the script 
   assert.equal(scripts[0][2].trim(), '', 'extension CSP forbids inline scripts');
   assert.doesNotMatch(html, /\son[a-z]+=/i, 'no inline event handlers');
   for (const id of ['grant', 'access-status', 'open-ytm', 'browser-tip']) assert.match(html, new RegExp(`id="${id}"`));
-  for (const token of ['#000000', '#a855f7', '#6d28d9', '#f5f3ff', '#8b5cf6']) assert.ok(html.includes(token), token);
-  assert.doesNotMatch(html, /#ec4899|#db2777|#f472b6|magenta|pink/i, 'no pink or magenta');
+  for (const token of ['--bg-0: #08080b', '--text-1: #f4f2fb', '--violet-500: #8b5cf6', '--violet-600: #7c3aed', '--violet-700: #6d28d9']) assert.ok(html.includes(token), token);
+  assert.doesNotMatch(html, /#ec4899|#db2777|#f472b6|magenta|pink|fuchsia/i, 'no pink or magenta');
+  assert.doesNotMatch(html, /backdrop-filter|fonts\.googleapis|@import/i, 'no glass, no external fonts');
   assert.match(html, /role="status"/);
 });
 

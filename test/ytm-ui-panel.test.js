@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBuilder, setText, setAttr, setClass, clear } from '../extension-ytm/src/ui/h.js';
+import { readFileSync } from 'node:fs';
+import { createBuilder, setText, setAttr, setClass, clear, syncRange } from '../extension-ytm/src/ui/h.js';
 import { mountUi, dockMode, ROOT_ID } from '../extension-ytm/src/ui/panel.js';
 import { css, TOKENS } from '../extension-ytm/src/ui/styles.js';
 import { MOODS } from '../src/engine/moods.js';
@@ -191,18 +192,44 @@ describe('ytm ui: h() builder', () => {
     assert.equal(el.childNodes.length, 0);
   });
 
+  test('syncRange keeps the slider fill (--fill) in step with the value', () => {
+    const { h } = createBuilder(new FakeDocument());
+    const r = h('input', { type: 'range', min: '-12', max: '12', value: '6' });
+    syncRange(r);
+    assert.equal(r.style.getPropertyValue('--fill'), '75%');
+    r.value = '-12';
+    syncRange(r);
+    assert.equal(r.style.getPropertyValue('--fill'), '0%');
+    syncRange(null);
+  });
+
   test('createBuilder needs a document', () => {
     assert.throws(() => createBuilder(null), /document/);
   });
 });
 
 describe('ytm ui: styles', () => {
-  test('uses the §7 tokens and no pink/magenta', () => {
+  test('uses the SONARA web tokens (same names and values as web/styles/tokens.css) and no pink/magenta', () => {
     const c = css();
-    for (const v of [TOKENS.bg, TOKENS.surface, TOKENS.surface2, TOKENS.border, TOKENS.text, TOKENS.muted, TOKENS.accent, '#a855f7', '#6d28d9']) {
-      assert.ok(c.includes(v), v);
+    const web = readFileSync(new URL('../web/styles/tokens.css', import.meta.url), 'utf8');
+    const webTokens = new Map();
+    // The first definition is the :root one (later ones are media-query overrides such as prefers-contrast).
+    for (const m of web.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)) if (!webTokens.has(m[1])) webTokens.set(m[1], m[2].trim());
+    for (const [name, value] of Object.entries(TOKENS)) {
+      assert.equal(webTokens.get(name), value, `--${name} matches the web token`);
+      assert.ok(c.includes(`--${name}: ${value};`), `--${name} is defined in the panel CSS`);
     }
-    assert.ok(!/#ff4fd8|#ff00ff|magenta|hotpink|deeppink/i.test(c));
+    for (const name of ['bg-0', 'bg-1', 'bg-2', 'text-1', 'text-2', 'text-3', 'violet-500', 'violet-600', 'violet-700']) assert.ok(name in TOKENS, name);
+    assert.ok(!/#ff4fd8|#ff00ff|#ec4899|#db2777|#f472b6|magenta|hotpink|deeppink|fuchsia/i.test(c));
+    assert.ok(!/backdrop-filter/.test(c), 'no glass');
+    assert.ok(!/transition:[^;]*all/.test(c), 'transitions name their properties');
+    assert.ok(!/\d(\.\d+)?rem/.test(c), 'px only: the host page sets its own root font size');
+    // Every var() used is defined in the panel CSS (or set at runtime).
+    const defined = new Set([...c.matchAll(/--([a-z0-9-]+):/g)].map((m) => m[1]));
+    defined.add('fill'); // set at runtime by syncRange() in h.js
+    defined.add('mood'); // set per mood tile in mixTab.js
+    for (const m of c.matchAll(/var\(--([a-z0-9-]+)/g)) assert.ok(defined.has(m[1]), `--${m[1]} is defined`);
+    assert.ok(c.includes(':focus-visible'));
     assert.ok(c.includes('2147483000'));
     assert.ok(c.includes('prefers-reduced-motion'));
   });
@@ -341,7 +368,7 @@ describe('ytm ui: mix tab', () => {
     const tiles = [...ui.parts.mix.tiles.values()];
     assert.equal(tiles.length, MOODS.length);
     assert.equal(tiles.length, 16);
-    for (const t of tiles) assert.match(t.style.getPropertyValue('background'), /linear-gradient/);
+    for (const t of tiles) assert.match(t.style.getPropertyValue('--mood'), /^#[0-9a-f]{6}$/, 'each tile carries its mood tint');
     ui.parts.mix.tiles.get('house').click();
     assert.deepEqual(calls.at(-1), ['setMood', { mood: 'house' }]);
     ui.update(baseState({ settings: { ...baseState().settings, mood: 'house' } }));
@@ -371,6 +398,7 @@ describe('ytm ui: mix tab', () => {
     const m = ui.parts.mix;
     ui.update(baseState());
     assert.equal(m.startBtn.textContent, 'Start mix');
+    assert.equal(m.startBtn.classList.contains('big'), true, 'Start is the hero button');
     assert.equal(m.pauseBtn.disabled, true);
     assert.equal(m.skipBtn.disabled, true);
     m.startBtn.click();
@@ -381,6 +409,8 @@ describe('ytm ui: mix tab', () => {
     const track = { title: 'Strobe', artist: 'deadmau5', artwork: 'https://i.ytimg.com/x.jpg', bpm: 128, key: '8A', energy: 0.7, position: 65, duration: 600 };
     ui.update(baseState({ running: true, track, energy: 0.7, liked: true }));
     assert.equal(m.startBtn.textContent, 'Stop');
+    assert.equal(m.startBtn.classList.contains('big'), false, 'Stop is a normal button while running');
+    assert.equal(m.ytmLike.getAttribute('role'), 'switch');
     assert.equal(m.skipBtn.disabled, false);
     assert.equal(m.likeBtn.textContent, 'Liked');
     assert.equal(m.likeBtn.getAttribute('aria-pressed'), 'true');

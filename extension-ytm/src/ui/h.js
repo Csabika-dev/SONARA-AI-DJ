@@ -112,3 +112,15 @@ export function setProp(el, name, value) {
 export function clear(el) {
   while (el && el.firstChild) el.removeChild(el.firstChild);
 }
+
+/** Keep a range input's filled track (CSS `--fill`, 0-100 %) in step with its value. Writes only when it changed. */
+export function syncRange(input) {
+  if (!input?.style?.setProperty) return;
+  const min = Number(input.min) || 0;
+  const max = Number(input.max);
+  const v = Number(input.value);
+  const span = Number.isFinite(max) && max > min ? max - min : 100;
+  const pct = Number.isFinite(v) ? Math.max(0, Math.min(100, ((v - min) / span) * 100)) : 0;
+  const text = `${Math.round(pct * 10) / 10}%`;
+  if (input.style.getPropertyValue?.('--fill') !== text) input.style.setProperty('--fill', text);
+}

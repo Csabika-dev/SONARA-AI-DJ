@@ -107,13 +107,13 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
   }
 
   // --- Mode
-  const stickBtn = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'stick' }) }, tr('music.stick'));
-  const similarBtn = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'similar' }) }, tr('music.similar'));
+  const stickBtn = h('button', { class: 'seg', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'stick' }) }, tr('music.stick'));
+  const similarBtn = h('button', { class: 'seg', type: 'button', 'aria-pressed': 'false', onClick: () => send({ mode: 'similar' }) }, tr('music.similar'));
   const modeHint = h('div', { class: 'hint' }, '');
 
-  const summary = h('div', { class: 'card' }, '');
+  const summary = h('div', { class: 'card summary' }, '');
   const resetBtn = h('button', {
-    class: 'btn', type: 'button',
+    class: 'btn sm danger', type: 'button',
     onClick: () => {
       const now = Date.now();
       if (now - resetArmed < 5000) {
@@ -127,7 +127,7 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     },
   }, t('music.reset'));
 
-  const learnedLine = h('div', { class: 'muted' }, '');
+  const learnedLine = h('div', { class: 'learned' }, '');
   const bannedHint = h('div', { class: 'hint' }, t('music.neverEmpty'));
   const bannedBox = h('div', { class: 'banned', role: 'list', 'aria-label': tr('music.neverAria') });
   let bannedKey = '';
@@ -136,7 +136,7 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
     for (const item of list) {
       bannedBox.appendChild(h('div', { class: 'row banned-item', role: 'listitem' },
         h('div', { class: 'grow' }, h('div', { class: 't' }, item.title), item.artist ? h('div', { class: 'muted' }, item.artist) : null),
-        h('button', { class: 'btn', type: 'button', 'aria-label': t('music.playAgainAria', { title: item.title }), onClick: () => dispatch('unban', { id: item.id }) }, t('music.playAgain'))));
+        h('button', { class: 'btn sm', type: 'button', 'aria-label': t('music.playAgainAria', { title: item.title }), onClick: () => dispatch('unban', { id: item.id }) }, t('music.playAgain'))));
     }
     setText(bannedHint, list.length ? t('music.neverHint') : t('music.neverEmpty'));
   }
@@ -145,7 +145,7 @@ export function createMusicTab(b, { dispatch, parseSourceUrl, isFocused = () => 
   const el = h('div', { class: 'view', dataset: { view: 'music' }, hidden: true },
     h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.playFrom')),
       h('div', { class: 'sources', role: 'radiogroup', 'aria-label': tr('music.sourceAria') }, Object.values(cards).map((c) => c.el))),
-    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.how')), h('div', { class: 'seg' }, stickBtn, similarBtn), modeHint),
+    h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.how')), h('div', { class: 'segmented', role: 'group', 'aria-label': tr('music.how') }, stickBtn, similarBtn), modeHint),
     h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.yourSource')), summary),
     h('div', { class: 'section' }, h('div', { class: 'label' }, tr('music.learned')),
       learnedLine,

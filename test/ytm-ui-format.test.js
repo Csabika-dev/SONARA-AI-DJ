@@ -109,6 +109,9 @@ describe('ytm format: mood tints stay dark and purple-leaning', () => {
       assert.ok(b >= r && b >= g, `${m.id} bg not purple-leaning: ${bg}`);
       const [er, , eb] = rgb(edge);
       assert.ok(eb >= er, `${m.id} edge not purple-leaning: ${edge}`);
+      const { accent } = moodTint(m.color);
+      const [ar, ag, ab] = rgb(accent);
+      assert.ok(ab >= ar && ab >= ag, `${m.id} accent not purple-leaning: ${accent}`);
     }
   });
   test('invalid colours fall back to the accent', () => {

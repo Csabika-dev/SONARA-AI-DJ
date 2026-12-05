@@ -608,25 +608,35 @@ the previous one played ≥ 80 %).
 - Everything is in a **closed shadow root** on a host `<div id="sonara-ytm-root">` appended to `document.documentElement`
   (outside YT Music's app tree). It is built only with `h(tag, props, ...children)` (`createElement`, `textContent`,
   `setAttribute`, listeners), never `innerHTML`. CSS is a `<style>` with `textContent`.
-- Tokens: background `#000000`, surfaces `#0b0b10` / `#12121a`, borders `#1f1f2b`, text `#f5f3ff`, muted `#a1a1b5`,
-  accents `#c4b5fd #a78bfa #8b5cf6 #7c3aed #6d28d9`, gradient `linear-gradient(135deg, #a855f7, #6d28d9)`,
-  glow `0 0 40px rgba(139, 92, 246, .35)`. No pink or magenta. The "SONARA" wordmark is in wide-tracked caps.
-  Mood tiles keep a dark, purple-leaning tint of their mood colour.
+- Tokens: the SONARA web design system (`web/styles/tokens.css`, `docs/DESIGN.md`). `src/ui/styles.js` repeats the raw
+  colour tokens with the same names and values (`--bg-0` … `--bg-4`, `--text-1` … `--text-4`, the violet ramp, `--next`,
+  state colours; a test checks they match the web file) and the semantic, type, spacing, radius, light and motion tokens
+  in **px**, because YouTube Music sets its own root font size. One violet accent; no pink, magenta or glass. Selected
+  states are violet (`aria-pressed` / `aria-selected` / `.selected`), never white. Buttons: `.btn` (secondary),
+  `.btn.primary` (one per area), `.btn.ghost`, `.btn.danger` (ghost style, red text), `.btn.sm`, `.btn.big` (Start mix only; while a mix runs the
+  same button is a normal-height Stop); one-of-few choices use
+  `.segmented` > `.seg[aria-pressed]`; every checkbox is drawn as a switch (`role="switch"`, label left, switch right); range inputs show their fill through `--fill`
+  (`syncRange()` in `h.js`). The "SONARA" wordmark is in wide-tracked caps. Mood tiles are neutral (`--bg-2`) with
+  only a faint corner wash of their mood colour (`--mood`, from `moodTint` in `format.js`, on the indigo-violet arc,
+  the same idea as the web app's), so the violet border and wash mark the one selected tile. Keyboard focus on violet
+  selectable controls (mood tiles, `.seg`, source radios) is a light ring, so focus never looks selected. Live regions
+  (`role="status"`) stay rendered while empty so later text is announced.
 - **Launcher:** a 52 px round gradient button with a waveform glyph, bottom-right, 96 px above the bottom (clear of the
   YT Music player bar), with a glow and a pulsing ring while mixing. The toolbar icon also toggles the panel.
-- **Panel:** 440 px wide, right side, full height minus the player bar, `z-index 2147483000`. Header: wordmark,
-  status dot, close. Tabs: **Mix · Music · Sound**. A status line at the bottom (plain words: "Analysing next track
+- **Panel:** 440 px wide, right side, full height minus the player bar, `z-index 2147483000`. Header: logo ring and
+  wordmark, an "AI DJ" badge, then (pushed right) the status dot and the close button. Tabs: **Mix · Music · Sound**. A status line at the bottom (plain words: "Analysing next track
   (62 %)", "Sign in to YouTube Music to use your playlists", errors).
 - **Deck dock** (always visible while running, inside the panel, or as a floating mini dock when the panel is closed):
   two 208×208 deck iframes side by side, each with a caption (A/B, LIVE or NEXT or "Analysing ×2", title, BPM, key,
   tempo % such as "+2.4 %").
 - **Mix tab:** a mood grid (16 tiles from `MOODS`, the custom tile opens "Describe a vibe" text input), a big
-  Start/Stop, Pause, now-playing (artwork, title, artist, energy bar, elapsed/duration), a two-deck row (BPM, key,
-  tempo %), "Up next" with the transition sentence from `describeTransition` plus the countdown ("Smooth blend into
+  Start mix (a normal-height Stop while running), a **Now playing** card (artwork, title, artist, progress,
+  elapsed/duration, energy bar, and the Pause / Skip transport; violet accent surface only while a mix runs, bars hidden
+  when idle), a separate **Up next** card with the transition sentence from `describeTransition` plus the countdown ("Smooth blend into
   Strobe in 0:42") and **Listening ahead** (`AppState.ahead`: `{ phase: 'idle'|'choosing'|'listening'|'analysing'|'ready'|'estimated'|'live',
   fraction?, title?, bpm?, key? }` → "Listening ahead to "Opus" · 42 %", "Ready: 126 BPM · 8A", "Estimated: ~126 BPM · 8A"),
-  Pause / Skip, **Your taste** (Like / Dislike / Never play, Undo after a ban, the opt-in "Also like it on YouTube
-  Music" toggle, panel-focused keys L / D / X / N), an intensity slider (Chill ↔ Peak), *Save this set*, and the
+  **Your taste** (Like / Dislike / Never play, Undo after a ban, the opt-in "Also like it on YouTube
+  Music" toggle, panel-focused keys L / D / X / N), a two-deck row (BPM, key, tempo %), an intensity slider (Chill ↔ Peak), *Save this set*, and the
   *AI planner* as a collapsible block with its status in the heading. The Music tab lists what SONARA learned and
   the *Never play* list with *Play again*. `AppState.taste` = `{ likeOnYtm, lastBanned, banned: [{ id, title, artist, at }],
   counts: { liked, disliked, banned } }`. The controller also drops excluded tracks from `catalog.discover` results.

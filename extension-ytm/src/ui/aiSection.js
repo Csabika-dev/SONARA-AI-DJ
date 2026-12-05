@@ -161,7 +161,7 @@ export function createAiSection(b, { dispatch }) {
   const hint = h('div', { class: 'hint' }, '');
   const local = h('div', { class: 'ai-local' }, setup, lines.ollama, lines.lmstudio, modelRow, hint);
   const el = h('div', { class: 'section card ai' },
-    h('div', { class: 'row' }, h('div', { class: 'label grow' }, tr('ai.title')), h('span', { class: 'muted ai-free' }, tr('ai.free'))),
+    h('div', { class: 'ai-free' }, tr('ai.free')),
     provider, local);
 
   let modelKey = '';
