@@ -152,25 +152,24 @@ dictionary. `test/ytm-i18n.test.js` fails on a missing Hungarian key or a placeh
 "Describe a vibe" can be planned by an AI model that runs on your own computer. It is free (no API key, no account),
 private (nothing leaves your PC) and optional: without it, SONARA uses its built-in planner, exactly as before.
 
-1. Install a local model server:
-   - **Ollama** ([ollama.com](https://ollama.com)), then in a terminal: `ollama pull qwen3:8b` (any 7-14B instruct
-     model works, e.g. `llama3.1:8b`, `gemma3:12b`, `mistral`). Ollama serves on port 11434 by itself.
-   - or **LM Studio**: download a model, then *Developer* → *Start server* (port 1234).
-2. **Let Ollama accept the extension.** Ollama only answers browser extensions that are listed in `OLLAMA_ORIGINS`
-   (its built-in list has no `chrome-extension://` or `moz-extension://` entry, so without this you get "blocked the
-   extension (403)"). Set the environment variable once, then quit and restart Ollama:
-   - Windows: *Settings → System → About → Advanced system settings → Environment Variables → New* (user variable)
-     `OLLAMA_ORIGINS` = `chrome-extension://*,moz-extension://*`, then quit Ollama from the tray and start it again.
-   - macOS: `launchctl setenv OLLAMA_ORIGINS "chrome-extension://*,moz-extension://*"`, then restart Ollama.
-   - Linux (systemd): `sudo systemctl edit ollama`, add `Environment="OLLAMA_ORIGINS=chrome-extension://*,moz-extension://*"`
-     under `[Service]`, then `sudo systemctl restart ollama`.
+**One button.** In the SONARA panel (**Mix** tab, open *AI planner* at the bottom) press **Use free AI**:
 
-   LM Studio needs nothing extra.
-3. In the SONARA panel (**Mix** tab, open *AI planner* at the bottom) press **Allow local AI**. The welcome page opens at *Free local AI*;
-   press **Allow local AI** there and accept. This grants the optional permission for `http://127.0.0.1` and
-   `http://localhost` only (Chrome and Firefox both ask at that moment, never at install).
-4. Back in the panel, press **Detect**: you should see e.g. "Ollama: running, qwen3:8b (8.2B)". Pick a model (or leave
-   *Automatic*) and press **Test**: "Planned "…" in 8.4 s with qwen3:8b (Ollama)".
+1. The first time, a SONARA tab opens at *Free AI*: press **Allow free AI** and accept the browser prompt. This grants
+   the optional permission for `http://127.0.0.1` and `http://localhost` only (Chrome and Firefox both ask at that
+   moment, never at install). The tab takes you back to YouTube Music by itself.
+2. SONARA looks for Ollama (or LM Studio's local server) on this computer. If a model is there, it is selected and a
+   quick test plans one set: "Planned "…" in 8.4 s with qwen3:8b (Ollama)". Done.
+3. If the free AI is not installed yet (or Ollama has no model, or blocks the extension with 403), the panel says so
+   in one sentence: one click in the **SONARA desktop app** (*Settings → Set up free AI*) installs Ollama and a model
+   and lets the extension in. The panel links to the app when it runs on this computer (`http://localhost:4870`),
+   otherwise to the docs, and checks again every few seconds while it is open: when the model is ready it switches
+   it on and tests it by itself.
+
+Without the desktop app you can also do it by hand: install [Ollama](https://ollama.com), run
+`ollama pull qwen3:8b` (any 7-14B instruct model works), and set the environment variable
+`OLLAMA_ORIGINS=chrome-extension://*,moz-extension://*` (Ollama's built-in list has no extension origins, so without it
+Ollama answers "blocked the extension (403)"), then restart Ollama. LM Studio (*Developer → Start server*, port 1234)
+needs nothing extra.
 
 **AI planner** choices: *Auto* (default) uses local AI when you describe a vibe in words and keeps the mood presets
 instant; *Local AI* also plans the presets with the model; *Built-in* never asks a model. If the model is not running,
@@ -191,8 +190,8 @@ your normal subscription, see the main README, "Control SONARA from Claude".
 | Clicking the toolbar icon reloads the YouTube Music tab | Happens once after installing or reloading the extension, so the page gets the SONARA scripts. |
 | Firefox: nothing happens on music.youtube.com, or "Deck A did not start" | SONARA is missing site access. Click the SONARA toolbar icon to open the welcome page and press **Grant access** (it asks for music.youtube.com, www.youtube.com and www.youtube-nocookie.com), or allow all three in `about:addons` → SONARA → **Permissions**. *Always allow on music.youtube.com* alone is not enough. |
 | Effects and EQ are disabled with a note | The browser didn't let SONARA process the deck audio ("no-FX mode"). Mixing still works with crossfades. Reload the page to try again. |
-| AI planner: "Ollama blocked the extension (403)" | Set `OLLAMA_ORIGINS` to `chrome-extension://*,moz-extension://*` and restart Ollama (see *Free local AI*). |
-| AI planner: "No local AI found" | Start Ollama (or LM Studio's server), make sure a model is downloaded (`ollama list`), press **Detect**. |
+| AI planner: "Ollama is running but blocks the extension" | Set `OLLAMA_ORIGINS` to `chrome-extension://*,moz-extension://*` and restart Ollama (quit it from the tray, start it again; see *Free local AI*). Or quit Ollama and press *Settings → Set up free AI* in the SONARA desktop app, which starts Ollama with that setting. The panel picks it up by itself. |
+| AI planner: "The free AI is not set up on this computer yet" | In the SONARA desktop app press *Settings → Set up free AI* (one click installs everything), then keep the panel open: it switches the AI on by itself. |
 | AI planner: "took too long" | The first request loads the model from disk. Press **Test** again; a smaller model (7-8B) is faster. |
 | Mixes sometimes start a bar late in a background tab | Browsers slow down background tabs. SONARA keeps time from the audio itself, and if a transition starts late it moves to the next bar line. Keeping the tab visible gives the tightest mixes. |
 

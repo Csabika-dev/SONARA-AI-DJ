@@ -397,6 +397,25 @@ kbd { font-family: var(--mono); font-size: .78rem; padding: .05rem .35rem; borde
 .ai-test:not(:empty) { margin-top: .5rem; color: var(--accent-light); }
 .ai-help p { margin: 0 0 .3rem; }
 .ai-help .steps { margin: 0; }
+/* "Set up free AI": one button, one bar (Settings and the welcome guide) */
+.free-ai { margin: .2rem 0 .8rem; }
+.free-ai-lead { margin: 0 0 .5rem; }
+.free-ai-btn { border: 0; border-radius: 999px; padding: .55rem 1.2rem; font-weight: 600; color: #fff; background: var(--accent); box-shadow: 0 0 0 1px rgba(255, 255, 255, .08) inset; transition: filter .2s; }
+.free-ai-btn:hover:not(:disabled) { filter: brightness(1.12); }
+.free-ai-btn:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+.free-ai-progress { margin-top: .7rem; height: 6px; }
+.free-ai-stage:not(:empty) { margin-top: .4rem; font-variant-numeric: tabular-nums; }
+.free-ai-result { margin: .4rem 0 0; font-size: .9rem; color: var(--text-dim); }
+.free-ai-result:empty { display: none; }
+.free-ai-result.is-ok { color: var(--accent-light); font-weight: 600; }
+.free-ai-result.is-error { color: #ffb3b5; }
+.free-ai-result.is-manual { color: var(--text); }
+.free-ai-manual { margin: .3rem 0 0; font-size: .88rem; }
+.free-ai-manual code { user-select: all; }
+.ai-advanced { margin: .2rem 0 .6rem; }
+.ai-advanced > summary { cursor: pointer; color: var(--text-dim); font-size: .88rem; }
+.ai-advanced > summary:hover { color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .free-ai-btn { transition: none; } }
 .settings code { font-family: var(--mono); font-size: .85em; padding: .05rem .3rem; border-radius: 6px; background: rgba(139, 92, 246, .16); color: var(--accent-light); }
 .setting-value { margin: 0 0 .35rem; color: var(--text-dim); }
 .settings .hint { display: block; margin: 0 0 .2rem; }

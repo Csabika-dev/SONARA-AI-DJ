@@ -102,7 +102,7 @@ function createUpgradeHandler({ auth, hub, sockets }) {
 
 /**
  * Creates and starts the server.
- * → { port, url, auth, hub, library, planner, youtube, httpServer, ready, close() }
+ * → { port, url, auth, hub, library, planner, youtube, httpServer, ready, aiAutostarted, close() }
  * `ready` resolves when the first library scan has finished.
  */
 export async function createServer({
@@ -117,6 +117,8 @@ export async function createServer({
   youtubeApiKey = process.env.YOUTUBE_API_KEY || null,
   rootDir = ROOT_DIR,
   log = consoleLog,
+  ollamaOptions = {}, // fakes for the one-click Ollama helpers (tests)
+  aiAutostart = false, // `npm start` passes true: start an installed Ollama when the saved AI setting uses it
 } = {}) {
   await mkdir(dataDir, { recursive: true });
   const config = await readConfig(dataDir);
@@ -154,6 +156,7 @@ export async function createServer({
     log,
     taste: createTasteFile({ dataDir, log }), // data/taste.json (Like / Dislike / Ban, host only)
     saveConfig: async (patch) => writeConfig(dataDir, { ...(await readConfig(dataDir)), ...patch }),
+    ollamaOptions,
   });
 
   const httpServer = http.createServer(async (req, res) => {
@@ -182,6 +185,10 @@ export async function createServer({
   });
   const actualPort = httpServer.address().port;
   const ready = library.scan().catch((err) => log('error', `Library scan failed: ${err.message}`));
+  // After a reboot the free AI just works: start the installed Ollama in the background (never downloads).
+  const aiAutostarted = aiAutostart && handleApi.autostartAi
+    ? handleApi.autostartAi().catch((err) => { log('warn', `Could not start Ollama: ${err.message}`); return { ok: false }; })
+    : Promise.resolve({ ok: false, skipped: 'off' });
 
   return {
     port: actualPort,
@@ -193,6 +200,7 @@ export async function createServer({
     youtube,
     httpServer,
     ready,
+    aiAutostarted,
     async close() {
       hub.closeAll();
       for (const socket of upgradedSockets) socket.destroy();
@@ -205,7 +213,7 @@ export async function createServer({
 }
 
 async function main() {
-  const app = await createServer();
+  const app = await createServer({ aiAutostart: true });
   const lines = [
     '',
     '  SONARA is running',

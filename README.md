@@ -66,13 +66,30 @@ phase, search queries). **Settings → AI planner** chooses who does that:
 Whatever goes wrong (no model running, a slow or confused model, no credentials), SONARA quietly falls back to the
 built-in parser, so the music always starts.
 
-**Free local AI in a few clicks**
+**Free local AI in one click**
 
-Install [Ollama](https://ollama.com/download) (free), then open **Settings → AI planner** in SONARA and press
-**Refresh**. If Ollama is installed but not running, press **Start Ollama** (SONARA starts `ollama serve` on this
-computer only, `127.0.0.1`). If it has no model yet, press **Download recommended model (qwen2.5:3b, 1.9 GB)**:
-a progress bar shows the download, which you can cancel (pressing it again resumes). When it is done SONARA selects
-the model and runs a **Test**. Nothing is started or downloaded until you press the button.
+Open **Settings → AI planner** in SONARA (or the welcome guide's AI step) and press **Set up free AI**. One progress
+bar walks through the steps in plain words:
+
+1. Windows, if Ollama is missing: SONARA downloads the official installer (`https://ollama.com/download/OllamaSetup.exe`),
+   checks its Authenticode signature (it must be valid and signed by Ollama), and installs it silently for your Windows
+   user (no admin rights). If the check or the install fails, SONARA doesn't run it and links to ollama.com/download
+   instead. On macOS, install Ollama from ollama.com/download first. On Linux, run
+   `curl -fsSL https://ollama.com/install.sh | sh` first. SONARA never runs that command for you.
+2. SONARA starts Ollama on this computer only (`127.0.0.1`). It also allows the SONARA browser extension's origins, so
+   the extension can use the same model. On Windows it saves that for your user (`OLLAMA_ORIGINS`), so it still
+   works after a restart. If Ollama was already running without them, SONARA restarts it once. If the extension
+   says Ollama blocks it, press **Set up free AI** again: the button stays until that is fixed.
+3. If the recommended model (`qwen2.5:3b`, about 2 GB) is missing, SONARA downloads it. If you already have another
+   chat model, SONARA uses that one instead.
+4. SONARA selects it (**Local AI**, Ollama, that model), saves the setting, runs **Test** and shows
+   **Free AI is ready ✓**.
+
+You can cancel at any time. Pressing the button again continues where it stopped, and a partly downloaded installer or
+model is resumed. The server runs the setup, so closing or reloading the page doesn't stop it, and the page picks the
+progress up again. After a reboot, SONARA starts the installed Ollama when SONARA itself starts, but only when the saved
+setting uses Ollama. It never downloads anything by itself. The separate **Start Ollama** / **Download recommended
+model** buttons and the model list are under **Advanced**.
 
 **Free local AI by hand**
 

@@ -285,13 +285,14 @@ describe('welcome page: Local AI section', () => {
     }
     return doc;
   }
+  const NO_APP = async () => ({ running: false }); // never the real network in tests
   const STATUS = { ollama: { running: true, models: [{ id: 'qwen3:8b', label: 'qwen3:8b (8.2B)' }] }, lmstudio: { running: false, error: 'not running' } };
 
   test('not granted: button enabled, no probe; Allow requests exactly the loopback origins, then probes', async () => {
     const api = createFakeExt();
     let probes = 0;
     const doc = page();
-    const w = initLocalAi({ doc, api, detect: async () => { probes++; return STATUS; } });
+    const w = initLocalAi({ probeApp: NO_APP, doc, api, detect: async () => { probes++; return STATUS; } });
     await w.ready;
     assert.equal(w.state(), 'missing');
     assert.equal(doc.getElementById('grant-ai').disabled, false);
@@ -307,17 +308,17 @@ describe('welcome page: Local AI section', () => {
 
   test('denied and failing requests show plain text; 403 shows the OLLAMA_ORIGINS note', async () => {
     const denied = createFakeExt({ grantOnRequest: false });
-    const w = initLocalAi({ doc: page(), api: denied, detect: async () => STATUS });
+    const w = initLocalAi({ probeApp: NO_APP, doc: page(), api: denied, detect: async () => STATUS });
     await w.ready;
     assert.equal(await w.grant(), 'denied');
     const failing = createFakeExt({ grantOnRequest: new Error('no gesture') });
-    const w2 = initLocalAi({ doc: page(), api: failing, detect: async () => STATUS });
+    const w2 = initLocalAi({ probeApp: NO_APP, doc: page(), api: failing, detect: async () => STATUS });
     await w2.ready;
     assert.equal(await w2.grant(), 'error');
 
     const api = grantedExt();
     const doc = page();
-    const w3 = initLocalAi({ doc, api, detect: async () => ({ ollama: { running: false, error: 'forbidden (403)' }, lmstudio: { running: false } }) });
+    const w3 = initLocalAi({ probeApp: NO_APP, doc, api, detect: async () => ({ ollama: { running: false, error: 'forbidden (403)' }, lmstudio: { running: false } }) });
     await w3.ready;
     assert.equal(w3.state(), 'granted');
     assert.equal(doc.getElementById('ai-forbidden').hidden, false);

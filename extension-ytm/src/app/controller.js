@@ -15,6 +15,7 @@ import { clampSettings as clampSound, FX_NAMES } from '../../../src/audio/profil
 import { loadSettings, saveSettings, clampSource, clampAi, clampTasteOptions, sourceFromLink, TABS } from './settings.js';
 import { isExcluded, bannedList, tasteCounts } from '../taste/taste.js';
 import { createLocalPlanner } from '../ai/planner.js';
+import { AI_SETUP_POLL_MS, phaseAfterDetect, settingsForSelected, isWaiting } from '../ai/freeAi.js';
 import { tempoPct, pctText } from '../ui/format.js';
 import { t, t as tx, setLang, getLang, resolveLang, LANG_PREFS, errorText, moodLabel } from '../i18n/index.js';
 import { HOST_BLOCKED_STATUS } from '../performer/hostPlayer.js';
@@ -121,7 +122,13 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
   let offToggle = null;
   let aiPlanner = null;
   // Local AI view state (settings.ai holds the choices; this holds what was detected and tested).
-  let ai = { detecting: false, detectedAt: 0, permission: null, status: null, selected: null, error: null, testing: false, test: null, planning: null };
+  let ai = {
+    detecting: false, detectedAt: 0, permission: null, status: null, selected: null, error: null, testing: false, test: null, planning: null,
+    sonara: null, setup: null, // setup: "Use free AI" phase (ai/freeAi.js SETUP_PHASES) or null
+  };
+  let detectRun = null;   // the detection in flight
+  let setupTimer = null;  // re-checks while the free AI setup waits and the panel is open
+  let setupRun = null;    // the setup round in flight
   let disposed = false;
 
   // ---- engine (built on the first panel open or Start)
@@ -685,14 +692,27 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       provider: s.provider, backend: s.backend, model: s.model,
       detecting: ai.detecting, permission: ai.permission, status: ai.status, selected: ai.selected, error: ai.error,
       testing: ai.testing, test: ai.test, planning: Boolean(ai.planning), last: aiPlanner?.lastPlan ?? null,
+      sonara: ai.sonara, setup: ai.setup, openFailed: Boolean(ai.openFailed),
     };
   }
 
-  async function detectAi({ refresh = false } = {}) {
-    if (!aiPlanner || ai.detecting) return { ok: false, error: t('err.alreadyChecking') };
+  function detectAi(opts = {}) {
+    if (!aiPlanner || ai.detecting) return Promise.resolve({ ok: false, error: t('err.alreadyChecking') });
+    detectRun = runDetect(opts).finally(() => { detectRun = null; });
+    return detectRun.then((r) => (r.ok ? { ok: true } : { ok: false, error: r.error }));
+  }
+
+  /** One detection round; resolves to the planner's reply ({ ok, code, status, selected, sonara }). */
+  async function runDetect({ refresh = false } = {}) {
     ai = { ...ai, detecting: true, error: null };
     emitSoon();
-    const r = await aiPlanner.detect({ refresh });
+    let r;
+    try {
+      r = await aiPlanner.detect({ refresh });
+    } catch (e) {
+      r = { ok: false, code: 'error', error: uiErr(e) };
+    }
+    if (!r || typeof r !== 'object') r = { ok: false, code: 'error', error: t('ai.err.failed') };
     ai = {
       ...ai,
       detecting: false,
@@ -701,9 +721,68 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       status: r.ok ? r.status : r.code === 'no-permission' ? null : ai.status,
       selected: r.ok ? r.selected : null,
       error: r.ok ? null : r.error,
+      sonara: r.ok ? r.sonara ?? ai.sonara : ai.sonara,
     };
     emitSoon();
-    return r.ok ? { ok: true } : { ok: false, error: r.error };
+    return r;
+  }
+
+  // ------------------------------------------------------------------------------------------------------
+  // "Use free AI": permission → detect → select + quick test, or explain the desktop app's one-click setup and
+  // re-check every AI_SETUP_POLL_MS while the panel is open (ai/freeAi.js).
+
+  function setSetup(phase) {
+    ai = { ...ai, setup: phase };
+    emitSoon();
+  }
+
+  function stopSetupPoll() {
+    if (setupTimer !== null) { d.clearInterval(setupTimer); setupTimer = null; }
+  }
+
+  function startSetupPoll() {
+    if (setupTimer !== null || disposed) return;
+    setupTimer = d.setInterval(() => {
+      if (!panelOpen || !isWaiting(ai.setup)) { stopSetupPoll(); return; }
+      if (setupRun || ai.detecting || ai.testing) return;
+      setupRound({ askPermission: false }).catch(() => {});
+    }, AI_SETUP_POLL_MS);
+  }
+
+  /** One setup round. askPermission: open the extension page that asks for 127.0.0.1 (only on the click). */
+  function setupRound(opts) {
+    if (setupRun) return setupRun;
+    setupRun = runSetupRound(opts).finally(() => { setupRun = null; });
+    return setupRun;
+  }
+
+  async function runSetupRound({ askPermission }) {
+    if (detectRun) await detectRun.catch(() => {});
+    const r = await runDetect({ refresh: true });
+    if (disposed || !ai.setup) return ai.setup;
+    const phase = phaseAfterDetect(r);
+    if (phase !== 'testing') {
+      if (phase === 'permission' && askPermission) {
+        const o = await aiPlanner.openSetup().catch(() => null);
+        ai = { ...ai, openFailed: !o?.ok };
+      }
+      setSetup(phase);
+      if (panelOpen) startSetupPoll();
+      return phase;
+    }
+    // A chat model is there: switch the planner on with it and plan one test set.
+    stopSetupPoll();
+    const next = clampAi(settingsForSelected(settings.ai, ai.status));
+    if (JSON.stringify(next) !== JSON.stringify(settings.ai)) {
+      settings = { ...settings, ai: next };
+      saveNow();
+    }
+    setSetup('testing');
+    const res = await handlers.testAi({});
+    if (disposed || !ai.setup) return ai.setup;
+    const done = res?.test?.ok ? 'ready' : 'failed';
+    setSetup(done);
+    return done;
   }
 
   function getState() {
@@ -780,7 +859,13 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       try { ensureEngine(); } catch (e) { engineStatus = 'error'; setNotice(t('notice.decksSetup', { error: uiErr(e) }), 'error'); }
     }
     // Show what local AI is available (cheap: two 1.5 s loopback probes in the background, none without permission).
-    if (panelOpen && settings.ai.provider !== 'builtin' && !ai.detecting && d.now() - ai.detectedAt > AI_DETECT_STALE_MS) {
+    if (!panelOpen) {
+      stopSetupPoll();
+    } else if (isWaiting(ai.setup)) {
+      // The free AI setup was waiting (permission, install, 403): check again now and keep checking.
+      startSetupPoll();
+      if (!setupRun && !ai.detecting && !ai.testing) setupRound({ askPermission: false }).catch(() => {});
+    } else if (settings.ai.provider !== 'builtin' && !ai.detecting && d.now() - ai.detectedAt > AI_DETECT_STALE_MS) {
       detectAi({}).catch(() => {});
     }
   }
@@ -1039,6 +1124,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
       }
       settings = { ...settings, ai: next };
       saveNow();
+      if (next.provider === 'builtin' && ai.setup) { stopSetupPoll(); setSetup(null); }
       if (next.provider !== 'builtin' && !ai.detectedAt) detectAi({}).catch(() => {});
       return { ok: true };
     },
@@ -1061,6 +1147,25 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
         ai = { ...ai, testing: false };
         emitSoon();
       }
+    },
+
+    /**
+     * "Use free AI" (one button): asks for the 127.0.0.1 permission when needed (opens the extension page with
+     * "Allow free AI"), detects Ollama / LM Studio, selects the model and runs a quick test; otherwise explains the
+     * desktop app's one-click setup and re-checks every few seconds while the panel is open.
+     * → { ok: true, phase }
+     */
+    async useFreeAi() {
+      if (!aiPlanner) return { ok: false, error: t('ai.err.noReply') };
+      if (setupRun) return { ok: true, phase: ai.setup };
+      if (settings.ai.provider === 'builtin') {
+        settings = { ...settings, ai: clampAi({ ...settings.ai, provider: 'auto' }) };
+        saveNow();
+      }
+      ai = { ...ai, test: null, error: null, openFailed: false };
+      setSetup('checking');
+      const phase = await setupRound({ askPermission: true });
+      return { ok: true, phase };
     },
 
     /** Opens the extension page where the user allows SONARA to reach 127.0.0.1 / localhost. */
@@ -1232,6 +1337,7 @@ export function createApp({ win = globalThis.window, doc = globalThis.document, 
 
   function dispose() {
     disposed = true;
+    stopSetupPoll();
     teardownEngine();
     if (emitTimer !== null) d.clearTimeout(emitTimer);
     if (saveTimer !== null) saveNow();

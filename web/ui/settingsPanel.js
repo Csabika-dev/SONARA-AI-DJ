@@ -1,7 +1,8 @@
 // Settings dialog: music folder, library/analysis progress, AI planner (local model / Claude / built-in), phone pairing.
 // Text comes from web/i18n (settings.*, ai.*, phone.*). The site quotes the English labels "Audio output" and
-// "Show device names", and the Ollama box has "Start Ollama", "Download recommended model" and "Cancel download":
-// keep them in step when renaming (test/site-links.test.js, test/web-ollama-setup.test.js).
+// "Show device names", the AI block has "Set up free AI" and, under Advanced, the Ollama box with "Start Ollama",
+// "Download recommended model" and "Cancel download": keep them in step when renaming (test/site-links.test.js,
+// test/web-ollama-setup.test.js).
 
 import { h, setText, toast } from './dom.js';
 import { analysisStatus } from './format.js';
@@ -60,6 +61,8 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   const pullLine = h('p.hint', { role: 'status', 'aria-live': 'polite' });
   const ollamaBox = h('div.setup-ad.ai-ollama', { hidden: true },
     ollamaText, installSteps, h('div.button-row', {}, startOllamaBtn, downloadBtn, cancelPullBtn), pullProgress, pullLine);
+  // "Set up free AI" (docs/FREE-AI.md 2.7): the one button most people need; the controls above stay under Advanced.
+  const freeAi = createFreeAiSetup({ api: ollamaApi, onDone: freeAiDone });
   let ollamaInfo = null;
   let pullTimer = null;
   let awaitingTest = null; // model whose finished download should be tested (downloads started from this page)
@@ -70,6 +73,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     h('label.hint', { for: 'ai-model' }, L('ai.model')),
     h('div.inline-form', {}, modelSelect, refreshAiBtn, testAiBtn),
     testLine, ollamaBox, localHelp);
+  const advanced = h('details.ai-advanced', {}, h('summary', {}, L('ai.free.advanced')), localBox);
   let aiInfo = null;
 
   const code = h('p.pair-code', { 'aria-live': 'polite' }, '······');
@@ -89,7 +93,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
         h('div.inline-form', {}, outputSelect, namesBtn), outputNotice, outputLine),
       block(L('settings.ai'),
         h('label.hint', { for: 'ai-provider' }, L('settings.aiHint')),
-        providerSelect, activeLine, localBox, claudeLine, youtubeLine),
+        providerSelect, activeLine, ollamaApi ? freeAi.el : null, advanced, claudeLine, youtubeLine),
       block(L('settings.claudeApp'),
         h('p.hint', {}, L('settings.claudeApp1'), h('code', {}, 'npm run mcp'), L('settings.claudeApp2'))),
       block(L('settings.phone'),
@@ -101,7 +105,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
 
   el.addEventListener('click', (e) => { if (e.target === el) el.close(); }); // click on the backdrop closes
   let poll = null;
-  el.addEventListener('close', () => { clearInterval(poll); poll = null; stopPullPolling(); });
+  el.addEventListener('close', () => { clearInterval(poll); poll = null; stopPullPolling(); freeAi.stop(); });
   // Language switch while the dialog is open: re-render the lines built from state.
   let lastHealth = null;
   let lastHost = null;
@@ -190,7 +194,8 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   }
 
   async function refreshAi(force) {
-    if (!services.aiStatus) { providerSelect.disabled = true; localBox.hidden = true; return; }
+    if (!services.aiStatus) { providerSelect.disabled = true; localBox.hidden = true; advanced.hidden = true; return; }
+    if (!force) freeAi.attach(); // re-attach to a setup that runs on the server (page reloaded, Settings reopened)
     refreshAiBtn.disabled = true;
     try {
       aiInfo = await services.aiStatus(force);
@@ -200,6 +205,13 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
       setText(activeLine, t('ai.statusFailed', { error: lm(err.message) }));
     } finally { refreshAiBtn.disabled = false; }
     await refreshOllama(false);
+  }
+
+  /** A setup this page followed has ended: show the new AI status and the Test result it ran. */
+  async function freeAiDone(job) {
+    if (job.state === 'done') toast(t('ai.free.ready'));
+    if (job.test) setText(testLine, job.test.ok ? testSentence({ ok: true, provider: 'local', model: job.test.model, ms: job.test.ms, spec: { label: job.test.label || '' } }) : '');
+    await refreshAi(false);
   }
 
   // ---- one-click Ollama: each server action runs only from a button click below
@@ -215,6 +227,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   }
 
   function renderOllama() {
+    freeAi.setExtension(ollamaInfo);
     const provider = aiInfo?.settings?.provider ?? 'auto';
     const view = ollamaSetupView(ollamaInfo);
     ollamaBox.hidden = view.mode === 'hidden' || (provider !== 'auto' && provider !== 'local');
@@ -322,6 +335,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     setText(activeLine, aiSummary(status));
     const showLocal = settings.provider === 'auto' || settings.provider === 'local';
     localBox.hidden = !showLocal;
+    advanced.hidden = !showLocal;
     setText(ollamaLine, backendLine('Ollama', status.local.ollama));
     setText(lmstudioLine, backendLine('LM Studio', status.local.lmstudio));
     const options = modelOptions(status.local, settings.local);
@@ -335,6 +349,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     if (!localHelp.hidden && status.local.ollama.error === 'forbidden (403)') localHelp.hidden = true;
     renderClaude(status.claude);
     renderOllama();
+    freeAi.setReady(status.active === 'local' && Boolean(status.local.selected) && !/[-:]cloud$/i.test(status.local.selected.model || ''));
   }
 
   async function saveAi(patch, what) {
@@ -551,7 +566,186 @@ export function createOllamaClient(hostInfo, fetchImpl = (...a) => globalThis.fe
     pull: (model) => call('POST', '/api/ai/ollama/pull', model ? { model } : {}),
     pullState: () => call('GET', '/api/ai/ollama/pull'),
     cancelPull: () => call('POST', '/api/ai/ollama/pull/cancel', {}),
+    setup: () => call('POST', '/api/ai/setup', {}),
+    setupState: () => call('GET', '/api/ai/setup'),
+    cancelSetup: () => call('POST', '/api/ai/setup/cancel', {}),
   };
+}
+
+// ---- "Set up free AI": one button, one bar (docs/FREE-AI.md 2.7). The server owns the job; this only shows it.
+
+const SETUP_POLL_MS = 700;
+const SETUP_STAGES = ['check', 'download-ollama', 'verify', 'install', 'start', 'restart', 'download-model', 'select', 'test'];
+const SETUP_ERRORS = ['download', 'port-busy', 'timeout', 'spawn', 'not-installed', 'bad-url', 'pull', 'select', 'test', 'restart'];
+
+/** The plain-language line for the stage the job is in (with MB of GB while downloading). */
+export function setupStageText(job) {
+  if (!job || !SETUP_STAGES.includes(job.stage)) return t('ai.free.stage.check');
+  const sized = job.total > 0 && Number.isFinite(job.completed);
+  if (job.stage === 'download-ollama' && sized) return t('ai.free.stage.downloadOllamaSized', { done: formatBytes(job.completed), total: formatBytes(job.total) });
+  if (job.stage === 'download-model' && sized) {
+    return t('ai.free.stage.downloadModelSized', { model: job.model || t('ai.theModel'), done: formatBytes(job.completed), total: formatBytes(job.total) });
+  }
+  return t(`ai.free.stage.${job.stage}`, { model: job.model || t('ai.theModel') });
+}
+
+/**
+ * What the "Set up free AI" box shows for a job (GET /api/ai/setup `setup`). `ready`: the AI status already says a
+ * local model plans (then an idle job shows "ready" and no button). `extensionBlocked`: the running Ollama answers
+ * the browser extension with 403 (GET /api/ai/ollama `extensionAccess`); then "ready" keeps the button, which
+ * repairs it (Windows) — the extension's own hint sends people here. `platform`: the server's (for the wording).
+ * → { busy, button: 'hidden'|'start'|'continue', disabled, percent|null, stage, showCancel, result, kind: ''|'ok'|'error'|'manual', manual }
+ */
+export function freeAiView(job, { ready = false, extensionBlocked = false, platform = null } = {}) {
+  const view = { busy: false, button: 'start', disabled: false, percent: null, stage: '', showCancel: false, result: '', kind: '', manual: null };
+  const state = job?.state || 'idle';
+  const blockedText = () => (platform && platform !== 'win32' ? t('ai.free.extensionBlockedManual') : t('ai.free.extensionBlocked'));
+  if (state === 'running') {
+    return { ...view, busy: true, button: 'hidden', percent: Number.isFinite(job.percent) ? job.percent : 0, stage: setupStageText(job), showCancel: Boolean(job.cancellable) };
+  }
+  if (state === 'done') {
+    const tr = job.test;
+    const detail = tr?.ok && tr.label ? t('ai.free.readyDetail', { label: tr.label, secs: t('common.seconds', { n: (tr.ms / 1000).toFixed(1) }), model: tr.model || job.model }) : '';
+    const result = detail ? `${t('ai.free.ready')} ${detail}` : t('ai.free.ready');
+    // The page's newer look at Ollama wins over what the job saw when it ended (e.g. Ollama restarted since).
+    const blocked = extensionBlocked || (job.extension === 'blocked' && platform == null);
+    if (blocked) return { ...view, button: 'start', percent: 100, result: `${result} ${blockedText()}`, kind: 'manual' };
+    return { ...view, button: 'hidden', percent: 100, result, kind: 'ok' };
+  }
+  if (state === 'cancelled') return { ...view, button: 'continue', result: t('ai.free.cancelled') };
+  if (state === 'error') {
+    const code = job.error?.code;
+    const why = SETUP_ERRORS.includes(code) ? t(`ai.free.err.${code}`) : lm(job.error?.message || t('common.unknownError'));
+    const extra = code === 'test' || code === 'pull' || code === 'download' ? job.error?.message : '';
+    return { ...view, button: 'continue', result: t('ai.free.error', { error: extra ? `${why} (${lm(extra)})` : why }), kind: 'error' };
+  }
+  if (state === 'manual') {
+    const m = job.manual || {};
+    const reason = ['signature', 'install', 'admin'].includes(m.reason) ? m.reason : m.platform === 'linux' ? 'linux' : m.platform === 'darwin' ? 'mac' : 'install';
+    return {
+      ...view, button: 'continue', kind: 'manual', result: t(`ai.free.manual.${reason}`),
+      manual: { url: m.url || OLLAMA_DOWNLOAD_URL, command: typeof m.command === 'string' ? m.command : null },
+    };
+  }
+  if (ready && extensionBlocked) return { ...view, button: 'start', result: `${t('ai.free.ready')} ${blockedText()}`, kind: 'manual' };
+  if (ready) return { ...view, button: 'hidden', result: t('ai.free.ready'), kind: 'ok' };
+  return view;
+}
+
+/**
+ * The "Set up free AI" box (Settings → AI planner and the welcome guide). `api`: createOllamaClient(...).
+ * onDone(job) runs once when a job this box follows finishes (any end state).
+ * → { el, attach() (read the server's job, follow it if it runs), start(), cancel(), stop(), setReady(bool), get job }
+ */
+export function createFreeAiSetup({ api, onDone = () => {}, lead = true, pollMs = SETUP_POLL_MS } = {}) {
+  let job = null;
+  let ready = false;
+  let extension = { blocked: false, platform: null };
+  let timer = null;
+  let following = false;
+  const button = h('button.btn-primary.free-ai-btn', { type: 'button', onclick: () => start() }, t('ai.free.button'));
+  const cancelBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => cancel(), hidden: true }, L('ai.free.cancel'));
+  const bar = h('div.progress-fill');
+  const progress = h('div.progress.free-ai-progress', { role: 'progressbar', 'aria-label': L('ai.free.progress'), 'aria-valuemin': 0, 'aria-valuemax': 100, hidden: true }, bar);
+  const stageLine = h('p.hint.free-ai-stage', { role: 'status', 'aria-live': 'polite' });
+  const resultLine = h('p.free-ai-result', { role: 'status', 'aria-live': 'polite' });
+  const manualLink = h('a', { href: OLLAMA_DOWNLOAD_URL, target: '_blank', rel: 'noopener noreferrer' }, 'ollama.com/download');
+  const manualCode = h('code', {});
+  const manualBox = h('p.free-ai-manual', { hidden: true }, manualLink, ' ', manualCode);
+  const el = h('div.free-ai', {},
+    lead ? h('p.hint.free-ai-lead', {}, L('ai.free.lead')) : null,
+    h('div.button-row', {}, button, cancelBtn),
+    progress, stageLine, resultLine, manualBox);
+
+  function render() {
+    const v = freeAiView(job, { ready, extensionBlocked: extension.blocked, platform: extension.platform });
+    button.hidden = v.button === 'hidden';
+    setText(button, v.button === 'continue' ? t('ai.free.continue') : t('ai.free.button'));
+    cancelBtn.hidden = !v.showCancel;
+    progress.hidden = !v.busy;
+    const pct = v.percent ?? 0;
+    bar.style.transform = `scaleX(${pct / 100})`;
+    progress.setAttribute('aria-valuenow', String(Math.round(pct)));
+    setText(stageLine, v.busy ? `${v.stage} ${Math.floor(pct)}%` : '');
+    setText(resultLine, v.result);
+    resultLine.className = `free-ai-result${v.kind ? ` is-${v.kind}` : ''}`;
+    manualBox.hidden = !v.manual;
+    if (v.manual) {
+      manualLink.setAttribute('href', /^https:\/\//.test(v.manual.url) ? v.manual.url : OLLAMA_DOWNLOAD_URL);
+      setText(manualCode, v.manual.command || '');
+      manualCode.hidden = !v.manual.command;
+    }
+  }
+
+  function follow() {
+    following = true;
+    if (!timer) timer = setInterval(poll, pollMs);
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+  }
+
+  async function poll() {
+    let next;
+    try { next = (await api.setupState())?.setup; } catch { return; } // a missed poll is retried on the next tick
+    if (!next) return;
+    job = next;
+    render();
+    if (job.state === 'running') return;
+    stop();
+    if (following) {
+      following = false;
+      try { await onDone(job); } catch { /* the box already shows the result */ }
+    }
+  }
+
+  async function attach() {
+    if (!api?.setupState) return;
+    try { job = (await api.setupState())?.setup || null; } catch { job = null; }
+    render();
+    if (job?.state === 'running') follow();
+  }
+
+  async function start() {
+    if (!api?.setup) return;
+    button.disabled = true;
+    try {
+      job = (await api.setup())?.setup || job;
+      render();
+      follow();
+    } catch (err) {
+      job = { state: 'error', error: { code: 'request', message: err.message } };
+      render();
+    } finally { button.disabled = false; }
+  }
+
+  async function cancel() {
+    if (!api?.cancelSetup) return;
+    cancelBtn.disabled = true;
+    try {
+      const r = await api.cancelSetup();
+      if (r?.setup) { job = r.setup; render(); }
+    } catch (err) {
+      toast(t('ai.free.cancelFailed', { error: lm(err.message) }), { error: true });
+    } finally { cancelBtn.disabled = false; }
+  }
+
+  function setReady(on) {
+    ready = Boolean(on);
+    render();
+  }
+
+  /** From GET /api/ai/ollama: does the running Ollama block the browser extension (and on which platform)? */
+  function setExtension(info) {
+    extension = { blocked: info?.extensionAccess === 'blocked', platform: typeof info?.platform === 'string' ? info.platform : null };
+    render();
+  }
+
+  onLanguageChange(render);
+  render();
+  return { el, attach, start, cancel, stop, setReady, setExtension, get job() { return job; } };
 }
 
 /**

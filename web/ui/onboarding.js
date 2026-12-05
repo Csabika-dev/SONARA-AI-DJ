@@ -4,6 +4,7 @@
 
 import { h, setText, toast } from './dom.js';
 import { L, formatNumber, lm, t } from '../i18n/index.js';
+import { createFreeAiSetup, createOllamaClient } from './settingsPanel.js';
 
 export const WELCOME_KEY = 'sonara.welcome';
 
@@ -132,7 +133,8 @@ export function focusableIn(root) {
  *  { health() -> /api/health ({ musicDir?, tracks, scanning? }), hostInfo() -> { pairingCode, lanUrls },
  *    setMusicDir(path) -> Promise<{ musicDir, tracks }?> (POST /api/library/path, then a library reload),
  *    reloadLibrary()? -> Promise (after a scan the guide waited for), libraryProgress() -> { total, analysed }?,
- *    getSource() -> source id, setSource(id) -> Promise, openSettings(focusId)? opens Settings at a section }
+ *    getSource() -> source id, setSource(id) -> Promise, openSettings(focusId)? opens Settings at a section,
+ *    ollama? -> the "Set up free AI" client (default createOllamaClient(hostInfo)) }
  * Options for tests: pollMs (how often to re-check /api/health while the server scans), maxWaitMs, sleep(ms).
  * -> { el, open({ step }), close(), maybeShow(), setPairingCode(code), isOpen(), get step }
  */
@@ -179,6 +181,9 @@ export function createOnboarding({
 
   // ---- step 2: AI planner
   const aiSettingsBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => openSettings('ai-provider') }, L('onb.openAi'));
+  // The same one-click "Set up free AI" as in Settings (the server owns the job, so both show the same progress).
+  const freeAiApi = services.ollama || (services.hostInfo ? createOllamaClient(services.hostInfo) : null);
+  const freeAi = freeAiApi ? createFreeAiSetup({ api: freeAiApi, lead: false }) : null;
   const stepAi = h('section.onb-step', { 'aria-labelledby': 'onb-title-1' },
     h('h2#onb-title-1.onb-title', { tabindex: '-1' }, L(STEPS[1].key)),
     h('p.hint.onb-lead', {}, L('onb.aiLead')),
@@ -189,6 +194,7 @@ export function createOnboarding({
       h('li.onb-option', {},
         h('span.onb-option-title', {}, L('onb.localAi')),
         h('p', {}, L('onb.localAiText')),
+        freeAi ? freeAi.el : null,
         h('div.button-row.onb-actions', {}, aiSettingsBtn, link(LINKS.localAi, L('onb.howTo')))),
       h('li.onb-option', {},
         h('span.onb-option-title', {}, L('onb.claudeApp')),
@@ -253,6 +259,7 @@ export function createOnboarding({
     step = Math.max(0, Math.min(STEPS.length - 1, i));
     render();
     if (STEPS[step].id === 'phone') loadPairing();
+    if (STEPS[step].id === 'ai') freeAi?.attach();
     stepEls[step].querySelector('.onb-title')?.focus();
   }
 
@@ -392,7 +399,7 @@ export function createOnboarding({
     loadPairing();
   }
 
-  function close() { if (el.open) el.close?.(); }
+  function close() { freeAi?.stop(); if (el.open) el.close?.(); }
 
   /** Skip, Escape, × and "Start mixing" all mark the guide as seen; Settings can reopen it. */
   function finish(how) {

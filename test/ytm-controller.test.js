@@ -5,6 +5,7 @@ import { SETTINGS_KEY } from '../extension-ytm/src/app/settings.js';
 import { getLang, setLang, localizeStatus } from '../extension-ytm/src/i18n/index.js';
 import { createTasteStore } from '../extension-ytm/src/taste/taste.js';
 import { STORAGE_KEY as SESSION_KEY } from '../src/engine/session.js';
+import { AI_SETUP_POLL_MS } from '../extension-ytm/src/ai/freeAi.js';
 
 // ---------------------------------------------------------------------------------------------------------
 // Fakes for every injected factory (B1/B2 interfaces from DESIGN.md §5–§7)
@@ -907,12 +908,154 @@ describe('ytm controller: local AI planner', () => {
     await env.app.dispatch('detectAi', {});
     assert.deepEqual(storage.llmCalls.at(-1), { op: 'detect', refresh: true });
     assert.equal(env.state().ai.permission, false);
-    assert.match(env.state().ai.error, /Allow local AI/);
+    assert.match(env.state().ai.error, /Use free AI/);
 
     await env.app.dispatch('openAiSetup', {});
     assert.deepEqual(storage.llmCalls.at(-1), { op: 'open-setup' });
     storage.replies['open-setup'] = { ok: false, code: 'no-background' };
     assert.equal((await env.app.dispatch('openAiSetup', {})).ok, false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// "Use free AI": one button → permission → detect → select + test, or the desktop app's one-click setup + re-checks
+
+describe('ytm controller: Use free AI', () => {
+  const NONE = { ollama: { running: false, url: 'http://127.0.0.1:11434', models: [], error: 'not running' }, lmstudio: { running: false, url: 'http://127.0.0.1:1234', models: [], error: 'not running' } };
+  const BLOCKED = { ollama: { running: false, url: 'http://127.0.0.1:11434', models: [], error: 'forbidden (403)' }, lmstudio: NONE.lmstudio };
+  const detects = (storage) => storage.llmCalls.filter((m) => m.op === 'detect').length;
+  const opens = (storage) => storage.llmCalls.filter((m) => m.op === 'open-setup').length;
+  const plans = (storage) => storage.llmCalls.filter((m) => m.op === 'plan').length;
+  async function ready(storage) {
+    const env = makeEnv({ storage });
+    await env.app.init();
+    await env.app.dispatch('openPanel');
+    await flush();
+    return env;
+  }
+
+  test('allowed + model there: one click selects it (Built-in → Auto, Automatic model) and runs a quick test', async () => {
+    const storage = new LlmStorage();
+    const env = makeEnv({ storage });
+    await env.app.init();
+    await env.app.dispatch('setAi', { provider: 'builtin', backend: 'ollama', model: 'gone:7b' });
+    await env.app.dispatch('openPanel');
+    await flush();
+    const r = await env.app.dispatch('useFreeAi', {});
+    assert.equal(r.ok, true);
+    assert.equal(r.phase, 'ready');
+    assert.deepEqual(env.app._internals().settings.ai, { provider: 'auto', backend: 'auto', model: null });
+    assert.equal(JSON.parse(storage.get(SETTINGS_KEY)).ai.provider, 'auto', 'saved');
+    assert.equal(plans(storage), 1, 'one quick test plan');
+    const ai = env.state().ai;
+    assert.equal(ai.setup, 'ready');
+    assert.equal(ai.test.ok, true);
+    assert.deepEqual(ai.selected, { backend: 'ollama', model: 'qwen3:8b' });
+    assert.equal(opens(storage), 0, 'no permission page when already allowed');
+    const before = detects(storage);
+    env.timers.advance(60_000);
+    await flush();
+    assert.equal(detects(storage), before, 'no polling once ready');
+  });
+
+  test('no permission: opens the "Allow free AI" page once, re-checks every few seconds, continues by itself when granted', async () => {
+    const storage = new LlmStorage();
+    const granted = storage.replies.detect;
+    storage.replies.detect = { ok: false, code: 'no-permission', error: 'x' };
+    const env = await ready(storage);
+    const r = await env.app.dispatch('useFreeAi', {});
+    assert.equal(r.phase, 'permission');
+    assert.equal(opens(storage), 1);
+    assert.equal(env.state().ai.setup, 'permission');
+    assert.equal(env.state().ai.openFailed, false);
+    const n = detects(storage);
+    env.timers.advance(AI_SETUP_POLL_MS);
+    await flush();
+    assert.equal(detects(storage), n + 1, 're-checked');
+    assert.deepEqual(storage.llmCalls.filter((m) => m.op === 'detect').at(-1), { op: 'detect', refresh: true });
+    assert.equal(opens(storage), 1, 'the page is not opened again by the re-checks');
+    storage.replies.detect = granted; // the user pressed Allow free AI in the other tab
+    env.timers.advance(AI_SETUP_POLL_MS);
+    await flush();
+    assert.equal(env.state().ai.setup, 'ready');
+    assert.equal(env.state().ai.permission, true);
+    assert.equal(plans(storage), 1);
+  });
+
+  test('a failing permission page is reported', async () => {
+    const storage = new LlmStorage();
+    storage.replies.detect = { ok: false, code: 'no-permission', error: 'x' };
+    storage.replies['open-setup'] = { ok: false, code: 'no-background' };
+    const env = await ready(storage);
+    await env.app.dispatch('useFreeAi', {});
+    assert.equal(env.state().ai.setup, 'permission');
+    assert.equal(env.state().ai.openFailed, true);
+  });
+
+  test('nothing installed: install phase with the app link info; polls only while the panel is open; ready when the model appears', async () => {
+    const storage = new LlmStorage();
+    const withModel = storage.replies.detect;
+    storage.replies.detect = { ok: true, status: NONE, selected: null, sonara: { running: true } };
+    const env = await ready(storage);
+    const r = await env.app.dispatch('useFreeAi', {});
+    assert.equal(r.phase, 'install');
+    assert.deepEqual(env.state().ai.sonara, { running: true });
+    let n = detects(storage);
+    for (let i = 0; i < 3; i++) {
+      env.timers.advance(AI_SETUP_POLL_MS);
+      await flush();
+    }
+    assert.equal(detects(storage), n + 3, 'every few seconds');
+
+    await env.app.dispatch('closePanel');
+    n = detects(storage);
+    env.timers.advance(AI_SETUP_POLL_MS * 5);
+    await flush();
+    assert.equal(detects(storage), n, 'no checks while the panel is closed');
+
+    storage.replies.detect = withModel; // the desktop app's "Set up free AI" finished
+    await env.app.dispatch('openPanel');
+    await flush();
+    assert.equal(detects(storage), n + 1, 'checked again right away on open');
+    assert.equal(env.state().ai.setup, 'ready');
+    assert.equal(plans(storage), 1);
+  });
+
+  test('Ollama 403 → forbidden phase (and keeps checking); switching to Built-in cancels; dispose stops the timer', async () => {
+    const storage = new LlmStorage();
+    storage.replies.detect = { ok: true, status: BLOCKED, selected: null, sonara: { running: false } };
+    const env = await ready(storage);
+    assert.equal((await env.app.dispatch('useFreeAi', {})).phase, 'forbidden');
+    const n = detects(storage);
+    env.timers.advance(AI_SETUP_POLL_MS);
+    await flush();
+    assert.equal(detects(storage), n + 1);
+    await env.app.dispatch('setAi', { provider: 'builtin' });
+    assert.equal(env.state().ai.setup, null);
+    env.timers.advance(AI_SETUP_POLL_MS * 3);
+    await flush();
+    assert.equal(detects(storage), n + 1, 'cancelled');
+
+    const again = await ready(new LlmStorage());
+    again.storage.replies.detect = { ok: true, status: NONE, selected: null };
+    await again.app.dispatch('useFreeAi', {});
+    const m = detects(again.storage);
+    again.app.dispose();
+    again.timers.advance(AI_SETUP_POLL_MS * 3);
+    await flush();
+    assert.equal(detects(again.storage), m);
+  });
+
+  test('a model whose test fails ends in "failed" with the reason; a second click while busy does not start another round', async () => {
+    const storage = new LlmStorage();
+    storage.replies.plan = { ok: false, code: 'timeout', backend: 'ollama', model: 'qwen3:8b', error: 'slow' };
+    const env = await ready(storage);
+    const p1 = env.app.dispatch('useFreeAi', {});
+    const p2 = env.app.dispatch('useFreeAi', {});
+    await Promise.all([p1, p2]);
+    assert.equal(plans(storage), 1);
+    assert.equal(env.state().ai.setup, 'failed');
+    assert.equal(env.state().ai.test.code, 'timeout');
   });
 });
 

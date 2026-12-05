@@ -592,10 +592,12 @@ describe('ytm ui: AI planner block (local AI)', () => {
     assert.equal(ai.lines.lmstudio.textContent, 'LM Studio: not running');
     ai.testBtn.click();
     assert.deepEqual(calls.at(-1), ['testAi', {}]);
+    assert.equal(ai.useBtn.hidden, true, 'no setup button once a model is there');
     ui.update(baseState({ ai: { provider: 'auto', backend: 'auto', model: null, permission: false } }));
-    assert.equal(ai.allowBtn.hidden, false);
-    ai.allowBtn.click();
-    assert.deepEqual(calls.at(-1), ['openAiSetup', {}]);
+    assert.equal(ai.useBtn.hidden, false);
+    assert.equal(ai.useBtn.textContent, 'Use free AI');
+    ai.useBtn.click();
+    assert.deepEqual(calls.at(-1), ['useFreeAi', {}]);
   });
 
   test('a state without ai (older controller) renders without errors', () => {

@@ -12,6 +12,7 @@
 import { detectLocal, pickLocal, planWithLocal, DEFAULT_ENDPOINTS, PLAN_TIMEOUT_MS } from '../../../src/ai/localLlm.js';
 import { isYtmUrl } from '../shared/env.js';
 import { LLM_MESSAGE_TYPE, LOCAL_AI_ORIGINS, cleanLlmRequest } from './messages.js';
+import { SONARA_PROBE_URL, SONARA_PROBE_TIMEOUT_MS } from './freeAi.js';
 
 export const DETECT_CACHE_MS = 30_000;
 /**
@@ -40,10 +41,38 @@ export function isTrustedSender(api, sender) {
   return Boolean(sender.tab) && isYtmUrl(url) && isYtmUrl(sender.tab.url ?? url);
 }
 
+/**
+ * Does the SONARA desktop app answer on this computer (http://127.0.0.1:4870)? Any HTTP answer counts (the panel only
+ * uses it to link to the app's "Set up free AI"). Loopback only, no credentials, bounded by a timeout. Never throws.
+ */
+export async function probeSonaraApp({ fetchImpl = (...a) => globalThis.fetch(...a), timeoutMs = SONARA_PROBE_TIMEOUT_MS, timers = globalThis } = {}) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    timer = timers.setTimeout(() => {
+      try { controller?.abort(); } catch { /* ignore */ }
+      resolve({ running: false });
+    }, timeoutMs);
+  });
+  const probe = Promise.resolve()
+    .then(() => fetchImpl(SONARA_PROBE_URL, {
+      method: 'GET', credentials: 'omit', cache: 'no-store', redirect: 'manual', ...(controller ? { signal: controller.signal } : {}),
+    }))
+    .then((res) => {
+      try { res?.body?.cancel?.().catch?.(() => {}); } catch { /* ignore */ }
+      return { running: Boolean(res) };
+    }, () => ({ running: false }));
+  try {
+    return await Promise.race([probe, timeout]);
+  } finally {
+    timers.clearTimeout(timer);
+  }
+}
+
 const NO_PERMISSION = Object.freeze({
   ok: false,
   code: 'no-permission',
-  error: 'Local AI is not allowed yet. Press "Allow local AI" in SONARA.',
+  error: 'The free AI is not allowed yet. Press "Use free AI" in SONARA.',
 });
 
 /**
@@ -55,6 +84,7 @@ const NO_PERMISSION = Object.freeze({
  * @param {Function} [deps.now]
  * @param {object} [deps.timers]           { setInterval, clearInterval }
  * @param {Function} [deps.log]
+ * @param {Function} [deps.probeApp]       → { running } for the SONARA desktop app (tests inject fakes)
  */
 export function createLlmService({
   api,
@@ -65,9 +95,25 @@ export function createLlmService({
   timers = globalThis,
   log = () => {},
   planTimeoutMs = PLAN_TIMEOUT_MS,
+  probeApp = () => probeSonaraApp({ fetchImpl }),
 } = {}) {
   let cache = null; // { status, at }
   let probing = null;
+  let appCache = null; // { sonara, at }
+
+  /** The SONARA app probe, cached like the status (refresh re-probes). Never throws. */
+  async function appStatus({ refresh = false } = {}) {
+    if (!refresh && appCache && now() - appCache.at < DETECT_CACHE_MS) return appCache.sonara;
+    let sonara;
+    try {
+      const r = await probeApp();
+      sonara = { running: Boolean(r?.running) };
+    } catch {
+      sonara = { running: false };
+    }
+    appCache = { sonara, at: now() };
+    return sonara;
+  }
 
   async function status({ refresh = false } = {}) {
     if (!refresh && cache && now() - cache.at < DETECT_CACHE_MS) return cache.status;
@@ -87,9 +133,9 @@ export function createLlmService({
 
   async function detect(req) {
     if (!(await hasLocalAiPermission(api))) return { ...NO_PERMISSION };
-    const s = await status({ refresh: req.refresh });
+    const [s, sonara] = await Promise.all([status({ refresh: req.refresh }), appStatus({ refresh: req.refresh })]);
     const selected = llm.pickLocal(s, { backend: 'auto' });
-    return { ok: true, status: s, selected: selected ? { backend: selected.backend, model: selected.model } : null };
+    return { ok: true, status: s, selected: selected ? { backend: selected.backend, model: selected.model } : null, sonara };
   }
 
   function keepAlive() {
@@ -180,5 +226,5 @@ export function createLlmService({
     return true;
   }
 
-  return { onMessage, handle, status, detect, plan };
+  return { onMessage, handle, status, detect, plan, appStatus };
 }

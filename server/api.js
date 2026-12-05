@@ -343,9 +343,21 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     await planner.status?.({ refresh: true });
   }
 
+  /** "Set up free AI": use this Ollama model for every plan (provider Local, backend Ollama), saved. */
+  async function activateFreeAi(model) {
+    const checked = validateAiPatch({ provider: 'local', local: { backend: 'ollama', model } }, planner.getSettings());
+    if (!checked.ok) throw new Error(checked.error);
+    const settings = planner.setSettings(checked.value);
+    await saveConfig({ ai: settings });
+    await planner.status?.({ refresh: true });
+  }
+
   const ollama = createOllamaSetup({
     getUrl: () => planner.getSettings?.().local?.ollamaUrl,
     onModelReady: selectPulledModel,
+    getStatus: async (refresh) => (await planner.status({ refresh })).local?.ollama ?? null,
+    activate: activateFreeAi,
+    runTest: ({ signal } = {}) => planner.test({ signal }),
     log,
     ...ollamaOptions,
   });
@@ -399,6 +411,29 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, { pull: ollama.cancelPull() });
   }
 
+  // ---- "Set up free AI": one server-owned job (install Ollama on Windows, start it, download the model, select,
+  // test). Started only by a click; the page follows it with GET and re-attaches after a reload.
+  function setupGet(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    sendJson(res, 200, { setup: ollama.setupState() });
+  }
+
+  async function setupStart(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    await readJson(req, 1024).catch(() => ({})); // body optional
+    sendJson(res, 202, { setup: ollama.setup() });
+  }
+
+  async function setupCancel(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    await readJson(req, 1024).catch(() => ({}));
+    const r = ollama.cancelSetup();
+    sendJson(res, 200, r);
+  }
+
   // ---- taste profile (data/taste.json; host only: it lists what the listener played and rated) ----
   function requireTaste() {
     if (!taste) throw new HttpError(404, 'Taste profile not available');
@@ -447,10 +482,13 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/ai\/ollama\/pull$/, ollamaPullState],
     ['POST', /^\/api\/ai\/ollama\/pull$/, ollamaPull],
     ['POST', /^\/api\/ai\/ollama\/pull\/cancel$/, ollamaPullCancel],
+    ['GET', /^\/api\/ai\/setup$/, setupGet],
+    ['POST', /^\/api\/ai\/setup$/, setupStart],
+    ['POST', /^\/api\/ai\/setup\/cancel$/, setupCancel],
   ];
 
   /** Handles /api/* requests. Returns false for paths that aren't API routes. */
-  return async function handleApi(req, res, url) {
+  async function handleApi(req, res, url) {
     if (!url.pathname.startsWith('/api/')) return false;
     const method = req.method === 'HEAD' ? 'GET' : req.method;
     const matching = routes.filter(([, re]) => re.test(url.pathname));
@@ -461,5 +499,19 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     const [, param] = re.exec(url.pathname);
     await handler(req, res, url, param);
     return true;
+  }
+
+  /**
+   * Server boot: when the saved AI setting uses Ollama (provider Auto or Local, backend Ollama) and Ollama is
+   * installed but not running, start it in the background (loopback only). Never downloads or installs anything.
+   */
+  handleApi.autostartAi = async () => {
+    const s = planner.getSettings?.();
+    if (!s || (s.provider !== 'auto' && s.provider !== 'local') || s.local?.backend !== 'ollama') return { ok: false, skipped: 'not-ollama' };
+    const r = await ollama.autostart();
+    if (r.ok && !r.skipped) await planner.status?.({ refresh: true }).catch(() => {});
+    return r;
   };
+  handleApi.ollama = ollama;
+  return handleApi;
 }

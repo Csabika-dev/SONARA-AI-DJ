@@ -7,7 +7,8 @@ import {
 } from '../extension-ytm/src/ai/planner.js';
 import { cleanLlmRequest, LLM_MESSAGE_TYPE, LOCAL_AI_ORIGINS, MAX_LLM_TEXT } from '../extension-ytm/src/ai/messages.js';
 import {
-  createAiSection, backendLine, modelOptions, parseModelValue, modelValue, aiHint, FORBIDDEN_HINT, PROVIDER_OPTIONS,
+  createAiSection, backendLine, modelOptions, parseModelValue, modelValue, aiHint, FORBIDDEN_HINT, SETUP_HINT, PROVIDER_OPTIONS,
+  setupMessage, aiReady,
 } from '../extension-ytm/src/ui/aiSection.js';
 import { createBuilder } from '../extension-ytm/src/ui/h.js';
 import { createStorageClient, MSG } from '../extension-ytm/src/storage/client.js';
@@ -21,6 +22,15 @@ function createFakeDocument() {
   const doc = baseFakeDocument();
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
   return doc;
+}
+
+/** True when el or an ancestor up to root is hidden. */
+function isHidden(el, root) {
+  for (let n = el; n; n = n.parentNode) {
+    if (n.hidden) return true;
+    if (n === root) break;
+  }
+  return false;
 }
 
 const VALID = {
@@ -147,14 +157,16 @@ describe('ytm local AI: planner', () => {
 
   test('detect() and openSetup() pass through, mapping failures to text', async () => {
     const status = { ollama: { running: true, url: 'http://127.0.0.1:11434', models: [{ id: 'qwen3:8b', label: 'qwen3:8b (8.2B)' }] }, lmstudio: { running: false, url: 'x', models: [], error: 'not running' } };
-    const ok = planner({ ok: true, status, selected: { backend: 'ollama', model: 'qwen3:8b' } });
+    const ok = planner({ ok: true, status, selected: { backend: 'ollama', model: 'qwen3:8b' }, sonara: { running: true, extra: 'x' } });
     const r = await ok.p.detect({ refresh: true });
-    assert.deepEqual(r, { ok: true, status, selected: { backend: 'ollama', model: 'qwen3:8b' } });
+    assert.deepEqual(r, { ok: true, status, selected: { backend: 'ollama', model: 'qwen3:8b' }, sonara: { running: true } });
+    const old = planner({ ok: true, status, selected: null });
+    assert.equal((await old.p.detect()).sonara, null, 'an older background without the app probe');
     assert.deepEqual(ok.request.calls[0].msg, { op: 'detect', refresh: true });
     const noPerm = planner({ ok: false, code: 'no-permission' });
     const r2 = await noPerm.p.detect();
     assert.equal(r2.code, 'no-permission');
-    assert.match(r2.error, /Allow local AI/);
+    assert.match(r2.error, /Use free AI/);
     const setup = planner({ ok: true });
     assert.deepEqual(await setup.p.openSetup(), { ok: true });
     assert.deepEqual(setup.request.calls[0].msg, { op: 'open-setup' });
@@ -274,25 +286,66 @@ describe('ytm local AI: panel block', () => {
     assert.equal(aiHint({ test: { ok: false, code: 'forbidden' } }).text, FORBIDDEN_HINT);
     assert.equal(aiHint({ status: { ollama: { running: false, error: 'forbidden (403)' } } }).error, true);
     assert.match(aiHint({ permission: false }).text, /127\.0\.0\.1/);
-    assert.match(aiHint({ status: { ollama: { running: false }, lmstudio: { running: false } }, selected: null }).text, /ollama pull/);
+    assert.equal(aiHint({ status: { ollama: { running: false }, lmstudio: { running: false } }, selected: null }).text, SETUP_HINT);
+    assert.match(SETUP_HINT, /Set up free AI/);
     assert.match(FORBIDDEN_HINT, /OLLAMA_ORIGINS/);
+    assert.match(FORBIDDEN_HINT, /Set up free AI/);
   });
 
-  test('renders provider, status lines, models and buttons; dispatches setAi/detectAi/testAi/openAiSetup', () => {
+  test('renders provider, one "Use free AI" button until a model is there, then models and Test; dispatches', () => {
     const doc = createFakeDocument();
     const sent = [];
     const sec = createAiSection(createBuilder(doc), { dispatch: (c, a) => sent.push([c, a]) });
     assert.deepEqual(sec.provider.children.map((o) => o.value), PROVIDER_OPTIONS.map((o) => o.value));
+    const buttons = () => [...sec.el.querySelectorAll('button')].filter((x) => !isHidden(x, sec.el));
 
+    // Nothing allowed yet: exactly one button, "Use free AI", and one sentence.
     sec.update({ ai: { provider: 'auto', backend: 'auto', model: null, permission: false } });
-    assert.equal(sec.allowBtn.hidden, false);
-    assert.equal(sec.testBtn.disabled, true);
-    assert.equal(sec.lines.ollama.textContent, 'Local AI is not allowed yet.');
-    sec.allowBtn.click();
-    assert.deepEqual(sent.at(-1), ['openAiSetup', {}]);
+    assert.deepEqual(buttons().map((x) => x.textContent), ['Use free AI']);
+    assert.equal(sec.useBtn.hidden, false);
+    assert.equal(sec.modelRow.hidden, true);
+    assert.match(sec.setupText.textContent, /127\.0\.0\.1/);
+    assert.equal(sec.link.hidden, true);
+    sec.useBtn.click();
+    assert.deepEqual(sent.at(-1), ['useFreeAi', {}]);
 
-    sec.update({ ai: { provider: 'auto', backend: 'ollama', model: 'qwen3:8b', permission: true, status, selected: { backend: 'ollama', model: 'qwen3:8b' } } });
-    assert.equal(sec.allowBtn.hidden, true);
+    // Checking: the button is busy.
+    sec.update({ ai: { provider: 'auto', backend: 'auto', model: null, setup: 'checking' } });
+    assert.equal(sec.useBtn.disabled, true);
+    assert.equal(sec.useBtn.textContent, 'Setting up…');
+    assert.match(sec.setupText.textContent, /Looking for the free AI/);
+
+    // The permission tab is open.
+    sec.update({ ai: { provider: 'auto', backend: 'auto', model: null, permission: false, setup: 'permission' } });
+    assert.equal(sec.useBtn.disabled, false);
+    assert.match(sec.setupText.textContent, /Allow free AI/);
+
+    // No Ollama: one sentence about the desktop app, linked to the app when it answers, else the docs.
+    const none = { ollama: { running: false, error: 'not running' }, lmstudio: { running: false } };
+    sec.update({ ai: { provider: 'auto', backend: 'auto', model: null, permission: true, status: none, selected: null, setup: 'install', sonara: { running: true } } });
+    assert.match(sec.setupText.textContent, /SONARA desktop app \(Settings → "Set up free AI"\) installs everything/);
+    assert.equal(sec.link.hidden, false);
+    assert.equal(sec.link.getAttribute('href'), 'http://localhost:4870/');
+    assert.equal(sec.link.getAttribute('target'), '_blank');
+    assert.match(sec.link.getAttribute('rel'), /noopener/);
+    assert.equal(sec.link.textContent, 'Open SONARA (localhost:4870)');
+    assert.equal(sec.modelRow.hidden, true);
+    assert.deepEqual(buttons().map((x) => x.textContent), ['Use free AI']);
+    sec.update({ ai: { provider: 'auto', backend: 'auto', model: null, permission: true, status: none, selected: null, setup: 'install', sonara: { running: false } } });
+    assert.equal(sec.link.getAttribute('href'), 'https://csabika-dev.github.io/SONARA-AI-DJ/docs/');
+    assert.equal(sec.link.textContent, 'Get the SONARA desktop app');
+
+    // Ollama 403.
+    const blocked = { ollama: { running: false, error: 'forbidden (403)' }, lmstudio: { running: false } };
+    sec.update({ ai: { provider: 'auto', permission: true, status: blocked, selected: null, setup: 'forbidden' } });
+    assert.match(sec.setupText.textContent, /blocks the extension/);
+    assert.equal(sec.setupText.classList.contains('error'), true);
+
+    // A model is there: the button goes away; lines, model choice and Test show.
+    sec.update({ ai: { provider: 'auto', backend: 'ollama', model: 'qwen3:8b', permission: true, status, selected: { backend: 'ollama', model: 'qwen3:8b' }, setup: 'ready' } });
+    assert.equal(sec.useBtn.hidden, true);
+    assert.equal(sec.setupText.hidden, true);
+    assert.equal(sec.modelRow.hidden, false);
     assert.equal(sec.lines.ollama.textContent, 'Ollama: running, qwen3:8b (8.2B) + 1 more');
     assert.equal(sec.lines.lmstudio.textContent, 'LM Studio: not running');
     assert.equal(sec.model.value, 'ollama|qwen3:8b');
@@ -304,18 +357,32 @@ describe('ytm local AI: panel block', () => {
     sec.provider.value = 'local';
     sec.provider.dispatchEvent(new Event('change'));
     assert.deepEqual(sent.at(-1), ['setAi', { provider: 'local' }]);
-    sec.detectBtn.click();
-    assert.deepEqual(sent.at(-1), ['detectAi', {}]);
     sec.testBtn.click();
     assert.deepEqual(sent.at(-1), ['testAi', {}]);
 
-    sec.update({ ai: { provider: 'auto', backend: 'lmstudio', model: 'gone-model', permission: true, status, testing: true } });
+    sec.update({ ai: { provider: 'auto', backend: 'lmstudio', model: 'gone-model', permission: true, status, selected: { backend: 'ollama', model: 'qwen3:8b' }, testing: true } });
     assert.ok(sec.model.children.some((o) => /not detected/.test(o.textContent)), 'saved model kept visible');
     assert.equal(sec.testBtn.disabled, true);
     assert.equal(sec.testBtn.textContent, 'Testing…');
+    assert.match(sec.hint.textContent, /Testing/);
 
     sec.update({ ai: { provider: 'builtin' } });
     assert.equal(sec.el.children.at(-1).hidden, true, 'local block hidden for Built-in');
   });
+
+  test('setupMessage and aiReady (pure)', () => {
+    assert.equal(aiReady({ permission: true, selected: { backend: 'ollama', model: 'q' } }), true);
+    assert.equal(aiReady({ permission: false, selected: { backend: 'ollama', model: 'q' } }), false);
+    assert.equal(aiReady({ permission: true, selected: null }), false);
+    assert.match(setupMessage({}).text, /no API key/);
+    assert.equal(setupMessage({ permission: true, selected: { backend: 'ollama', model: 'q' } }).text, '');
+    assert.equal(setupMessage({ setup: 'permission', permission: false, openFailed: true }).error, true);
+    assert.equal(setupMessage({ setup: 'error', error: 'The SONARA extension did not answer.' }).text, 'The SONARA extension did not answer.');
+    const blocked = setupMessage({ permission: true, status: { ollama: { running: false, error: 'forbidden (403)' } } });
+    assert.equal(blocked.error, true);
+    assert.equal(blocked.link.href, 'https://csabika-dev.github.io/SONARA-AI-DJ/docs/');
+    assert.equal(setupMessage({ permission: true, status: { ollama: { running: true, models: [] } }, sonara: { running: true } }).link.href, 'http://localhost:4870/');
+  });
+
   // The full panel (Mix tab contains this block) is covered in ytm-ui-panel.test.js.
 });

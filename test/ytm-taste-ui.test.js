@@ -135,7 +135,8 @@ describe('ytm format: panel shortcuts and learned counts', () => {
     assert.equal(aiSummary({ provider: 'auto', detecting: true }), 'Looking for local AI…');
     assert.equal(aiSummary({ provider: 'auto', selected: { backend: 'ollama', model: 'qwen3:8b' } }), 'Local AI: qwen3:8b');
     assert.equal(aiSummary({ provider: 'auto', model: 'llama3.1:8b', selected: { backend: 'ollama', model: 'qwen3:8b' } }), 'Local AI: llama3.1:8b');
-    assert.equal(aiSummary({ provider: 'auto', status: { ollama: { running: false } } }), 'No local AI found (built-in planner)');
+    assert.equal(aiSummary({ provider: 'auto', status: { ollama: { running: false } } }), 'Free AI not set up yet (built-in planner)');
+    assert.equal(aiSummary({ provider: 'auto', setup: 'checking', status: { ollama: { running: false } } }), 'Looking for local AI…');
     assert.equal(aiSummary({ provider: 'auto', testing: true }), 'Testing…');
     assert.equal(aiSummary({ provider: 'local' }), 'Local AI');
   });

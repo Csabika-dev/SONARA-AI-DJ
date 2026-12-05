@@ -170,7 +170,9 @@ npm install</code></pre>
         </ul>
 
         <h3 id="local-ai"><span class="num">4.1</span>Free local AI (Ollama or LM Studio)</h3>
-        <details class="os-branch" open>
+        <p><strong>The easy way: one click.</strong> Open <strong>Settings → AI planner</strong> (or the welcome guide) and press <strong>Set up free AI</strong>. One progress bar shows each step in plain words. On Windows, SONARA downloads the official Ollama installer from ollama.com, checks its digital signature, and installs it silently for your Windows user (no admin rights). Then it starts Ollama (on this computer only, with the browser extension allowed; on Windows that is saved for your user and lasts after a restart, and an Ollama already running without it is restarted once), downloads a small model (<code>qwen2.5:3b</code>, about 2 GB) unless you already have one, selects it and runs a test. When it says <strong>Free AI is ready ✓</strong>, you're done. You can cancel at any time and press the button again to continue where it stopped. If the browser extension says Ollama blocks it, press <strong>Set up free AI</strong> again: the button stays until that is fixed. Closing or reloading the page doesn't stop it. After a restart, SONARA starts Ollama again when it starts. On macOS, install Ollama from ollama.com/download first. On Linux, run <code>curl -fsSL https://ollama.com/install.sh | sh</code> first. Then press the button. If the signature check or the silent install fails, SONARA doesn't run the installer and links to the official download page instead.</p>
+        <p>The manual buttons (<strong>Start Ollama</strong>, <strong>Download recommended model</strong>) and the model list are under <strong>Advanced</strong>. Prefer to do it by hand? Use the steps below.</p>
+        <details class="os-branch">
           <summary>4.1.a Ollama</summary>
           <div class="body">
             <p>Install Ollama from ollama.com, then download a model (any 7-14B instruct model works):</p>

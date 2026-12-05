@@ -702,17 +702,25 @@ DJSession.#planJourney
   The MAIN-world bundle never contains the local client (the build test checks that `/api/chat` is absent).
 - **Permissions.** `manifest/base.json` declares `optional_host_permissions: ["http://127.0.0.1/*",
   "http://localhost/*"]` (no port in a match pattern means any port, in Chrome and Firefox). Content scripts cannot
-  call `permissions.request`, so the panel's **Allow local AI** sends `op: 'open-setup'` and the background opens
-  `pages/welcome.html#local-ai`, whose button calls `permissions.request` inside the click (Firefox requires the user
-  gesture). `hasHostPermissions` still checks only the required YouTube origins.
+  call `permissions.request`, so the panel's **Use free AI** sends `op: 'open-setup'` (only when the permission is
+  missing) and the background opens `pages/welcome.html#local-ai`, whose **Allow free AI** button calls
+  `permissions.request` inside the click (Firefox requires the user gesture). Opened at `#local-ai`, the page goes back
+  to the YouTube Music tab after a granted request. `hasHostPermissions` still checks only the required YouTube origins.
 - **Ollama and the Origin header.** Requests from an extension carry `Origin: chrome-extension://<id>` or
   `moz-extension://<uuid>`. Ollama's built-in allow-list (`envconfig.AllowedOrigins`: localhost / 127.0.0.1 / 0.0.0.0
   on http(s), `app://`, `file://`, `tauri://`, `vscode-webview://`, `vscode-file://`) does not include extension
   schemes, so Ollama answers 403 until the user sets `OLLAMA_ORIGINS=chrome-extension://*,moz-extension://*`. A 403
-  becomes `code: 'forbidden'` and the panel and the welcome page show that exact instruction. LM Studio does not check
-  the Origin.
+  becomes `code: 'forbidden'`; the panel and the welcome page lead with the manual variable and the restart, and
+  name the desktop app's *Settings → Set up free AI* only as "quit Ollama, then press it": the desktop setup sets
+  `OLLAMA_ORIGINS` only on an Ollama it starts itself, so it cannot fix an Ollama that is already running. The "not
+  set up yet" text depends on the OS (`hostOs`, `installKey` in `ai/freeAi.js`): the desktop app installs Ollama by
+  itself only on Windows; on macOS / Linux it shows the one-line install. The welcome page decides whether to go back
+  to YouTube Music at the moment of the "Allow free AI" click (`#local-ai` in the URL then), because the background
+  reuses an open welcome tab and only changes its fragment. LM Studio does not check the Origin.
 - **Runtime message** (`ai/messages.js`, validated by `cleanLlmRequest` in both the bridge and the background):
-  `{ type: 'sonara-llm', op: 'detect', refresh? }` → `{ ok: true, status: { ollama, lmstudio }, selected }`;
+  `{ type: 'sonara-llm', op: 'detect', refresh? }` → `{ ok: true, status: { ollama, lmstudio }, selected, sonara:
+  { running } }` (`sonara`: whether the SONARA desktop app answers on `http://127.0.0.1:4870/`, any HTTP status,
+  credentials omitted, 1.5 s timeout, cached like the status; only probed with the permission);
   `{ op: 'plan', backend: 'auto'|'ollama'|'lmstudio', model: string|null, moodId, text ≤ 1000 }` →
   `{ ok: true, raw, backend, model, ms }` | `{ ok: false, code, error }`; `{ op: 'open-setup' }` → `{ ok: true }`.
   Codes: `no-permission`, `not-running`, `forbidden`, `unreachable`, `timeout`, `http`, `bad-json` (plus
@@ -729,11 +737,20 @@ DJSession.#planJourney
   plan the set…".
 - **Settings** (`app/settings.js`): `ai: { provider: 'auto'|'local'|'builtin', backend: 'auto'|'ollama'|'lmstudio',
   model: string ≤ 200 | null }`, clamped like the rest; `SETTINGS_VERSION` stays 1.
-- **UI** (`ui/aiSection.js`, in the Mix tab under the moods): provider select, one status line per backend, model
-  select (`Automatic` + detected models, value `backend|id`), **Detect**, **Test** (plans the default text and shows
-  "Planned "<label>" in 8.4 s with qwen3:8b (Ollama)" or the reason), **Allow local AI** when the permission is
-  missing. Controller commands: `setAi`, `detectAi`, `testAi`, `openAiSetup`; state `ai`. The panel detects once when
-  opened (at most every 30 s).
+- **UI** (`ui/aiSection.js`, in the Mix tab under the moods): provider select and, until a chat model is there, ONE
+  button **Use free AI** with one sentence (`setupMessage`) and, for "install" / 403, a link to the desktop app
+  (`http://localhost:4870/` when it answered) or the site docs. Once a model is there: one status line per backend,
+  model select (`Automatic` + detected models, value `backend|id`) and **Test** (plans the default text and shows
+  "Planned "<label>" in 8.4 s with qwen3:8b (Ollama)" or the reason). Controller commands: `setAi`, `useFreeAi`,
+  `detectAi`, `testAi`, `openAiSetup`; state `ai` (+ `setup` phase, `sonara`, `openFailed`). The panel detects once
+  when opened (at most every 30 s).
+- **Use free AI** (`ai/freeAi.js` + `useFreeAi` in `app/controller.js`): Built-in → Auto; detect (refresh); no
+  permission → open the permission page once, phase `permission`; a chat model → keep the saved model if it is still
+  there, else *Automatic*, run one test plan, phase `ready` / `failed`; 403 → `forbidden`; nothing usable → `install`.
+  The waiting phases (`permission`, `install`, `forbidden`, `error`) re-check every `AI_SETUP_POLL_MS` (4 s) while the
+  panel is open (timer stopped when it closes, resumed with an immediate check when it opens, cancelled by choosing
+  Built-in or by dispose). The extension never installs anything itself: installing Ollama and a model is the
+  desktop app's job.
 
 ---
 

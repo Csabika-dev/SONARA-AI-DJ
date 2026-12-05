@@ -137,7 +137,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: ${t.accent}; }
 .ai-local[hidden], .ai-local [hidden] { display: none; }
 .ai-row { margin-top: 8px; }
 .ai-row .input { margin-bottom: 0; }
-.ai-local > .btn.primary { margin-top: 8px; width: 100%; }
+.ai-setup .btn.primary { margin-top: 8px; width: 100%; }
+.ai-setup .ai-link { display: inline-block; margin-top: 6px; font-size: 12px; color: ${t.accentLight}; text-decoration: underline; }
 .now { display: flex; gap: 12px; align-items: center; }
 .art { width: 64px; height: 64px; border-radius: 10px; background: ${t.surface2}; object-fit: cover; flex: 0 0 64px; }
 .title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

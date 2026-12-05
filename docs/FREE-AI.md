@@ -247,6 +247,21 @@ One-click Ollama routes (section 2.6; all host only):
 
 `PullState = { state: 'idle'|'running'|'done'|'error'|'cancelled', model, status, completed, total, percent|null, error }`.
 
+"Set up free AI" routes (section 2.7; all host only: loopback request + host token; a paired phone gets 401, a LAN
+request 403):
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/ai/setup` | – | `{ setup: SetupJob }` (the page re-attaches with this after a reload) |
+| `POST /api/ai/setup` | `{}` | 202 `{ setup }`; starts the job, or returns the running one unchanged (idempotent) |
+| `POST /api/ai/setup/cancel` | `{}` | `{ ok, code?, setup }`; `code`: `not-running` / `not-cancellable` (while the installer or the model selection runs) |
+
+`SetupJob = { state: 'idle'|'running'|'done'|'error'|'cancelled'|'manual', stage, plan: [stage…], percent (0-100, one
+bar over the whole run), completed, total (bytes of the current download), cancellable, model, error: { code, message }|null,
+manual: { reason, platform, url, command|null }|null, test: { ok, ms, model, label }|null, startedAt, finishedAt }`.
+Stages: `check`, `download-ollama`, `verify`, `install`, `start`, `download-model`, `select`, `test` (then `ready`).
+`GET /api/ai/ollama` also carries `setup`, `platform`, `canAutoInstall` and `manualInstall`.
+
 ### 2.4 Settings UI (`web/ui/settingsPanel.js`, `web/app.js`, `web/styles.css`)
 
 Replace the "AI planner" block (keep the YouTube line):
@@ -306,6 +321,84 @@ Tests: `test/server-ollama-setup.test.js` (candidate paths per OS, fake spawn: a
 `OLLAMA_HOST`, double click spawns once, not installed / spawn error without the binary path / timeout; a fake Ollama HTTP server streaming
 `/api/pull`: progress, success → model selected before `done`, error line, HTTP 500, early end, cancel, stall; route guards) and
 `test/web-ollama-setup.test.js` (view states, progress sentences, host-token client).
+
+### 2.7 Set up free AI: one button (`server/ollama-setup.js`, `server/api.js`, `server/index.js`, `web/ui/settingsPanel.js`, `web/ui/onboarding.js`)
+
+Settings → AI planner (and the welcome guide's AI step) shows one **Set up free AI** button (HU "Ingyenes AI
+beállítása"). It shows one progress bar, one plain-language line per stage and **Cancel**. The controls from
+section 2.6 and the model list are kept under a collapsed **Advanced** disclosure. Nothing runs until the button is
+pressed. The server owns the job, which runs these steps:
+
+1. **check**: probe Ollama (`/api/tags`). If something else answers on its address (403 or a wrong reply), the job
+   ends with the error `port-busy`. On Windows, `persistUserOrigins()` then adds `chrome-extension://*,moz-extension://*`
+   to the user's own `OLLAMA_ORIGINS` (HKCU\Environment, merged with what is there, through PowerShell
+   `[Environment]::SetEnvironmentVariable(..., 'User')`; the origins go in through an environment variable, never the
+   command text). The Ollama app that starts at every login then lets the extension in too. Repeating it changes
+   nothing.
+2. If Ollama is not running and no binary is found:
+   - **Windows**:
+     - **download-ollama**: download `https://ollama.com/download/OllamaSetup.exe` over HTTPS into
+       `%TEMP%\sonara-ollama-setup\` with byte progress. A `.part` file left by a cancel or failure is resumed with
+       `Range` plus `If-Range` (the ETag, or Last-Modified, of the response it came from, kept in `.part.meta`).
+       When Ollama published a new release in between, the server sends the whole new file (200) instead of the
+       rest of another one. A partial file without a validator is not resumed. A redirect away from HTTPS is
+       refused. No data for 90 s means the download stalled.
+     - **verify**: PowerShell `Get-AuthenticodeSignature`, with the path passed in through an environment variable,
+       never in the command text. `Status` must be `Valid`, and the signer's CN or O must start with "Ollama".
+       Otherwise SONARA deletes the file. If that file was resumed or left from an earlier try, it downloads the
+       installer once more from the start and checks again; a second failure (or a failure on a fresh download) ends
+       the job as `manual` (reason `signature`).
+     - **install** (cannot be cancelled): run the installer with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
+       Ollama's installer (`app/ollama.iss` in the Ollama repository) is Inno Setup with
+       `PrivilegesRequired=lowest` and installs to `{localappdata}\Programs\Ollama`, so it needs no UAC. A non-zero
+       exit code (Inno Setup's 1-8), a spawn error or a 10-minute timeout ends the job as `manual` (reason `install`,
+       or `admin` for EACCES/EPERM), with the official download page. On success the installer file is deleted and the
+       binary is looked up again.
+   - **macOS / Linux**: the job ends as `manual` (reason `not-installed`) with the official instructions: the
+     ollama.com/download page on macOS, `curl -fsSL https://ollama.com/install.sh | sh` on Linux. SONARA never runs
+     that command.
+3. **start**: the existing `start()` (detached `ollama serve` with `OLLAMA_HOST` set to loopback). It also sets
+   `OLLAMA_ORIGINS` to the user's existing value plus `chrome-extension://*,moz-extension://*`. Ollama appends its own
+   defaults (localhost, 127.0.0.1, 0.0.0.0, app://, file://, tauri://, vscode-webview://) to the variable, so nothing
+   is removed (`envconfig.AllowedOrigins`). The installer gets the same two variables, so the Ollama app it launches
+   at the end inherits them.
+3b. **restart** (only when needed, cannot be cancelled): the job asks the running Ollama `/api/tags` with
+   `Origin: chrome-extension://sonara-check`. A 403 means it was started without the extension origins (its tray app
+   from before the setting existed, a terminal). On Windows the job quits `ollama app.exe` and `ollama.exe`
+   (`taskkill /F /IM`, no shell), waits until the port is free and runs **start** again. If Ollama does not stop, the
+   job ends with the error `restart`. It never restarts while a model download runs. On macOS / Linux it does not
+   restart anything. The job's `extension` field ends as `ok` / `blocked` / `unknown`, and `GET /api/ai/ollama`
+   reports `extensionAccess` the same way. While it is `blocked`, the box keeps the **Set up free AI** button even
+   when the AI is ready (the extension's 403 hint sends people to it), with the words to fix it by hand on macOS /
+   Linux.
+4. **download-model**: the recommended model is used if Ollama lists it. Otherwise any local chat model that
+   `chooseModel` would pick is used, so 1.9 GB is not downloaded twice. Otherwise the existing pull runs, and the job
+   follows a pull that the Advanced buttons already started.
+5. **select**: `provider: 'local'`, `local: { backend: 'ollama', model }`, saved with `saveConfig`.
+6. **test**: the existing `planner.test()`. Success ends the job as `done` ("Free AI is ready ✓" plus the test
+   result). A failed test ends it as `error` (code `test`).
+
+Pressing the button again continues the job: every finished step is skipped and partial downloads resume. A POST
+while the job runs returns the same job. A cancelled job ends at once, aborts the download or the Ollama pull, and
+can be continued later. Errors and logs never contain the binary or temp path. The page polls `GET /api/ai/setup`
+every 0.7 s while a job runs, and after a reload `refreshAi()` / the guide's AI step re-attach with a GET. A GET
+never starts a job.
+
+**Autostart on boot** (`server/index.js`): `npm start` calls `createServer({ aiAutostart: true })`, which calls
+`handleApi.autostartAi()` in the background. It starts Ollama only when the saved setting has provider `auto` or
+`local` with `local.backend: 'ollama'`, an Ollama binary is installed and Ollama is not running. It uses the same
+loopback `start()` and never downloads or installs anything. `createServer()` without the flag (tests, embedding)
+never starts anything. The result is `app.aiAutostarted`.
+
+Tests: `test/server-ai-setup.test.js` (fake installer CDN with Range, fake signature check, fake installer, fake
+spawn and fake Ollama: the full Windows run, signature failure, installer failure and admin, already ready, another
+model, start-only, idempotent POST, cancel and resume of the installer download, cancel of the model download,
+non-cancellable install, macOS/Linux manual, the extension-origin repair (restart, cannot quit, not during a pull,
+macOS / Linux report only), a new release between cancel and retry (If-Range), a resumed installer failing the
+signature check, port busy, failed test then retry, start timeout, no paths in output,
+`downloadFile` (If-Range, a changed ETag) / `persistUserOrigins` / `stopWindowsOllama` / `verifyAuthenticode` / `runWindowsInstaller` / `signatureOk` / `serveOrigins` units, route guards and
+re-attach, autostart on boot and when it is skipped) and `test/web-free-ai-setup.test.js` (view states in English and
+Hungarian, the box following a job, re-attach and cancel, the welcome guide, the client routes).
 
 ---
 

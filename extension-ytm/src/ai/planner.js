@@ -124,7 +124,7 @@ export function createLocalPlanner({ request, getSettings, log = () => {}, onSta
       return r;
     },
 
-    /** → { ok: true, status, selected } | { ok: false, code, error } */
+    /** → { ok: true, status, selected, sonara } | { ok: false, code, error } (sonara: { running } for the desktop app) */
     async detect({ refresh = false } = {}) {
       let reply;
       try {
@@ -134,7 +134,8 @@ export function createLocalPlanner({ request, getSettings, log = () => {}, onSta
       }
       if (!reply || typeof reply !== 'object') reply = { ok: false, code: 'no-reply' };
       if (!reply.ok) return { ok: false, code: reply.code || 'error', error: aiErrorText(reply.code, { error: reply.error }) };
-      return { ok: true, status: reply.status || null, selected: reply.selected || null };
+      const sonara = reply.sonara && typeof reply.sonara === 'object' ? { running: reply.sonara.running === true } : null;
+      return { ok: true, status: reply.status || null, selected: reply.selected || null, sonara };
     },
 
     /** Opens the extension's welcome page at the "Local AI" section (where the permission is granted). */

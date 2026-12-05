@@ -2,9 +2,10 @@
 // granted, asks for them with "Grant access" (permissions.request must run inside the click, before any await),
 // and opens YouTube Music. DOM is updated with textContent/attributes only.
 import { ext, hostPermissions, hasHostPermissions, focusOrOpenYtm, browserName } from '../shared/env.js';
-import { detectLocal } from '../../../src/ai/localLlm.js';
-import { LOCAL_AI_ORIGINS } from '../ai/messages.js';
-import { hasLocalAiPermission } from '../ai/llmService.js';
+import { detectLocal, pickLocal } from '../../../src/ai/localLlm.js';
+import { LOCAL_AI_ORIGINS, LOCAL_AI_ANCHOR } from '../ai/messages.js';
+import { hasLocalAiPermission, probeSonaraApp } from '../ai/llmService.js';
+import { appLink, isForbidden, hostOs, installKey } from '../ai/freeAi.js';
 import { t, setLang, resolveLang } from '../i18n/index.js';
 import { EN } from '../i18n/strings.js';
 
@@ -165,19 +166,56 @@ export function detectedLines(status) {
   });
 }
 
+/** Pure: what the section shows after a probe → { install, forbidden } (install: no chat model to use yet). */
+export function setupNotes(status) {
+  if (!status) return { install: false, forbidden: false };
+  const forbidden = isForbidden(status);
+  const usable = Boolean(pickLocal(status, { backend: 'auto' }));
+  return { install: !usable && !forbidden, forbidden: !usable && forbidden };
+}
+
+/** True when the page was opened by the panel's "Use free AI" (the background opens it at #local-ai). */
+export function openedForSetup(doc = globalThis.document) {
+  try { return doc?.defaultView?.location?.hash === `#${LOCAL_AI_ANCHOR}`; } catch { return false; }
+}
+
 /**
  * Wires the Local AI section. Returns { refresh(), grant(), detect(), state() } for tests.
- * @param {{ doc?: Document, api?: object, detect?: Function }} [opts]  detect(): → { ollama, lmstudio }
+ * @param {{ doc?: Document, api?: object, detect?: Function, probeApp?: Function, autoReturn?: boolean, back?: Function }} [opts]
+ *   detect(): → { ollama, lmstudio }; probeApp(): → { running } (the SONARA desktop app on this computer);
+ *   os: 'windows' | 'mac' | 'linux' | ... (default: the browser's), picks the "not set up yet" text;
+ *   autoReturn: after "Allow free AI" succeeds, go back to YouTube Music (default: the page shows #local-ai at the
+ *   moment of the click; checked then, not at load, because the background reuses an open welcome tab and only
+ *   changes its fragment, which does not reload the page).
  */
-export function initLocalAi({ doc = globalThis.document, api = ext, detect = () => detectLocal({ fetchImpl: (...a) => globalThis.fetch(...a) }) } = {}) {
+export function initLocalAi({
+  doc = globalThis.document,
+  api = ext,
+  detect = () => detectLocal({ fetchImpl: (...a) => globalThis.fetch(...a) }),
+  probeApp = () => probeSonaraApp({ fetchImpl: (...a) => globalThis.fetch(...a) }),
+  autoReturn,
+  back = () => focusOrOpenYtm(api),
+  os = hostOs(),
+} = {}) {
   const $ = (id) => doc.getElementById(id);
   const grantBtn = $('grant-ai');
   const detectBtn = $('detect-ai');
   const statusEl = $('ai-status');
   const listEl = $('ai-detected');
   const forbiddenEl = $('ai-forbidden');
+  const installEl = $('ai-install');
+  const linkEl = $('ai-app-link');
+  // "Not set up yet": one click installs on Windows; elsewhere the desktop app shows the one-line install.
+  const installTextEl = $('ai-install-text');
+  if (installTextEl) {
+    const key = installKey('welcome.s3.install', os);
+    installTextEl.setAttribute('data-i18n', key);
+    installTextEl.textContent = t(key);
+  }
   let current = 'checking';
   let lastStatus = null;
+  let lastApp = null;
+  let returned = false;
 
   function render(state) {
     current = state;
@@ -201,14 +239,21 @@ export function initLocalAi({ doc = globalThis.document, api = ext, detect = () 
       li.textContent = line;
       listEl.appendChild(li);
     }
-    if (forbiddenEl) forbiddenEl.hidden = status?.ollama?.error !== 'forbidden (403)';
+    const notes = setupNotes(status);
+    if (forbiddenEl) forbiddenEl.hidden = !notes.forbidden;
+    if (installEl) installEl.hidden = !notes.install;
+    if (linkEl) {
+      const l = appLink(lastApp);
+      linkEl.setAttribute('href', l.href);
+      linkEl.textContent = t(l.app ? 'welcome.ai.openApp' : 'welcome.ai.openDocs');
+    }
   }
 
   async function probe() {
     if (current !== 'granted') return null;
     let status = null;
     try {
-      status = await detect();
+      [status, lastApp] = await Promise.all([detect(), Promise.resolve().then(probeApp).catch(() => null)]);
     } catch {
       status = null;
     }
@@ -235,6 +280,13 @@ export function initLocalAi({ doc = globalThis.document, api = ext, detect = () 
       async (ok) => {
         render(ok ? 'granted' : 'denied');
         if (ok) await probe();
+        const goBack = typeof autoReturn === 'boolean' ? autoReturn : openedForSetup(doc);
+        if (ok && goBack && !returned) {
+          // Opened by the panel's "Use free AI": back to YouTube Music, where the panel continues by itself.
+          returned = true;
+          if (statusEl) statusEl.textContent = t('welcome.ai.back');
+          try { await back(); } catch { /* the user can switch tabs */ }
+        }
         return current;
       },
       () => {
