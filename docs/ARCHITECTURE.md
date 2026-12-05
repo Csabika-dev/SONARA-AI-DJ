@@ -34,7 +34,8 @@
                 ├── /api/analysis/:id  (analysis cache, computed in the browser by src/analysis)│
                 ├── /api/yt/search     (discovery for YouTube mode)                            │
                 ├── /api/plan          (local AI or Claude: vibe → journey, with a fallback)   │
-                └── /api/ai            (planner settings and status, host only)                │
+                ├── /api/ai            (planner settings and status, host only)                │
+                └── /api/remix/*       (Remix Studio, host only: server/remix → Python worker)  │
             └──────────────────────────────────────────────────────────────────────────────┘
 
  Claude Desktop / Claude Code ──stdio──► server/mcp.js ──WS role=agent──► server ──► host controller
@@ -67,6 +68,7 @@ Track = {
   bpm, key /* Camelot "8A" */, energy /* 0..1 */, danceability /* 0..1 */, popularity /* 0..1 */,
   estimated: bool,             // true = attributes guessed from genre, not measured
   structure: { beatOffset, introEnd, outroStart, drops: [s], breakdowns: [{start,end}], phraseBeats } | null,
+  remix?: { kind: 'stem-edit', preset, sources: [trackId], status: 'ready' | 'stale' }, // only Remix Studio remixes (id 'rx-' + 16 hex), docs/REMIX.md
 }
 ```
 

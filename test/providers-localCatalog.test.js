@@ -81,6 +81,17 @@ test('localCatalog: discover honours exclude and limit', async () => {
   assert.ok(!['a1', 'u1'].includes(list[0].id));
 });
 
+test('localCatalog: Remix Studio assets are never discovered on their own, only queued on purpose', async () => {
+  const rx = { id: 'rx-0123456789abcdef', title: 'Analysed (Acapella)', artist: 'X', genres: ['Techno'], duration: 240, bpm: 130, key: '8A', energy: 0.8, estimated: false,
+    remix: { kind: 'stem-edit', preset: 'acapella', sources: ['a1'], status: 'ready' } };
+  const cat = createLocalCatalog({ api: fakeApi({ tracks: [...libraryTracks(), rx] }), analyzer: null });
+  const list = await cat.discover({}, { exclude: new Set(), limit: 40 });
+  assert.ok(list.length > 0);
+  assert.ok(!list.some((t) => t.id === rx.id), 'not a discovery candidate');
+  const looked = await cat.lookup([{ id: rx.id }]);
+  assert.deepEqual(looked.map((t) => t.id), [rx.id], '"Add to set" still finds it');
+});
+
 test('localCatalog: library is cached for 60 s, then refreshed; stale copy survives a failed refresh', async () => {
   let now = 0;
   const api = fakeApi();

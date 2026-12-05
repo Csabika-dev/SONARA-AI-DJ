@@ -2,14 +2,17 @@
 // Bodies are validated against the analyzeTrack() output shape (ARCHITECTURE §3); unknown
 // fields are dropped so the cache can't be used to store arbitrary data.
 
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
 export const MAX_ANALYSIS_BYTES = 256 * 1024;
 export const TRACK_ID_RE = /^[0-9a-f]{16}$/;
-// Analysis cache ids: a library track id, or `yt-<videoId>` for a YouTube video measured in capture mode (CONTRACTS §6).
-export const ANALYSIS_ID_RE = /^(?:[0-9a-f]{16}|yt-[A-Za-z0-9_-]{11})$/;
+/** Remix Studio assets (docs/REMIX.md): `rx-` + 16 hex, served like library tracks. */
+export const RX_ID_RE = /^rx-[0-9a-f]{16}$/;
+// Analysis cache ids: a library track id, `yt-<videoId>` for a YouTube video measured in capture mode (CONTRACTS §6),
+// or `rx-<16hex>` for a Remix Studio asset.
+export const ANALYSIS_ID_RE = /^(?:[0-9a-f]{16}|yt-[A-Za-z0-9_-]{11}|rx-[0-9a-f]{16})$/;
 
 const num = z.number(); // zod rejects NaN and ±Infinity
 const opt = (schema) => schema.nullable().optional();
@@ -107,9 +110,17 @@ export function createAnalysisStore({ dataDir }) {
     cache.set(id, analysis);
   }
 
+  /** Forgets an entry and deletes its file (used when a Remix Studio asset is deleted). */
+  async function remove(id) {
+    if (!ANALYSIS_ID_RE.test(id)) throw new Error('Invalid track id');
+    cache.delete(id);
+    await rm(path.join(dir, `${id}.json`), { force: true });
+  }
+
   return {
     load,
     put,
+    remove,
     get: (id) => cache.get(id) ?? null,
     get size() { return cache.size; },
   };

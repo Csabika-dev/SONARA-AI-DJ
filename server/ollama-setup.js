@@ -59,9 +59,9 @@ export const SELECTING_STATUS = 'selecting model';
  * Why `ollama serve` could not be started, without the binary path: Node's spawn error message contains the
  * absolute path (and so the OS account name), which must never reach the page or the log. → 'EACCES' | ...
  */
-export function spawnErrorText(err) {
+export function spawnErrorText(err, what = 'Ollama') {
   const code = typeof err?.code === 'string' && /^[A-Z][A-Z0-9_]{1,30}$/.test(err.code) ? err.code : null;
-  return code ? `Could not start Ollama (${code})` : 'Could not start Ollama';
+  return code ? `Could not start ${what} (${code})` : `Could not start ${what}`;
 }
 
 /**
@@ -191,9 +191,9 @@ async function readPartMeta(file) {
  * so when the file changed in between (a new Ollama release) the server sends the whole new file (200) instead of
  * the rest of a different one. A partial file without a validator is not resumed. Calls onProgress({ completed,
  * total }). → { bytes, resumed }. Throws Error with `code`: 'insecure' | 'http' | 'incomplete' | 'too-big' |
- * 'stalled' | 'aborted' | 'network'.
+ * 'stalled' | 'aborted' | 'network'. `label` names the download in messages (also used by server/remix/runtime.js).
  */
-export async function downloadFile({ url, dest, fetchImpl = globalThis.fetch, signal, onProgress = () => {}, stallMs = PULL_STALL_MS, maxBytes = INSTALLER_MAX_BYTES }) {
+export async function downloadFile({ url, dest, fetchImpl = globalThis.fetch, signal, onProgress = () => {}, stallMs = PULL_STALL_MS, maxBytes = INSTALLER_MAX_BYTES, label = 'Ollama' }) {
   const fail = (code, message) => Object.assign(new Error(message), { code });
   if (!/^https:\/\//i.test(url)) throw fail('insecure', 'The installer must be downloaded over HTTPS');
   const part = `${dest}.part`;
@@ -222,7 +222,7 @@ export async function downloadFile({ url, dest, fetchImpl = globalThis.fetch, si
     try {
       res = await fetchImpl(url, { method: 'GET', redirect: 'follow', signal: ctrl.signal, headers: have > 0 ? { Range: `bytes=${have}-`, 'If-Range': validator } : {} });
     } catch (err) {
-      throw ctrl.signal.aborted ? err : fail('network', `Could not download Ollama: ${clip(err?.message || err)}`);
+      throw ctrl.signal.aborted ? err : fail('network', `Could not download ${label}: ${clip(err?.message || err)}`);
     }
     if (typeof res.url === 'string' && res.url && !/^https:\/\//i.test(res.url)) throw fail('insecure', 'The installer download was redirected away from HTTPS');
     if (res.status === 416 && have > 0) {
@@ -230,7 +230,7 @@ export async function downloadFile({ url, dest, fetchImpl = globalThis.fetch, si
       await rm(part, { force: true });
       signal?.removeEventListener('abort', onAbort);
       clearTimeout(stallTimer);
-      return downloadFile({ url, dest, fetchImpl, signal, onProgress, stallMs, maxBytes });
+      return downloadFile({ url, dest, fetchImpl, signal, onProgress, stallMs, maxBytes, label });
     }
     const header = (name) => {
       const v = res.headers?.get?.(name);
@@ -248,7 +248,7 @@ export async function downloadFile({ url, dest, fetchImpl = globalThis.fetch, si
         await rm(metaFile, { force: true });
         signal?.removeEventListener('abort', onAbort);
         clearTimeout(stallTimer);
-        return downloadFile({ url, dest, fetchImpl, signal, onProgress, stallMs, maxBytes });
+        return downloadFile({ url, dest, fetchImpl, signal, onProgress, stallMs, maxBytes, label });
       }
       append = true;
       const m = /\/(\d+)\s*$/.exec(header('content-range') || '');
@@ -259,11 +259,11 @@ export async function downloadFile({ url, dest, fetchImpl = globalThis.fetch, si
       // Remember which file this is, so an interrupted download is only resumed while the server has the same one.
       await writeFile(metaFile, JSON.stringify({ url, etag: header('etag'), lastModified: header('last-modified') }));
     } else {
-      throw fail('http', `The Ollama download answered HTTP ${res.status}`);
+      throw fail('http', `The ${label} download answered HTTP ${res.status}`);
     }
     if (total > maxBytes) throw fail('too-big', 'The installer is unexpectedly large');
     const reader = res.body?.getReader?.();
-    if (!reader) throw fail('network', 'The Ollama download sent no data');
+    if (!reader) throw fail('network', `The ${label} download sent no data`);
     out = createWriteStream(part, { flags: append ? 'a' : 'w' });
     const outError = new Promise((_, reject) => out.once('error', reject));
     outError.catch(() => {});
@@ -280,15 +280,15 @@ export async function downloadFile({ url, dest, fetchImpl = globalThis.fetch, si
     }
     await new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())));
     out = null;
-    if (total && completed !== total) throw fail('incomplete', 'The Ollama download stopped before it finished');
+    if (total && completed !== total) throw fail('incomplete', `The ${label} download stopped before it finished`);
     await rename(part, dest);
     await rm(metaFile, { force: true });
     return { bytes: completed, resumed: append };
   } catch (err) {
-    if (stalled) throw fail('stalled', `The Ollama download sent nothing for ${Math.round(stallMs / 1000)} s. Check the internet connection and try again`);
+    if (stalled) throw fail('stalled', `The ${label} download sent nothing for ${Math.round(stallMs / 1000)} s. Check the internet connection and try again`);
     if (ctrl.signal.aborted || signal?.aborted) throw fail('aborted', 'Cancelled');
     if (err?.code && typeof err.code === 'string' && /^[a-z-]+$/.test(err.code)) throw err;
-    throw fail('network', `Could not download Ollama: ${clip(err?.message || err)}`);
+    throw fail('network', `Could not download ${label}: ${clip(err?.message || err)}`);
   } finally {
     clearTimeout(stallTimer);
     signal?.removeEventListener('abort', onAbort);

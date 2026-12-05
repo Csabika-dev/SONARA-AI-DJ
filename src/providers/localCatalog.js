@@ -49,7 +49,9 @@ export function createLocalCatalog({ api, analyzer, now = Date.now, rng = Math.r
   }
 
   async function discover(target = {}, { exclude = new Set(), limit = 40 } = {}) {
-    const all = [...(await library()).values()].filter((t) => !exclude.has(t.id) && !t.unplayable);
+    // Remix Studio assets (`remix` field) play only when queued on purpose ("Add to set"): an acapella or an
+    // instrumental picked on its own, or the original and its edit back to back, would sound like a mistake.
+    const all = [...(await library()).values()].filter((t) => !exclude.has(t.id) && !t.unplayable && !t.remix);
     return prefilter(all, target, limit, rng);
   }
 

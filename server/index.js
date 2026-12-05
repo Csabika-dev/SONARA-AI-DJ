@@ -14,6 +14,7 @@ import { createAuth } from './auth.js';
 import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.js';
 import { CLOSE_CODES, createHub } from './hub.js';
 import { createLibrary } from './library.js';
+import { createRemix } from './remix/index.js';
 import { serveStatic } from './static.js';
 import { DEFAULT_MAX_PAYLOAD, acceptWebSocket, rejectUpgrade } from './ws.js';
 import { createYouTubeSearch } from './youtube.js';
@@ -102,7 +103,7 @@ function createUpgradeHandler({ auth, hub, sockets }) {
 
 /**
  * Creates and starts the server.
- * → { port, url, auth, hub, library, planner, youtube, httpServer, ready, aiAutostarted, close() }
+ * → { port, url, auth, hub, library, planner, youtube, remix, httpServer, ready, aiAutostarted, close() }
  * `ready` resolves when the first library scan has finished.
  */
 export async function createServer({
@@ -119,6 +120,7 @@ export async function createServer({
   log = consoleLog,
   ollamaOptions = {}, // fakes for the one-click Ollama helpers (tests)
   aiAutostart = false, // `npm start` passes true: start an installed Ollama when the saved AI setting uses it
+  remixOptions = {}, // Remix Studio overrides (tests): { runtime, runtimeOptions, jobOptions, config }
 } = {}) {
   await mkdir(dataDir, { recursive: true });
   const config = await readConfig(dataDir);
@@ -146,14 +148,22 @@ export async function createServer({
     ...(aiDetect ? { detect: aiDetect } : {}),
   });
   const youtube = createYouTubeSearch({ fetchImpl, apiKey: youtubeApiKey });
+  const version = await packageVersion();
+  // Remix Studio (docs/REMIX.md): nothing is installed or started here; the queue resumes after the first scan.
+  const remix = createRemix({
+    dataDir, library, hub, log, version, config: remixOptions.config ?? config.remix,
+    runtime: remixOptions.runtime ?? null, runtimeOptions: remixOptions.runtimeOptions ?? {}, jobOptions: remixOptions.jobOptions ?? {},
+  });
+  await remix.init();
   const handleApi = createApi({
     auth,
     hub,
     library,
     planner,
     youtube,
-    version: await packageVersion(),
+    version,
     log,
+    remix,
     taste: createTasteFile({ dataDir, log }), // data/taste.json (Like / Dislike / Ban, host only)
     saveConfig: async (patch) => writeConfig(dataDir, { ...(await readConfig(dataDir)), ...patch }),
     ollamaOptions,
@@ -184,7 +194,8 @@ export async function createServer({
     });
   });
   const actualPort = httpServer.address().port;
-  const ready = library.scan().catch((err) => log('error', `Library scan failed: ${err.message}`));
+  const ready = library.scan().catch((err) => log('error', `Library scan failed: ${err.message}`))
+    .then(() => remix.start().catch((err) => log('warn', `Remix Studio could not start: ${err.message}`)));
   // After a reboot the free AI just works: start the installed Ollama in the background (never downloads).
   const aiAutostarted = aiAutostart && handleApi.autostartAi
     ? handleApi.autostartAi().catch((err) => { log('warn', `Could not start Ollama: ${err.message}`); return { ok: false }; })
@@ -198,10 +209,12 @@ export async function createServer({
     library,
     planner,
     youtube,
+    remix,
     httpServer,
     ready,
     aiAutostarted,
     async close() {
+      await remix.close().catch(() => {});
       hub.closeAll();
       for (const socket of upgradedSockets) socket.destroy();
       await new Promise((resolve) => {

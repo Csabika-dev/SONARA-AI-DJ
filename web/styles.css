@@ -560,3 +560,28 @@ body.yt-mode.is-running .yt-players iframe { border: 0; border-radius: 8px; disp
 .view-live.is-paused .viz-canvas { opacity: .35; }
 .viz-toggle[aria-pressed="true"] { color: var(--accent-light); border-color: var(--accent-a); background: rgba(109, 40, 217, .18); }
 @media (prefers-reduced-motion: reduce) { .viz-canvas { opacity: .6; transition: none; } }
+
+/* ---------------------------------------------------------------- Remix Studio (web/ui/remixView.js) */
+
+.view-remix { display: flex; flex-direction: column; gap: 1.2rem; }
+.remix-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.2rem; align-items: start; }
+.remix-col { display: flex; flex-direction: column; gap: 1.2rem; min-width: 0; }
+.view-remix .card > .eyebrow { margin-bottom: .8rem; }
+.remix-notice { color: var(--text-dim); }
+.remix-intro { margin-top: .2rem; }
+.remix-gains { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem 1.2rem; margin-top: .8rem; }
+.remix-gain .value { color: var(--accent-light); font-variant-numeric: tabular-nums; }
+.remix-create { margin-top: 1rem; }
+.remix-create:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.remix-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "dot name actions" ". status actions" "progress progress progress"; }
+.remix-row .deck-dot { grid-area: dot; }
+.remix-row .deck-name { grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.remix-row .deck-status { grid-area: status; }
+.remix-actions { grid-area: actions; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: .3rem; }
+.remix-actions .btn-ghost.small, .remix-actions .btn-secondary.small { margin-top: 0; }
+.remix-progress { grid-area: progress; margin-top: .3rem; }
+.remix-sub { margin: 1.2rem 0 .6rem; }
+.remix-jobs:empty, .remix-assets:empty { display: none; }
+.remix-legal { margin-top: 1rem; }
+@media (max-width: 1100px) { .remix-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 34rem) { .remix-gains { grid-template-columns: minmax(0, 1fr); } }

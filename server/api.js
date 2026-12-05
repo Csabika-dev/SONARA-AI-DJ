@@ -4,10 +4,12 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, TRACK_ID_RE, validateAnalysis } from './analysis-store.js';
+import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, validateAnalysis } from './analysis-store.js';
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import { MAX_TASTE_BYTES } from './taste.js';
 import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
+import { MAX_STEM_CACHE_GB, MIN_STEM_CACHE_GB } from './remix/index.js';
+import { JOB_ID_RE } from './remix/jobs.js';
 import {
   HttpError, bearerToken, clientIp, isLocalRequest, readJson, sendJson,
 } from './http-util.js';
@@ -80,7 +82,8 @@ export function lanUrls(port) {
 }
 
 function requireTrackId(id) {
-  if (!TRACK_ID_RE.test(id)) throw new HttpError(404, 'Unknown track');
+  // Library tracks, and Remix Studio assets (rx-…, files SONARA made under its data folder).
+  if (!TRACK_ID_RE.test(id) && !RX_ID_RE.test(id)) throw new HttpError(404, 'Unknown track');
   return id;
 }
 
@@ -90,7 +93,7 @@ function requireAnalysisId(id) {
 }
 
 /** Builds the API request handler over the server's services. */
-export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {} }) {
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null }) {
   // ---- guards ----
   const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
 
@@ -220,7 +223,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     }
     const paths = {};
     for (const id of body.ids) {
-      if (typeof id !== 'string' || !TRACK_ID_RE.test(id) || Object.hasOwn(paths, id)) continue;
+      if (typeof id !== 'string' || !(TRACK_ID_RE.test(id) || RX_ID_RE.test(id)) || Object.hasOwn(paths, id)) continue;
       const entry = library.getFile(id);
       if (entry) paths[id] = entry.file;
     }
@@ -258,7 +261,8 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
   async function putAnalysis(req, res, url, id) {
     requireToken(req, url);
     requireAnalysisId(id);
-    // Library tracks must exist; `yt-<videoId>` entries come from capture-mode pre-listens (CONTRACTS §6).
+    // Library tracks and remix assets (rx-…) must exist; `yt-<videoId>` entries come from capture-mode pre-listens
+    // (CONTRACTS §6).
     if (!id.startsWith('yt-') && !library.getFile(id)) throw new HttpError(404, 'Unknown track');
     const body = await readJson(req, MAX_ANALYSIS_BYTES);
     const checked = validateAnalysis(body);
@@ -456,6 +460,115 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, { ok: true, tracks: Object.keys(saved.tracks).length, updatedAt: saved.updatedAt });
   }
 
+  // ---- Remix Studio (docs/REMIX.md; host only, except that ready remixes stream like tracks) ----
+  // Jobs and the runtime setup are server-owned: started by a click on this computer, followed with GET.
+  function requireRemix(req, url) {
+    requireHost(req, url);
+    if (!remix?.enabled) throw new HttpError(404, 'Remix Studio is not enabled');
+    return remix;
+  }
+
+  async function remixRuntimeGet(req, res, url) {
+    const r = requireRemix(req, url);
+    sendJson(res, 200, { runtime: await r.runtime.state() });
+  }
+
+  async function remixRuntimeSetup(req, res, url) {
+    const r = requireRemix(req, url);
+    await readJson(req, 1024).catch(() => ({})); // body optional
+    if (r.jobs.active) throw new HttpError(409, 'The remix engine is working on a job: wait for it to finish');
+    const setup = r.runtime.setup();
+    if (setup.state === 'error' && setup.error?.code === 'busy') throw new HttpError(409, setup.error.message);
+    sendJson(res, 202, { setup });
+  }
+
+  async function remixRuntimeCancel(req, res, url) {
+    const r = requireRemix(req, url);
+    await readJson(req, 1024).catch(() => ({}));
+    sendJson(res, 200, r.runtime.cancelSetup());
+  }
+
+  async function remixCreate(req, res, url) {
+    const r = requireRemix(req, url);
+    const body = await readJson(req, 4 * 1024);
+    const result = await r.jobs.submit(body);
+    if (!result.ok) throw new HttpError(result.status, result.error);
+    sendJson(res, 202, { job: result.job });
+  }
+
+  function remixJobs(req, res, url) {
+    const r = requireRemix(req, url);
+    sendJson(res, 200, { jobs: r.jobs.list() });
+  }
+
+  function requireJobId(id) {
+    if (!JOB_ID_RE.test(id)) throw new HttpError(404, 'Unknown remix job');
+    return id;
+  }
+
+  function remixJob(req, res, url, id) {
+    const r = requireRemix(req, url);
+    const job = r.jobs.get(requireJobId(id));
+    if (!job) throw new HttpError(404, 'Unknown remix job');
+    sendJson(res, 200, { job });
+  }
+
+  async function remixJobCancel(req, res, url, id) {
+    const r = requireRemix(req, url);
+    await readJson(req, 1024).catch(() => ({}));
+    const result = r.jobs.cancel(requireJobId(id));
+    if (!result.ok) throw new HttpError(result.status, result.error);
+    sendJson(res, 200, { job: result.job });
+  }
+
+  async function remixJobRunNow(req, res, url, id) {
+    const r = requireRemix(req, url);
+    await readJson(req, 1024).catch(() => ({}));
+    const result = r.jobs.runNow(requireJobId(id));
+    if (!result.ok) throw new HttpError(result.status, result.error);
+    sendJson(res, 200, { job: result.job });
+  }
+
+  async function remixAssets(req, res, url) {
+    const r = requireRemix(req, url);
+    sendJson(res, 200, { assets: r.assets.list(), usage: { assetBytes: r.assets.bytes(), stems: await r.stems.usage() } });
+  }
+
+  async function remixAssetDelete(req, res, url, id) {
+    const r = requireRemix(req, url);
+    if (!RX_ID_RE.test(id) || !r.assets.has(id)) throw new HttpError(404, 'Unknown remix');
+    if (r.jobs.list().some((j) => j.assetId === id && (j.state === 'queued' || j.state === 'running'))) {
+      throw new HttpError(409, 'That remix is being made right now');
+    }
+    // A running set may be playing this remix or have it queued (DJState carries no queue ids): its deck streams
+    // the file with range requests, so deleting it now would stop the music mid-track.
+    if (hub?.state?.running === true) {
+      throw new HttpError(409, 'Remixes can be deleted after the set: the set may be playing this one');
+    }
+    await r.assets.remove(id);
+    sendJson(res, 200, { ok: true });
+  }
+
+  function remixSettingsGet(req, res, url) {
+    const r = requireRemix(req, url);
+    const { enabled, stemCacheGB } = r.config;
+    sendJson(res, 200, { settings: { enabled, stemCacheGB } });
+  }
+
+  async function remixSettingsSet(req, res, url) {
+    const r = requireRemix(req, url);
+    const body = await readJson(req, 1024);
+    const gb = body.stemCacheGB;
+    if (typeof gb !== 'number' || !Number.isFinite(gb) || gb < MIN_STEM_CACHE_GB || gb > MAX_STEM_CACHE_GB) {
+      throw new HttpError(400, `stemCacheGB must be a number from ${MIN_STEM_CACHE_GB} to ${MAX_STEM_CACHE_GB}`);
+    }
+    r.setStemCacheGB(gb);
+    const { enabled, stemCacheGB, runtimeDir } = r.config;
+    await saveConfig({ remix: { enabled, stemCacheGB, ...(runtimeDir ? { runtimeDir } : {}) } });
+    r.stems.prune().catch((err) => log('warn', `Stem cache cleanup failed: ${err.message}`));
+    sendJson(res, 200, { settings: { enabled, stemCacheGB } });
+  }
+
   // ---- routing ----
   const routes = [
     ['GET', /^\/api\/taste$/, getTaste],
@@ -485,6 +598,18 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/ai\/setup$/, setupGet],
     ['POST', /^\/api\/ai\/setup$/, setupStart],
     ['POST', /^\/api\/ai\/setup\/cancel$/, setupCancel],
+    ['POST', /^\/api\/remix$/, remixCreate],
+    ['GET', /^\/api\/remix\/runtime$/, remixRuntimeGet],
+    ['POST', /^\/api\/remix\/runtime\/setup$/, remixRuntimeSetup],
+    ['POST', /^\/api\/remix\/runtime\/cancel$/, remixRuntimeCancel],
+    ['GET', /^\/api\/remix\/jobs$/, remixJobs],
+    ['GET', /^\/api\/remix\/jobs\/([^/]+)$/, remixJob],
+    ['POST', /^\/api\/remix\/jobs\/([^/]+)\/cancel$/, remixJobCancel],
+    ['POST', /^\/api\/remix\/jobs\/([^/]+)\/run-now$/, remixJobRunNow],
+    ['GET', /^\/api\/remix\/assets$/, remixAssets],
+    ['DELETE', /^\/api\/remix\/assets\/([^/]+)$/, remixAssetDelete],
+    ['GET', /^\/api\/remix\/settings$/, remixSettingsGet],
+    ['POST', /^\/api\/remix\/settings$/, remixSettingsSet],
   ];
 
   /** Handles /api/* requests. Returns false for paths that aren't API routes. */
@@ -513,5 +638,6 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     return r;
   };
   handleApi.ollama = ollama;
+  handleApi.remix = remix;
   return handleApi;
 }

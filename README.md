@@ -29,6 +29,8 @@ It runs on your own computer: a small Node server, a desktop web app in your bro
 - **Self-healing playback**: unplayable or broken tracks are skipped without interrupting the music; a session
   survives a browser reload for two hours (it remembers what it played). Small libraries keep playing: when every
   track has been heard, the least recently played ones come back.
+- **Remix Studio** (your own music): instrumentals, acapellas, rebalanced mixes and extended drums-only intros, made
+  on your computer by stem separation (Demucs) and played in sets like any other track. See [Remix Studio](#remix-studio).
 
 ## Quick start
 
@@ -234,6 +236,20 @@ Firefox build.
 steps and privacy notes in its README). The original "YT Music Auto DJ" Chrome extension,
 which mixed directly inside the YouTube Music tab, is kept in [`extension/legacy/`](extension/legacy/README.md).
 
+## Remix Studio
+
+The **Remix** tab makes new versions of your own music files: Instrumental, Acapella, Rebalance (each of vocals,
+drums, bass and other sounds louder or quieter) and Extended intro (8 to 64 bars of the track's own drums before the
+whole track). Remixes stay on your computer, keep the source's beat grid, and you can add them to the running set.
+
+The first time, press **Set up remix engine**: SONARA installs a private Python with PyTorch and Demucs in your user
+folder (about 3.9 GB with an NVIDIA graphics card, about 1 GB on the processor only; the page shows the size first).
+The separation model is downloaded from its original source on first use: its author has stated no licence for it, so
+it is for personal use only and never bundled with SONARA. YouTube tracks can't be remixed.
+
+Details, routes and settings (`remix.enabled`, `remix.stemCacheGB`, `remix.runtimeDir` in `data/config.json`):
+[docs/REMIX.md](docs/REMIX.md).
+
 ## Tests
 
 ```bash
@@ -241,15 +257,18 @@ npm test
 ```
 
 Runs every `test/*.test.js` and `mobile/test/*.test.js` file with Node's built-in test runner (`node:test`). One area
-at a time: `node --test test/engine-*.test.js` (also `audio-`, `analysis-`, `capture-` (the extension), `providers-`, `server-`, `web-`).
+at a time: `node --test test/engine-*.test.js` (also `audio-`, `analysis-`, `capture-` (the extension), `providers-`, `remix-`, `server-`, `web-`).
+The Remix Studio tests use a fake Python worker, so no Python is needed.
 
 ## Project layout
 
 ```
 server/            Node HTTP + WebSocket server (no framework): REST API, library scan and tags, pairing/auth,
-                   YouTube search, AI planner (local model / Claude), MCP server for the Claude app, phone hub
+                   YouTube search, AI planner (local model / Claude), MCP server for the Claude app, phone hub;
+                   server/remix/ = Remix Studio (Python runtime setup, worker.py, job queue, stem cache, remixes)
 web/               Desktop app (the "host"): index.html, app.js (bootstrap), controller.js (every command), ui/ views,
                    analysis-worker.js
+src/remix/         Remix Studio recipes (pure): presets, recipe ids, render plans, the remix's beat grid
 src/ai/            Journey-plan schema and the local AI client (Ollama, LM Studio), shared by server, web and extension
 src/engine/        The DJ brain (pure JS, Node-testable): moods, journeys, track selection, transitions, FX automation,
                    the DJSession
@@ -260,7 +279,8 @@ src/providers/     Catalogs (discovery) and performers (playback) for local file
 mobile/            Android remote (Expo / React Native)
 extension/         SONARA Capture Chrome extension; extension/legacy/ = the old auto-DJ extension
 site/              Project website
-docs/              ARCHITECTURE.md (design, protocol, limitations) and CONTRACTS.md (module interfaces)
+docs/              ARCHITECTURE.md (design, protocol, limitations), CONTRACTS.md (module interfaces), REMIX.md
+                   (Remix Studio), FREE-AI.md
 test/              node:test suites, one file per area
 ```
 

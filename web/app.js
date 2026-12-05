@@ -6,6 +6,7 @@ import { h, toast } from './ui/dom.js';
 import { analysisStatus, hexToRgbTriplet } from './ui/format.js';
 import { createStartView } from './ui/startView.js';
 import { createLiveView } from './ui/liveView.js';
+import { createRemixView } from './ui/remixView.js'; // Remix Studio (docs/REMIX.md)
 import { mountLastSetOnStart } from './ui/saveSetDialog.js'; // save-set hook
 import { createSoundDrawer } from './ui/soundDrawer.js';
 import { createSettingsPanel } from './ui/settingsPanel.js';
@@ -322,8 +323,36 @@ async function boot() {
     },
   });
 
+  // Remix Studio (docs/REMIX.md): host-only routes; the view polls only while its tab is open.
+  const remix = createRemixView({
+    controller,
+    services: {
+      runtime: () => api.get('/api/remix/runtime'),
+      setup: () => api.post('/api/remix/runtime/setup', {}),
+      cancelSetup: () => api.post('/api/remix/runtime/cancel', {}),
+      jobs: () => api.get('/api/remix/jobs'),
+      create: (body) => api.post('/api/remix', body),
+      cancelJob: (id) => api.post(`/api/remix/jobs/${encodeURIComponent(id)}/cancel`, {}),
+      runNow: (id) => api.post(`/api/remix/jobs/${encodeURIComponent(id)}/run-now`, {}),
+      assets: () => api.get('/api/remix/assets'),
+      deleteAsset: async (id) => {
+        const res = await api.raw(`/api/remix/assets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        return res.json();
+      },
+      library: () => api.get('/api/library'),
+      trackUrl: (id) => api.withToken(`/api/track/${encodeURIComponent(id)}`),
+      addToSet: async (id) => {
+        sources.local?.catalog?.invalidate?.(); // the new remix must be in the catalog's library copy
+        const ack = await controller.dispatch('queueTracks', { tracks: [{ id }] });
+        if (ack?.ok && !(Number(ack.result?.queued) > 0)) return { ok: false, error: t('remix.notAdded') };
+        return ack;
+      },
+      onReady: () => library.reload(),
+    },
+  });
+
   const views = document.getElementById('views');
-  views.append(start.el, live.el);
+  views.append(start.el, live.el, remix.el);
   const lastSet = mountLastSetOnStart(start.el, { controller }); // save-set hook: Save set stays reachable after Stop
   document.getElementById('overlays').append(sound.el, settings.el);
 
@@ -359,11 +388,15 @@ async function boot() {
 
   const tabStart = document.getElementById('tab-start');
   const tabLive = document.getElementById('tab-live');
+  const tabRemix = document.getElementById('tab-remix');
   const soundBtn = document.getElementById('btn-sound');
   const statusEl = document.getElementById('status');
   const linkEl = document.getElementById('link');
   tabStart.addEventListener('click', () => showView('start'));
   tabLive.addEventListener('click', () => showView('live'));
+  tabRemix?.addEventListener('click', () => showView('remix'));
+  // Remix Studio switched off in the config (the routes answer 404): no tab.
+  api.get('/api/remix/runtime').catch((err) => { if (tabRemix && /HTTP 404/.test(String(err?.message))) tabRemix.hidden = true; });
   soundBtn.addEventListener('click', () => (sound.isOpen() ? sound.close() : sound.open()));
   document.getElementById('btn-settings').addEventListener('click', () => settings.open());
   // i18n: the small EN | HU switch in the top bar (the same choice as Settings → Language).
@@ -375,8 +408,12 @@ async function boot() {
     view = name;
     start.el.hidden = name !== 'start';
     live.el.hidden = name !== 'live';
+    remix.el.hidden = name !== 'remix';
     tabStart.setAttribute('aria-selected', String(name === 'start'));
     tabLive.setAttribute('aria-selected', String(name === 'live'));
+    tabRemix?.setAttribute('aria-selected', String(name === 'remix'));
+    if (name === 'remix') remix.attach();
+    else remix.stop();
   }
 
   // Shown when another SONARA tab took over the host role (the hub closes this tab's socket with code 4000).
@@ -427,6 +464,7 @@ async function boot() {
     lastSet.update(state); // save-set hook
     live.update(state); // also when hidden: Space/pause reads its state; the curve skips drawing while hidden
     sound.update(state);
+    remix.update(state);
     syncYouTubeVolume(state);
   }
 

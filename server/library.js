@@ -184,7 +184,11 @@ export function createLibrary({ dataDir, musicDir = null, log = () => {} }) {
   const cacheFile = path.join(dataDir, 'library-cache.json');
   let root = musicDir ? path.resolve(musicDir) : null;
   let entries = new Map(); // id → { track, file, mime, embeddedArt, coverFile }
+  // Files SONARA made itself (Remix Studio assets under the data folder): id → { track, file, mime, artworkOf }.
+  // Listed and streamed like scanned tracks, never written into the music folder, kept across rescans.
+  const virtuals = new Map();
   let scanning = null;
+  const scanListeners = new Set(); // called after every finished scan (Remix Studio re-checks its sources)
   let fileCache = {}; // relPath → { size, mtimeMs, meta }
   const artCache = new Map(); // small LRU of artwork buffers
 
@@ -275,6 +279,13 @@ export function createLibrary({ dataDir, musicDir = null, log = () => {} }) {
     artCache.clear();
     await saveCache().catch((err) => log('warn', `Could not save library cache: ${err.message}`));
     log('info', `Library: ${entries.size} tracks in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    for (const fn of scanListeners) {
+      try {
+        Promise.resolve(fn()).catch((err) => log('warn', `After-scan task failed: ${err.message}`));
+      } catch (err) {
+        log('warn', `After-scan task failed: ${err.message}`);
+      }
+    }
   }
 
   /** Starts (or joins) a scan. */
@@ -301,6 +312,8 @@ export function createLibrary({ dataDir, musicDir = null, log = () => {} }) {
   }
 
   async function getArtwork(id) {
+    const virtual = virtuals.get(id);
+    if (virtual) return virtual.artworkOf && entries.has(virtual.artworkOf) ? getArtwork(virtual.artworkOf) : null;
     const entry = entries.get(id);
     if (!entry) return null;
     if (artCache.has(id)) return artCache.get(id);
@@ -322,20 +335,37 @@ export function createLibrary({ dataDir, musicDir = null, log = () => {} }) {
     /** Loads the analysis cache; call once before serving. */
     init: () => analysis.load(),
     scan,
+    /** fn() runs after every finished scan (not awaited). → an unsubscribe function. */
+    onScan(fn) {
+      scanListeners.add(fn);
+      return () => scanListeners.delete(fn);
+    },
     setMusicDir,
     get musicDir() { return root; },
     get scanning() { return scanning !== null; },
     get size() { return entries.size; },
-    tracks: () => [...entries.values()].map(mergedTrack),
+    tracks: () => [...entries.values(), ...virtuals.values()].map(mergedTrack),
     getTrack: (id) => {
-      const entry = entries.get(id);
+      const entry = entries.get(id) ?? virtuals.get(id);
       return entry ? mergedTrack(entry) : null;
     },
     /** { file, mime } for streaming, or null. */
     getFile: (id) => {
-      const entry = entries.get(id);
+      const entry = entries.get(id) ?? virtuals.get(id);
       return entry ? { file: entry.file, mime: entry.mime } : null;
     },
+    /** True for a scanned file in the music folder (not a virtual entry). */
+    isScanned: (id) => entries.has(id),
     getArtwork,
+    /**
+     * Lists a file SONARA made (a Remix Studio asset) as a track: `track` is its Track (id included), `file` an
+     * absolute path under the data folder, `artworkOf` the library track whose cover it shows. Replaces an earlier one.
+     */
+    registerVirtual(id, { file, mime, track, artworkOf = null }) {
+      if (entries.has(id)) throw new Error('A library track already has this id');
+      virtuals.set(id, { track: { ...track, id }, file, mime, artworkOf });
+    },
+    unregisterVirtual: (id) => virtuals.delete(id),
+    get virtualCount() { return virtuals.size; },
   };
 }

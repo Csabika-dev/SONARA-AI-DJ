@@ -175,11 +175,12 @@ and a setup error (`isSetupError`) returns it to `pending`.
 | `GET /api/host-token` | loopback only | `{ token, pairingCode, lanUrls, musicDir }` |
 | `POST /api/pair` `{ code }` | none, rate-limited (5 tries / min / IP) | `{ token }` or 401. 20 wrong codes (any address) within 15 min replace the code: that 401 says so, the terminal prints the new code and the host page gets `{ type: 'pairingCode' }` (ARCHITECTURE §4) |
 | `POST /api/pairing/regenerate`, `POST /api/tokens/revoke-all` | host token | |
-| `GET /api/library` | token | `{ tracks: [Track (with cached analysis merged)], musicDir }` |
+| `GET /api/library` | token | `{ tracks: [Track (with cached analysis merged)], musicDir }`; ready Remix Studio remixes are listed too (`rx-` ids, `Track.remix`, ARCHITECTURE §3) |
 | `POST /api/library/path` `{ path }` | host token, loopback | sets music folder, rescans |
-| `GET /api/track/:id` | token (header or `?token=`) | file stream with HTTP Range support |
+| `GET /api/track/:id` | token (header or `?token=`) | file stream with HTTP Range support; `:id` is a library id or an `rx-` remix id (`yt-` ids are 404) |
 | `GET /api/artwork/:id` | token or `?token=` | embedded cover art (ID3 APIC / folder.jpg / cover.jpg), 404 otherwise |
-| `GET`/`PUT /api/analysis/:id` | token | analysis cache JSON (validated, ≤ 256 KB) |
+| `GET`/`PUT /api/analysis/:id` | token | analysis cache JSON (validated, ≤ 256 KB); ids: 16 hex, `yt-` + 11, `rx-` + 16 hex (PUT only for ids that exist) |
+| `/api/remix/*` (runtime, setup, jobs, assets, settings) | host token, loopback | Remix Studio: see [REMIX.md §3](REMIX.md#3-http-routes). 404 when `remix.enabled` is `false` |
 | `GET /api/yt/search?q=&limit=` | token | `[{ id, title, artist, album, duration, artwork, popularity }]` — Data API v3 when `YOUTUBE_API_KEY` set, otherwise YouTube Music web search (`WEB_REMIX` client, songs filter `EgWKAQIIAWoMEA4QChADEAQQCRAF`); 1 h in-memory cache |
 | `POST /api/plan` `{ moodId, text }` | token | `{ spec: JourneySpec, source: 'local'|'claude' }` from the planner the AI settings select, or `{ spec: null, source: null }` when no AI is available or it failed (the caller then uses the built-in parser) |
 | `GET /api/ai` (`?refresh=1` re-probes) | host token, loopback | `{ settings: AiSettings, status: AiStatus, lastPlan: LastPlan|null }` (shapes: FREE-AI §2) |
@@ -195,6 +196,8 @@ and a setup error (`isSetupError`) returns it to `pending`.
 - `server/library.js` — recursive scan of `.mp3 .flac .wav .ogg .m4a .aac .opus`; id = first 16 hex of sha1(relative path); ID3v2.3/2.4 parsing (TIT2, TPE1, TALB, TCON, TBPM, TKEY, APIC) for mp3; FLAC Vorbis comments optional; fallback "Artist - Title" from filename; genres from TCON + parent folder name; duration estimate optional (client measures).
 - `server/ai.js` — Claude planner using the official SDK: `new Anthropic()`, `client.messages.parse({ model: 'claude-opus-5-5', max_tokens: 16000, output_config: { effort: 'low', format: zodOutputFormat(JourneySpecSchema) }, system, messages })`; check `stop_reason` (refusal → null); clamp/validate; any error or missing credentials → `null`. `claudeAvailable()` → whether `ANTHROPIC_API_KEY` / an `ant auth login` profile exists (best effort: try SDK construction, catch).
 - `server/youtube.js` — search + parsing as above.
+- `server/remix/` — Remix Studio (docs/REMIX.md): `index.js` `createRemix({ dataDir, library, hub, log, version, config, runtime?, runtimeOptions?, jobOptions? })` → `{ enabled, config, runtime, stems, assets, jobs, init(), start(), setStemCacheGB(gb), close() }`; `runtime.js` `createRemixRuntime(...)` (uv-managed Python, GPU detection, setup with progress/cancel/resume, `createWorkerClient` for `worker.py`); `jobs.js` `createRemixJobs(...)` (persisted FIFO, concurrency 1, stages separate → render → analyse → register, crash recovery); `stems.js` `createStemCache({ dataDir, capBytes })` (LRU cap); `assets.js` `createRemixAssets(...)` and `rxId(recipeKey)`. Every dependency (spawn, fetch, platform, clock, free memory) is injected, so the tests run without Python. `src/remix/recipes.js` is the pure part (presets, `normalizeStemEdit`, `recipeKey`, `buildStemEditPlan`, `editAnalysis`).
+- `server/library.js` virtual entries: `registerVirtual(id, { file, mime, track, artworkOf })`, `unregisterVirtual(id)`, `isScanned(id)`: remixes are listed and streamed like scanned files without living in the music folder. `server/analysis-store.js` exports `RX_ID_RE` and `remove(id)`.
 - `server/auth.js` — host token (random, regenerated each start), pairing code (6 digits), remote tokens persisted, constant-time compare, rate limiter.
 
 ---

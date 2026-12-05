@@ -509,6 +509,13 @@ export class FakeElement extends EventTarget {
     this.textContent = '';
     this.append(...cs);
   }
+  insertBefore(c, ref) {
+    if (!ref) return this.appendChild(c);
+    if (c.parentNode) c.parentNode.removeChild(c);
+    c.parentNode = this;
+    this.children.splice(this.children.indexOf(ref), 0, c);
+    return c;
+  }
   removeChild(c) {
     const i = this.children.indexOf(c);
     if (i >= 0) this.children.splice(i, 1);
