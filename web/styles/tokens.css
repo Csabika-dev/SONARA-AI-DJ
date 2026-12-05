@@ -1,0 +1,199 @@
+/* SONARA design tokens — the only file that holds raw colour values (hex / rgb triplets).
+   Every other stylesheet uses these custom properties. Documented in docs/DESIGN.md.
+   FROZEN: area owners add component classes in their own file; token changes go through the design system owner. */
+
+:root {
+  color-scheme: dark;
+
+  /* ---------------------------------------------------------------- raw palette */
+  --white: #ffffff;
+  --black: #000000;
+  --white-rgb: 255 255 255;
+  --black-rgb: 0 0 0;
+
+  /* Surfaces: near-black to charcoal. bg-0 is the page; each step up is one level closer to the user. */
+  --bg-0: #08080b;   /* page */
+  --bg-1: #0e0e13;   /* panel / card */
+  --bg-2: #15151c;   /* control, input, nested well */
+  --bg-3: #1c1c25;   /* hover on a control */
+  --bg-4: #262631;   /* pressed / strongest neutral */
+  --bg-0-rgb: 8 8 11;
+  --bg-1-rgb: 14 14 19;
+  --bg-2-rgb: 21 21 28;
+
+  /* Translucent white fills: for hover/pressed tints that must work on any surface. */
+  --fill-1: rgb(var(--white-rgb) / .04);
+  --fill-2: rgb(var(--white-rgb) / .07);
+  --fill-3: rgb(var(--white-rgb) / .10);
+  --fill-4: rgb(var(--white-rgb) / .14);
+
+  /* Lines: hairlines only where they carry structure. */
+  --line-1: rgb(var(--white-rgb) / .06);   /* separators */
+  --line-2: rgb(var(--white-rgb) / .11);   /* control outlines */
+  --line-3: rgb(var(--white-rgb) / .20);   /* hover / emphasis */
+  --line-focus: rgb(var(--white-rgb) / .45);
+
+  /* Text ramp. AA (>= 4.5:1) on every surface bg-0..bg-3 for text-1..text-3. text-4 is for disabled/decorative only. */
+  --text-1: #f4f2fb;  /* primary          ~15-18:1 */
+  --text-2: #b4b2c6;  /* secondary        ~8-9.6:1 */
+  --text-3: #9391a8;  /* tertiary/labels  ~5.5-6.5:1 */
+  --text-4: #5f5d72;  /* disabled, decorative (NOT for reading) */
+
+  /* Violet accent ramp (the only brand hue). */
+  --violet-100: #ede9fe;
+  --violet-200: #ddd6fe;
+  --violet-300: #c4b5fd;
+  --violet-400: #a78bfa;
+  --violet-500: #8b5cf6;
+  --violet-600: #7c3aed;
+  --violet-700: #6d28d9;
+  --violet-800: #5b21b6;
+  --violet-900: #3b2a5c;   /* muted, for large quiet areas (section strips) */
+  --violet-950: #1d1433;
+  --violet-muted: #4c3a75;
+  --violet-400-rgb: 167 139 250;
+  --violet-500-rgb: 139 92 246;
+  --violet-700-rgb: 109 40 217;
+
+  /* ---------------------------------------------------------------- semantic colour */
+  --accent: var(--violet-500);                /* fills, borders, indicators (not small text) */
+  --accent-rgb: var(--violet-500-rgb);
+  --accent-strong: var(--violet-600);          /* solid fills that carry white text (5.7:1) */
+  --accent-deep: var(--violet-700);
+  --accent-deep-rgb: var(--violet-700-rgb);
+  --accent-text: var(--violet-300);            /* accent-coloured text on dark (>= 9:1) */
+  --accent-fill: linear-gradient(180deg, var(--violet-600), var(--violet-700)); /* primary buttons, white text >= 5.7:1 */
+  --accent-gradient: linear-gradient(135deg, var(--violet-500), var(--violet-700)); /* brand marks, bars, large CTA */
+  --accent-wash: rgb(var(--accent-rgb) / .12);  /* tinted background for selected / informational areas */
+  --accent-edge: rgb(var(--accent-rgb) / .55);  /* selected outline */
+
+  --live: var(--violet-400);       /* what is playing now (deck A / on air) */
+  --live-rgb: var(--violet-400-rgb);
+  --next: #a5b4fc;                 /* what plays next (incoming deck, cue) — cool indigo, same family */
+  --next-rgb: 165 180 252;
+  --success: #34d399;
+  --success-rgb: 52 211 153;
+  --warning: #fbbf24;
+  --warning-rgb: 251 191 36;
+  --error: #f87171;
+  --error-rgb: 248 113 113;
+  --error-strong: #ef4444;         /* solid error fill (clip LED, record dot) */
+  --error-text: #fecaca;
+
+  /* Mood tint: set at runtime by app.js / liveView.js / startView.js. Defaults to the accent. */
+  --mood: var(--violet-500);
+  --mood-rgb: var(--violet-500-rgb);
+
+  /* ---------------------------------------------------------------- typography */
+  --font-sans: "Inter", "InterVariable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI",
+    Roboto, "Helvetica Neue", "Noto Sans", "Ubuntu", "Cantarell", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", "Roboto Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale (rem; 1rem = root size below). Use these steps only. */
+  --fs-2xs: .6875rem;  /* 11px  meter ticks, LED labels */
+  --fs-xs: .75rem;     /* 12px  eyebrows, captions, badges */
+  --fs-sm: .8125rem;   /* 13px  hints, meta, secondary rows */
+  --fs-md: .875rem;    /* 14px  controls, labels, dense body */
+  --fs-base: 1rem;     /* 16px  body */
+  --fs-lg: 1.125rem;   /* 18px  card titles */
+  --fs-xl: 1.375rem;   /* 22px  section headings, readouts */
+  --fs-2xl: 1.75rem;   /* 28px  dialog titles, large numbers (BPM) */
+  --fs-3xl: 2.25rem;   /* 36px  */
+  --fs-display: clamp(2rem, 3.2vw, 3.4rem);     /* page headline */
+  --fs-hero: clamp(2.2rem, 4.2vw, 4.6rem);      /* now-playing title */
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --fw-heavy: 800;
+
+  --lh-tight: 1.1;
+  --lh-snug: 1.3;
+  --lh-body: 1.45;
+
+  --tracking-tight: -0.02em;
+  --tracking-display: -0.03em;
+  --tracking-caps: .12em;          /* uppercase eyebrows and labels */
+  --tracking-wordmark: .32em;
+
+  /* ---------------------------------------------------------------- spacing (4px grid at 16px root) */
+  --space-0: .125rem;  /*  2 */
+  --space-1: .25rem;   /*  4 */
+  --space-2: .5rem;    /*  8 */
+  --space-3: .75rem;   /* 12 */
+  --space-4: 1rem;     /* 16 */
+  --space-5: 1.25rem;  /* 20 */
+  --space-6: 1.5rem;   /* 24 */
+  --space-7: 2rem;     /* 32 */
+  --space-8: 2.5rem;   /* 40 */
+  --space-9: 3rem;     /* 48 */
+  --space-10: 4rem;    /* 64 */
+  --gutter: clamp(1rem, 3vw, 3rem);   /* page side padding */
+  --content-max: 100rem;
+
+  /* ---------------------------------------------------------------- radii (small, restrained) */
+  --radius-xs: 3px;    /* bars, meters, LEDs */
+  --radius-sm: 6px;    /* chips, badges, segments, small buttons */
+  --radius-md: 8px;    /* buttons, inputs, list rows */
+  --radius-lg: 12px;   /* cards, panels, dialogs */
+  --radius-pill: 999px;/* only switches, sliders and status dots */
+
+  /* ---------------------------------------------------------------- elevation & lighting (no glass) */
+  --highlight: inset 0 1px 0 rgb(var(--white-rgb) / .05);       /* top inner edge light */
+  --surface-panel: linear-gradient(180deg, rgb(var(--white-rgb) / .025), rgb(var(--white-rgb) / 0) 120px), var(--bg-1);
+  --surface-raised: linear-gradient(180deg, rgb(var(--white-rgb) / .04), rgb(var(--white-rgb) / .01)), var(--bg-2);
+  --surface-accent: linear-gradient(160deg, rgb(var(--accent-rgb) / .14), rgb(var(--accent-rgb) / .03) 70%), var(--bg-1);
+  --shadow-1: 0 1px 2px rgb(var(--black-rgb) / .5);
+  --shadow-2: 0 8px 24px rgb(var(--black-rgb) / .45);
+  --shadow-3: 0 24px 64px rgb(var(--black-rgb) / .6);
+  --glow-accent: 0 0 0 1px rgb(var(--accent-rgb) / .35), 0 8px 28px rgb(var(--accent-rgb) / .22);
+  --glow-soft: 0 0 40px rgb(var(--accent-rgb) / .18);
+  --scrim: rgb(var(--black-rgb) / .62);
+
+  /* ---------------------------------------------------------------- focus */
+  --focus-color: var(--violet-300);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  /* ---------------------------------------------------------------- motion */
+  --dur-instant: 80ms;   /* press feedback */
+  --dur-fast: 140ms;     /* hover, colour changes */
+  --dur-base: 200ms;     /* toggles, small moves */
+  --dur-slow: 320ms;     /* panels, drawers, view enter */
+  --dur-slower: 480ms;   /* artwork cross-fades */
+  --ease-out: cubic-bezier(.2, .7, .2, 1);
+  --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+  --ease-linear: linear;
+
+  /* z-index layers */
+  --z-base: 1;
+  --z-sticky: 10;
+  --z-floating: 20;
+  --z-drawer: 30;
+  --z-boot: 50;
+  --z-toast: 60;
+  --z-skip: 100;
+
+  /* Root size: 16px at 1440 px wide, 15px floor on small laptops/phones, scales up to 22px on 4K. */
+  font-size: clamp(15px, calc(.5vw + 8.8px), 22px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-instant: 0ms;
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+    --dur-slower: 0ms;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-2: #d4d2e2;
+    --text-3: #b4b2c6;
+    --line-1: rgb(var(--white-rgb) / .14);
+    --line-2: rgb(var(--white-rgb) / .24);
+  }
+}

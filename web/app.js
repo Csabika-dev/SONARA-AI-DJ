@@ -4,7 +4,8 @@
 import { createController } from './controller.js';
 import { h, toast } from './ui/dom.js';
 import { analysisStatus, hexToRgbTriplet } from './ui/format.js';
-import { createStartView } from './ui/startView.js';
+import { createStartView, moodTint } from './ui/startView.js';
+import { aiPlannerName, aiTone, createViewTabs, engineTone } from './ui/shellNav.js';
 import { createLiveView } from './ui/liveView.js';
 import { createRemixView } from './ui/remixView.js'; // Remix Studio (docs/REMIX.md)
 import { mountLastSetOnStart } from './ui/saveSetDialog.js'; // save-set hook
@@ -25,6 +26,7 @@ import { createLanguageSwitch } from './ui/languageSwitch.js'; // i18n
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
+const AI_POLL_MS = 60_000; // header AI chip: /api/health is cached server-side (STATUS_TTL_MS)
 const SOURCE_KEY = 'sonara.source';
 const SOURCES = ['local', 'youtube', 'youtube-capture'];
 const CAPTURE = 'youtube-capture';
@@ -307,11 +309,14 @@ async function boot() {
 
   // ---- views
   const moodById = new Map(mods.MOODS.map((m) => [m.id, m]));
-  const moodColor = (id) => moodById.get(id)?.color || '#8b5cf6';
+  // Mood colours are pulled into the violet family (no pink / red / orange light anywhere): web/ui/startView.js moodTint.
+  const moodColor = (id) => moodTint(moodById.get(id)?.color || '#8b5cf6');
   const capturePanel = createCaptureSetupPanel({ setup });
   const start = createStartView({
     controller, moods: mods.MOODS, getSource: () => source, setSource, capturePanel,
     getStartBlock: () => (source === CAPTURE ? captureBlock() : null),
+    journeyOf: (id) => mods.journey.journeyFromMood(id),
+    onShowLive: () => showView('live'),
   });
   let lastSetupError = null;
   setup.subscribe((s) => {
@@ -324,10 +329,14 @@ async function boot() {
   });
   capturePanel.update(setup.state);
   const live = createLiveView({ controller, moodColor, journeyFor, onChangeMood: () => showView('start') });
-  const sound = createSoundDrawer({ controller, bands: mods.profiles.GRAPHIC_BANDS, onClose: () => soundBtn.focus() });
+  const sound = createSoundDrawer({ controller, bands: mods.profiles.GRAPHIC_BANDS, onClose: () => { syncSoundExpanded(); soundBtn.focus(); } });
+  let remixOff = false; // Remix Studio switched off in the config: /api/remix answers 404 (set below)
   const settings = createSettingsPanel({
     languageSwitch: createLanguageSwitch({ storage }).el, // i18n
     services: {
+      openSound: () => { if (!sound.isOpen()) sound.open(); syncSoundExpanded(); },
+      openRemix: () => { if (remixOff) return; showView('remix'); tabRemix?.focus?.(); },
+      remixAvailable: () => !remixOff,
       health: () => fetchJson('/api/health', { cache: 'no-store' }),
       hostInfo: fetchHostInfo,
       setMusicDir: async (path) => { await api.post('/api/library/path', { path }); await library.reload(); },
@@ -417,7 +426,7 @@ async function boot() {
       libraryProgress: () => library.progress(),
       getSource: () => source,
       setSource,
-      openSettings: (focusId) => { settings.open(); settings.el.querySelector(`#${focusId}`)?.focus(); },
+      openSettings: (focusId) => openSettingsAt(focusId),
     },
   });
   document.getElementById('overlays').append(welcome.el);
@@ -427,31 +436,77 @@ async function boot() {
   const tabLive = document.getElementById('tab-live');
   const tabRemix = document.getElementById('tab-remix');
   const soundBtn = document.getElementById('btn-sound');
+  const settingsBtn = document.getElementById('btn-settings');
   const statusEl = document.getElementById('status');
+  const engineDot = document.getElementById('engine-dot');
   const linkEl = document.getElementById('link');
-  tabStart.addEventListener('click', () => showView('start'));
-  tabLive.addEventListener('click', () => showView('live'));
-  tabRemix?.addEventListener('click', () => showView('remix'));
-  // Remix Studio switched off in the config (the routes answer 404): no tab.
-  api.get('/api/remix/runtime').catch((err) => { if (tabRemix && /HTTP 404/.test(String(err?.message))) tabRemix.hidden = true; });
-  soundBtn.addEventListener('click', () => (sound.isOpen() ? sound.close() : sound.open()));
-  document.getElementById('btn-settings').addEventListener('click', () => settings.open());
-  // i18n: the small EN | HU switch in the top bar (the same choice as Settings → Language).
-  document.querySelector('.topbar-actions')?.prepend(createLanguageSwitch({ storage, compact: true }).el);
 
+  // Views as WAI-ARIA tabs: arrow keys move between them, the Live tab explains itself until a set plays, and the
+  // incoming view slides in from the side of its tab (web/ui/shellNav.js, web/styles/shell.css).
   let view = null;
   let wasRunning = null;
-  function showView(name) {
-    view = name;
-    start.el.hidden = name !== 'start';
-    live.el.hidden = name !== 'live';
-    remix.el.hidden = name !== 'remix';
-    tabStart.setAttribute('aria-selected', String(name === 'start'));
-    tabLive.setAttribute('aria-selected', String(name === 'live'));
-    tabRemix?.setAttribute('aria-selected', String(name === 'remix'));
-    if (name === 'remix') remix.attach();
-    else remix.stop();
+  const tabs = createViewTabs({
+    tablist: document.querySelector('.tabs'),
+    views: [
+      { name: 'start', tab: tabStart, panel: start.el },
+      { name: 'live', tab: tabLive, panel: live.el },
+      { name: 'remix', tab: tabRemix, panel: remix.el },
+    ],
+    onSelect: (name) => {
+      view = name;
+      if (name === 'remix') remix.attach();
+      else remix.stop();
+      if (window.scrollY > 0) window.scrollTo(0, 0);
+    },
+  });
+  function showView(name) { tabs.select(name); }
+
+  // Remix Studio switched off in the config (the routes answer 404): no tab.
+  api.get('/api/remix/runtime').catch((err) => {
+    if (!/HTTP 404/.test(String(err?.message))) return;
+    remixOff = true;
+    if (tabRemix) tabRemix.hidden = true;
+  });
+
+  function syncSoundExpanded() {
+    const open = String(Boolean(sound.isOpen()));
+    if (soundBtn.getAttribute('aria-expanded') !== open) soundBtn.setAttribute('aria-expanded', open);
   }
+  soundBtn.addEventListener('click', () => { if (sound.isOpen()) sound.close(); else sound.open(); syncSoundExpanded(); });
+
+  /** Opens Settings and moves focus to one of its controls (AI provider, music folder…) when it exists. */
+  function openSettingsAt(focusId) {
+    settings.open();
+    if (focusId) settings.el.querySelector(`#${focusId}`)?.focus();
+  }
+  settingsBtn.addEventListener('click', () => settings.open());
+  // i18n: the small EN | HU switch in the top bar (the same choice as Settings → Language).
+  soundBtn.before(createLanguageSwitch({ storage, compact: true }).el);
+
+  // Header AI chip: which planner shapes the set right now (built-in, a local model or Claude); opens AI settings.
+  const aiBtn = document.getElementById('btn-ai');
+  const aiName = document.getElementById('ai-name');
+  const aiDot = document.getElementById('ai-dot');
+  let aiInfo = null;
+  function paintAi() {
+    const name = aiPlannerName(aiInfo);
+    aiBtn.hidden = !name;
+    if (!name) return;
+    if (aiName.textContent !== name) aiName.textContent = name;
+    const label = t('app.ai.open', { name });
+    aiBtn.setAttribute('aria-label', label);
+    aiBtn.title = label;
+    aiDot.dataset.tone = aiTone(aiInfo);
+  }
+  async function refreshAi() {
+    if (document.visibilityState === 'hidden') return;
+    try { aiInfo = (await fetchJson('/api/health', { cache: 'no-store' }))?.ai || null; } catch { /* keep the last answer */ }
+    paintAi();
+  }
+  aiBtn.addEventListener('click', () => openSettingsAt('ai-provider'));
+  settings.el.addEventListener('close', () => { refreshAi(); }); // the AI choice may have changed in Settings
+  setInterval(refreshAi, AI_POLL_MS);
+  refreshAi();
 
   // Shown when another SONARA tab took over the host role (the hub closes this tab's socket with code 4000).
   const takeOverBtn = h('button.btn-secondary', { type: 'button', onclick: () => { replacedEl.hidden = true; socket.takeOver(); } }, L('app.useThisTab'));
@@ -485,22 +540,27 @@ async function boot() {
     }
   }
 
+  let lastMoodRgb = null;
   function render(state) {
     if (state.running !== wasRunning) {
       // Follow the session: Live when a set starts, Start when it stops.
       showView(state.running ? 'live' : 'start');
       wasRunning = state.running;
     }
-    tabLive.disabled = !state.running;
+    tabs.setDisabled('live', !state.running);
     const status = lm(state.status); // i18n: engine / library status lines arrive in English
     if (statusEl.textContent !== status) statusEl.textContent = status;
+    const tone = engineTone(state);
+    if (engineDot.dataset.tone !== tone) engineDot.dataset.tone = tone;
     document.body.classList.toggle('yt-mode', state.provider === 'youtube');
     document.body.classList.toggle('is-running', state.running);
-    document.documentElement.style.setProperty('--mood-rgb', hexToRgbTriplet(moodColor(state.mood.id))); // ambient glow
+    const moodRgb = hexToRgbTriplet(moodColor(state.mood.id)); // ambient glow: written only when the mood changes
+    if (moodRgb !== lastMoodRgb) { document.documentElement.style.setProperty('--mood-rgb', moodRgb); lastMoodRgb = moodRgb; }
     start.update(state);
     lastSet.update(state); // save-set hook
     live.update(state); // also when hidden: Space/pause reads its state; the curve skips drawing while hidden
     sound.update(state);
+    syncSoundExpanded();
     remix.update(state);
     syncYouTubeVolume(state);
   }
@@ -518,6 +578,7 @@ async function boot() {
   // i18n: a language switch re-renders everything built from state (static labels follow by themselves).
   onLanguageChange(() => {
     if (linkState) paintLink(linkState);
+    paintAi();
     render(controller.getState());
   });
   installKeyboard({ controller, live, sound, isBlocked: () => socket.replaced });

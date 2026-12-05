@@ -8,14 +8,14 @@
 // what the set prepared (DJ state `remix`). Finished remixes get an Original / Remix A/B toggle and, when they have
 // arrangement data, a coloured arrangement strip.
 
-import { h, setFlag, setText, toast } from './dom.js';
+import { checkRadios, h, radioKeys, setText, toast } from './dom.js';
 import { L, Lx, t } from '../i18n/index.js';
 import {
   DEFAULT_REBALANCE, DRUM_MODES, GAIN_MAX_DB, GAIN_MIN_DB, INTRO_BARS, LENGTH_IDS, MIX_BLOCKS, QUALITIES, REMIX_MODES, STEMS,
   STEM_EDIT_PRESETS, VOCAL_LEVEL_DB, VOCAL_REMIX_DEFAULTS, anyActive, buildRemixRequest, buildVocalRemixRequest, filterSources,
   gainLabel, jobView, percentLabel, remixLabel, remixSources, runtimeView, serverError, styleChoices, tempoHint,
   AUTO_LEVELS, DEFAULT_AUTO, arrangementBlocks, assetDetails, autoLevelOf, autoRows, buildMashupRequest, engineDeviceLine,
-  formatSize, mashupView, originalOf, sideLabel,
+  formatSize, mashupView, originalOf, sideLabel, jobStages, sourceFacts,
 } from '../remixStudio.js';
 
 export const REMIX_POLL_MS = 1000;
@@ -54,30 +54,37 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const knownDone = new Set();
   let primed = false; // the first poll only learns which jobs were already done
 
-  // ---- engine box
-  const engineBtn = h('button.btn-primary.free-ai-btn', { type: 'button', onclick: () => setup() }, L('remix.engine.button'));
+  // ---- engine card: a compact status (device + measured speed) once installed; the setup and its download otherwise
+  const engineBtn = h('button.btn-primary', { type: 'button', onclick: () => setup() }, L('remix.engine.button'));
   const engineCancel = h('button.btn-secondary.small', { type: 'button', hidden: true, onclick: () => cancelSetup() }, L('remix.engine.cancel'));
   const engineBar = h('div.progress-fill');
-  const engineProgress = h('div.progress.free-ai-progress', { role: 'progressbar', 'aria-label': L('remix.engine.progress'), 'aria-valuemin': 0, 'aria-valuemax': 100, hidden: true }, engineBar);
-  const engineStage = h('p.hint.free-ai-stage', { role: 'status', 'aria-live': 'polite' });
-  const engineResult = h('p.free-ai-result', { role: 'status', 'aria-live': 'polite' });
+  const engineProgress = h('div.progress.remix-engine-progress', { role: 'progressbar', 'aria-label': L('remix.engine.progress'), 'aria-valuemin': 0, 'aria-valuemax': 100, hidden: true }, engineBar);
+  const engineStage = h('p.hint.remix-engine-stage', { role: 'status', 'aria-live': 'polite' });
+  const engineResult = h('p.remix-engine-result', { role: 'status', 'aria-live': 'polite' });
   const engineNotice = h('p.hint.remix-notice');
-  const cpuNote = h('p.hint', { hidden: true }, L('remix.engine.cpuNote'));
+  const cpuNote = h('p.hint.remix-cpu', { hidden: true }, L('remix.engine.cpuNote'));
   const engineDevice = h('p.remix-device', { hidden: true });
-  const engineCard = h('section.card.remix-engine', { 'aria-labelledby': 'remix-engine-title' },
-    h('h2#remix-engine-title.eyebrow', {}, L('remix.engine')),
-    h('p.hint.remix-intro', {}, L('remix.engine.about')),
-    engineNotice,
-    h('p.hint.remix-notice', {}, L('remix.engine.license'), ' ', h('a', { href: 'https://github.com/adefossez/demucs', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/adefossez/demucs')),
-    h('div.button-row', {}, engineBtn, engineCancel),
-    engineProgress, engineStage, engineResult, engineDevice, cpuNote);
+  const engineBadge = h('span.badge.badge-success', { hidden: true }, L('remix.engine.readyBadge'));
+  const engineAbout = h('details.remix-about', {},
+    h('summary', {}, L('remix.engine.aboutToggle')),
+    h('p.hint', {}, L('remix.engine.about')),
+    h('p.hint', {}, L('remix.engine.license'), ' ', h('a', { href: 'https://github.com/adefossez/demucs', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/adefossez/demucs')));
+  const engineActions = h('div.button-row.remix-engine-actions', {}, engineBtn, engineCancel);
+  const engineCard = h('section.card.remix-engine', { 'aria-labelledby': 'remix-engine-title', dataset: { state: 'setup' } },
+    h('div.remix-card-head', {}, h('h2#remix-engine-title.remix-card-title', {}, L('remix.engine')), engineBadge),
+    engineDevice, engineNotice, engineProgress, engineStage, engineResult, engineActions, cpuNote, engineAbout);
+  let engineWasInstalled = null;
 
   // ---- create form
   const search = h('input.text-input', { type: 'search', id: 'remix-search', placeholder: L('remix.search'), 'aria-label': L('remix.search'), oninput: () => fillSources() });
   const select = h('select.select-input', { id: 'remix-source', onchange: () => renderForm() });
   const noSources = h('p.hint', { hidden: true }, L('remix.noSources'));
+  const sourceCount = h('span.remix-count');
+  const sourceFactsEl = h('div.remix-facts');
+  let factsKey = '';
   const presetButtons = Object.fromEntries(STEM_EDIT_PRESETS.map((id) => [id,
-    h('button.seg', { type: 'button', role: 'radio', onclick: () => { preset = id; renderForm(); } }, L(`remix.preset.${id}`))]));
+    h('button.seg', { type: 'button', role: 'radio', onclick: () => pickPreset(id) }, L(`remix.preset.${id}`))]));
+  const pickPreset = (id) => { preset = id; renderForm(); };
   const presetHint = h('p.hint');
   const gainRows = STEMS.map((stem) => {
     const out = h('output.value', { for: `remix-gain-${stem}` });
@@ -88,26 +95,27 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     setText(out, gainLabel(gains[stem]));
     return h('div.field.remix-gain', {}, h('label', { for: `remix-gain-${stem}` }, h('span', {}, L(`remix.stem.${stem}`)), out), input);
   });
-  const gainBox = h('div.remix-gains', { hidden: true }, ...gainRows);
+  const gainBox = h('div.remix-gains.remix-panel', { hidden: true }, ...gainRows);
   const barsSelect = h('select.select-input', { id: 'remix-bars', onchange: () => { introBars = Number(barsSelect.value); } },
     ...INTRO_BARS.map((n) => h('option', { value: String(n) }, Lx(() => t('remix.bars', { n })))));
   barsSelect.value = String(introBars);
-  const barsBox = h('div.field', { hidden: true }, h('label', { for: 'remix-bars' }, L('remix.introBars')), barsSelect);
+  const barsBox = h('div.field.remix-narrow', { hidden: true }, h('label', { for: 'remix-bars' }, L('remix.introBars')), barsSelect);
   const qualitySelect = h('select.select-input', { id: 'remix-quality', onchange: () => { quality = qualitySelect.value; } },
     ...QUALITIES.map((q) => h('option', { value: q }, L(`remix.quality.${q}`))));
   const createBtn = h('button.btn-start.remix-create', { type: 'button', onclick: () => create() }, L('remix.createButton'));
-  const createHint = h('p.hint', { role: 'status' });
+  const createHint = h('p.hint.remix-go-hint', { role: 'status' });
+  // The mode switch is the page's main choice: its own larger tab style (remix.css .remix-modes), not a minor segmented control.
   const modeButtons = Object.fromEntries(REMIX_MODES.map((id) => [id,
-    h('button.seg', { type: 'button', role: 'radio', onclick: () => setMode(id) }, L(`remix.mode.${id}`))]));
+    h('button.remix-mode', { type: 'button', role: 'radio', onclick: () => setMode(id) }, L(`remix.mode.${id}`))]));
   function setMode(id) {
     mode = id;
     if (id === 'auto' && !settingsLoaded) loadSettings();
     renderForm();
   }
-  const modeHint = h('p.hint');
+  const modeHint = h('p.hint.remix-mode-hint');
+  const presetGroup = h('div.segmented.remix-seg-grid', { role: 'radiogroup', 'aria-label': L('remix.preset') }, ...Object.values(presetButtons));
   const editBox = h('div.remix-edit', {},
-    h('div.field', {}, h('span.label', {}, L('remix.preset')),
-      h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('remix.preset') }, ...Object.values(presetButtons)), presetHint),
+    h('div.field', {}, h('span.label', {}, L('remix.preset')), presetGroup, presetHint),
     gainBox, barsBox);
 
   // ---- vocal remix
@@ -123,8 +131,10 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     return h('div.field.remix-gain', {}, h('label', { for: id }, h('span', {}, L(label)), out), input);
   };
   const lengthButtons = Object.fromEntries(LENGTH_IDS.map((id) => [id,
-    h('button.seg', { type: 'button', role: 'radio', onclick: () => { vocal.length = id; renderForm(); } }, L(`remix.length.${id}`))]));
+    h('button.seg', { type: 'button', role: 'radio', onclick: () => pickLength(id) }, L(`remix.length.${id}`))]));
+  const pickLength = (id) => { vocal.length = id; renderForm(); };
   const lengthHint = h('p.hint');
+  const lengthGroup = h('div.segmented', { role: 'radiogroup', 'aria-label': L('remix.length') }, ...Object.values(lengthButtons));
   const drumsSelect = h('select.select-input', { id: 'remix-drums', onchange: () => { vocal.drums = drumsSelect.value; } },
     ...DRUM_MODES.map((d) => h('option', { value: d }, L(`remix.drums.${d}`))));
   drumsSelect.value = vocal.drums;
@@ -133,25 +143,26 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     return h('label.switch-row.remix-block', {}, input, h('span', {}, L(`remix.block.${block}`)));
   });
   const vocalBox = h('div.remix-vocal', { hidden: true },
-    h('div.field', {}, h('label', { for: 'remix-style' }, L('remix.style')), styleSelect, styleHint),
-    h('div.remix-gains', {},
-      slider('remix-intensity', 'remix.intensity', { min: 0, max: 1, step: 0.05, key: 'intensity', format: percentLabel }),
-      slider('remix-vocal-level', 'remix.vocalLevel', { min: VOCAL_LEVEL_DB[0], max: VOCAL_LEVEL_DB[1], step: 0.5, key: 'vocalLevel', format: gainLabel }),
-      slider('remix-beat', 'remix.beatIntensity', { min: 0, max: 1, step: 0.05, key: 'beatIntensity', format: percentLabel }),
-      slider('remix-effects', 'remix.effects', { min: 0, max: 1, step: 0.05, key: 'effects', format: percentLabel }),
-      slider('remix-energy', 'remix.energy', { min: 0, max: 1, step: 0.05, key: 'energy', format: percentLabel })),
-    h('div.field', {}, h('span.label', {}, L('remix.length')),
-      h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('remix.length') }, ...Object.values(lengthButtons)), lengthHint),
+    h('div.field.remix-style', {}, h('label', { for: 'remix-style' }, L('remix.style')), styleSelect, styleHint),
+    h('div.remix-group', { role: 'group', 'aria-labelledby': 'remix-sound-title' },
+      h('h3#remix-sound-title.remix-group-title', {}, L('remix.group.sound')),
+      h('div.remix-gains', {},
+        slider('remix-intensity', 'remix.intensity', { min: 0, max: 1, step: 0.05, key: 'intensity', format: percentLabel }),
+        slider('remix-vocal-level', 'remix.vocalLevel', { min: VOCAL_LEVEL_DB[0], max: VOCAL_LEVEL_DB[1], step: 0.5, key: 'vocalLevel', format: gainLabel }),
+        slider('remix-beat', 'remix.beatIntensity', { min: 0, max: 1, step: 0.05, key: 'beatIntensity', format: percentLabel }),
+        slider('remix-effects', 'remix.effects', { min: 0, max: 1, step: 0.05, key: 'effects', format: percentLabel }),
+        slider('remix-energy', 'remix.energy', { min: 0, max: 1, step: 0.05, key: 'energy', format: percentLabel }))),
+    h('div.field', {}, h('span.label', {}, L('remix.length')), lengthGroup, lengthHint),
     h('details.remix-advanced', {},
       h('summary', {}, L('remix.advanced')),
-      h('div.field', {}, h('label', { for: 'remix-drums' }, L('remix.drums')), drumsSelect, h('p.hint', {}, L('remix.drumsHint'))),
+      h('div.field.remix-narrow', {}, h('label', { for: 'remix-drums' }, L('remix.drums')), drumsSelect, h('p.hint', {}, L('remix.drumsHint'))),
       h('div.field', {}, h('span.label', {}, L('remix.mixBlocks')), h('div.remix-blocks', {}, ...blockSwitches))));
 
   // ---- mashup: two pickers ('' = any track), live score for a manual pair, ranked suggestions
   const picker = (id, labelKey, searchKey) => {
     const q = h('input.text-input', { type: 'search', id: `${id}-search`, placeholder: L(searchKey), 'aria-label': L(searchKey), oninput: () => fillPicker(p) });
     const sel = h('select.select-input', { id, onchange: () => { renderForm(); scoreManual(); } });
-    const p = { q, sel, field: h('div.field', {}, h('label', { for: id }, L(labelKey)), q, sel) };
+    const p = { q, sel, field: h('div.field', {}, h('label', { for: id }, L(labelKey)), h('div.remix-picker', {}, q, sel)) };
     return p;
   };
   const vocalPick = picker('remix-mashup-vocal', 'remix.mashup.vocal', 'remix.mashup.searchVocal');
@@ -162,13 +173,15 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const suggestStatus = h('p.hint', { role: 'status', 'aria-live': 'polite' });
   const pairList = h('ul.remix-pairs', { 'aria-label': L('remix.mashup.pairs') });
   const mashupBox = h('div.remix-mashup', { hidden: true },
-    h('div.remix-pickers', {}, vocalPick.field, instPick.field),
+    h('div.remix-pickers', {}, vocalPick.field, h('span.remix-pickers-x', { 'aria-hidden': 'true' }, '×'), instPick.field),
     scoreBox,
-    h('div.remix-gains', {},
-      slider('remix-mashup-level', 'remix.vocalLevel', { min: -12, max: 6, step: 0.5, key: 'vocalLevel', format: gainLabel, target: mashup }),
-      slider('remix-mashup-effects', 'remix.effects', { min: 0, max: 1, step: 0.05, key: 'effects', format: percentLabel, target: mashup })),
-    h('div.button-row.remix-suggest', {}, suggestBtn),
-    suggestStatus, pairList,
+    h('div.remix-group', { role: 'group', 'aria-labelledby': 'remix-mashup-sound-title' },
+      h('h3#remix-mashup-sound-title.remix-group-title', {}, L('remix.group.sound')),
+      h('div.remix-gains', {},
+        slider('remix-mashup-level', 'remix.vocalLevel', { min: -12, max: 6, step: 0.5, key: 'vocalLevel', format: gainLabel, target: mashup }),
+        slider('remix-mashup-effects', 'remix.effects', { min: 0, max: 1, step: 0.05, key: 'effects', format: percentLabel, target: mashup }))),
+    h('div.button-row.remix-suggest', {}, suggestBtn, suggestStatus),
+    pairList,
     h('p.hint', {}, L('remix.mashup.honest')));
 
   // ---- automatic mode: remix.auto level and what the set prepared
@@ -179,21 +192,30 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const autoList = h('ul.deck-list.remix-auto-list');
   const autoRowsCache = new Map();
   const autoEmpty = h('p.hint', {}, L('remix.auto.empty'));
+  const autoGroup = h('div.segmented', { role: 'radiogroup', 'aria-label': L('remix.auto.level') }, ...Object.values(autoButtons));
   const autoBox = h('div.remix-auto', { hidden: true },
-    h('div.field', {}, h('span.label', {}, L('remix.auto.level')),
-      h('div.segmented', { role: 'radiogroup', 'aria-label': L('remix.auto.level') }, ...Object.values(autoButtons)), autoHint, autoStatus),
+    h('div.field', {}, h('span.label', {}, L('remix.auto.level')), autoGroup, autoHint, autoStatus),
     h('p.hint', {}, L('remix.auto.about')),
-    h('h3.eyebrow.remix-sub', {}, L('remix.auto.list')), autoList, autoEmpty);
+    h('h3.remix-group-title.remix-sub', {}, L('remix.auto.list')), autoList, autoEmpty);
 
-  const sourceField = h('div.field', {}, h('label', { for: 'remix-source' }, L('remix.source')), search, select, noSources);
-  const qualityField = h('div.field', {}, h('label', { for: 'remix-quality' }, L('remix.quality')), qualitySelect);
+  const sourceField = h('div.field.remix-source', {},
+    h('div.label', {}, h('label', { for: 'remix-source' }, L('remix.source')), sourceCount),
+    h('div.remix-picker', {}, search, select), noSources, sourceFactsEl);
+  const qualityField = h('div.field.remix-quality', {}, h('label', { for: 'remix-quality' }, L('remix.quality')), qualitySelect);
+  const modeGroup = h('div.remix-modes', { role: 'radiogroup', 'aria-label': L('remix.mode') }, ...Object.values(modeButtons));
+  const footer = h('div.remix-footer', {}, qualityField, h('div.remix-go', {}, createHint, createBtn));
 
   const formCard = h('section.card.remix-form', { 'aria-labelledby': 'remix-form-title' },
-    h('h2#remix-form-title.eyebrow', {}, L('remix.create')),
-    h('div.field', {}, h('span.label', {}, L('remix.mode')),
-      h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('remix.mode') }, ...Object.values(modeButtons)), modeHint),
-    sourceField, editBox, vocalBox, mashupBox, autoBox,
-    qualityField, createBtn, createHint);
+    h('div.remix-card-head', {}, h('h2#remix-form-title.remix-card-title', {}, L('remix.create'))),
+    modeGroup, modeHint,
+    h('div.remix-body', {}, sourceField, editBox, vocalBox, mashupBox, autoBox),
+    footer);
+
+  // Arrow keys move the choice inside each radio group (one tab stop per group, docs/DESIGN.md §8).
+  radioKeys(modeGroup, modeButtons, setMode);
+  radioKeys(presetGroup, presetButtons, pickPreset);
+  radioKeys(lengthGroup, lengthButtons, pickLength);
+  radioKeys(autoGroup, autoButtons, (id) => saveAuto(id));
 
   // ---- jobs and remixes
   // The lists are patched in place (keyed by id), never rebuilt: a focused button keeps its focus across polls.
@@ -203,39 +225,52 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const jobRows = new Map(); // job id → row
   const assetRows = new Map(); // asset id → row
   const lastStates = new Map(); // job id → state, for the announcements
-  const jobsEmpty = h('p.hint', {}, L('remix.jobsEmpty'));
+  const jobsEmpty = h('p.hint.remix-idle', {}, L('remix.jobsIdle'));
   const assetList = h('ul.deck-list.remix-assets');
-  const assetsEmpty = h('p.hint', {}, L('remix.jobsEmpty'));
-  const usageLine = h('p.hint.remix-usage', { hidden: true });
+  const assetsEmpty = h('div.empty-state', {}, h('p.empty-state-title', {}, L('remix.libraryEmpty')), h('p.empty-state-text', {}, L('remix.libraryEmptyText')));
+  const usageLine = h('span.remix-usage', { hidden: true });
   const audio = h('audio', { preload: 'none', hidden: true, onended: () => { previewId = null; renderAssets(); } });
-  const listCard = h('section.card.remix-lists', { 'aria-labelledby': 'remix-jobs-title' },
-    h('h2#remix-jobs-title.eyebrow', {}, L('remix.jobs')), jobList, jobsEmpty, jobAnnounce,
-    h('h2.eyebrow.remix-sub', {}, L('remix.library')), usageLine, assetList, assetsEmpty, audio,
+  const queueCard = h('section.card.remix-queue', { 'aria-labelledby': 'remix-jobs-title' },
+    h('div.remix-card-head', {}, h('h2#remix-jobs-title.remix-card-title', {}, L('remix.jobs'))),
+    jobList, jobsEmpty, jobAnnounce);
+  const libraryCard = h('section.card.remix-library', { 'aria-labelledby': 'remix-library-title' },
+    h('div.remix-card-head', {}, h('h2#remix-library-title.remix-card-title', {}, L('remix.library')), usageLine),
+    assetList, assetsEmpty, audio,
     h('p.hint.remix-legal', {}, L('remix.legal')));
 
   const el = h('section.view.view-remix', { 'aria-labelledby': 'remix-title', hidden: true },
-    h('header.start-head', {}, h('h1#remix-title.display', {}, L('remix.title')), h('p.lede', {}, L('remix.lede'))),
-    h('div.remix-grid', {}, h('div.remix-col', {}, engineCard, formCard), listCard));
+    h('header.remix-head', {}, h('h1#remix-title.remix-title', {}, L('remix.title')), h('p.remix-lede', {}, L('remix.lede'))),
+    h('div.remix-grid', {}, formCard, h('div.remix-side', {}, engineCard, queueCard, libraryCard)));
 
   // ---- rendering
   function renderEngine() {
     const v = runtimeView(runtime);
+    const device = engineDeviceLine(runtime);
+    const ready = v.installed && !v.busy;
+    engineCard.dataset.state = ready ? 'ready' : 'setup';
+    engineBadge.hidden = !(ready && v.kind === 'ok');
     engineBtn.hidden = v.button === 'hidden';
     setText(engineBtn, v.button === 'continue' ? t('remix.engine.continue') : t('remix.engine.button'));
     engineCancel.hidden = !v.showCancel;
+    engineActions.hidden = engineBtn.hidden && engineCancel.hidden;
     engineProgress.hidden = !v.busy;
     const pct = v.percent ?? 0;
     engineBar.style.transform = `scaleX(${pct / 100})`;
     engineProgress.setAttribute('aria-valuenow', String(Math.round(pct)));
     setText(engineStage, v.busy ? `${v.stage} ${Math.floor(pct)}%` : '');
-    setText(engineResult, v.result);
-    engineResult.className = `free-ai-result${v.kind ? ` is-${v.kind}` : ''}`;
+    engineStage.hidden = !v.busy;
+    // Ready: the badge and the device line say it (no second "ready … × real time" line); otherwise the result explains.
+    const result = v.kind === 'ok' && device ? '' : v.result;
+    setText(engineResult, result);
+    engineResult.hidden = !result;
+    if (engineResult.dataset.kind !== v.kind) engineResult.dataset.kind = v.kind;
     setText(engineNotice, v.installed ? '' : v.notice);
-    engineNotice.hidden = v.installed;
+    engineNotice.hidden = v.installed || !v.notice;
     cpuNote.hidden = !v.cpu;
-    const device = engineDeviceLine(runtime);
     setText(engineDevice, device);
     engineDevice.hidden = !device;
+    // The about text (what gets downloaded, the model's licence) is open while the user decides on the setup, folded after.
+    if (engineWasInstalled !== v.installed) { engineWasInstalled = v.installed; engineAbout.open = !v.installed; }
   }
 
   function fillPicker(p) {
@@ -283,7 +318,16 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     select.replaceChildren(...list.map((s) => h('option', { value: s.id }, s.label)));
     select.value = list.some((s) => s.id === keep) ? keep : (list[0]?.id ?? ''); // the first match when the choice is filtered out
     noSources.hidden = sources.length > 0;
+    setText(sourceCount, sources.length ? t('remix.src.count', { count: list.length }) : '');
     renderForm();
+  }
+
+  function renderFacts(source) {
+    const facts = sourceFacts(source);
+    const key = facts.map((f) => `${f.tone}:${f.text}`).join('|');
+    if (key === factsKey) return;
+    factsKey = key;
+    sourceFactsEl.replaceChildren(...facts.map((f) => h('span.chip.remix-fact', { dataset: { tone: f.tone } }, f.text)));
   }
 
   function renderStyles(source) {
@@ -301,7 +345,7 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   }
 
   function renderForm() {
-    for (const [id, btn] of Object.entries(modeButtons)) btn.setAttribute('aria-checked', String(id === mode));
+    checkRadios(modeButtons, mode);
     setText(modeHint, t(`remix.modeHint.${mode}`));
     editBox.hidden = mode !== 'edit';
     vocalBox.hidden = mode !== 'vocal';
@@ -311,16 +355,18 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     qualityField.hidden = mode === 'auto';
     createBtn.hidden = mode === 'auto';
     createHint.hidden = mode === 'auto';
+    footer.hidden = mode === 'auto'; // automatic mode has no Quality or Create: no empty command bar
     setText(createBtn, mode === 'mashup' ? t('remix.mashup.createButton') : t('remix.createButton'));
     if (mode === 'auto') { renderAuto(); return; }
     if (mode === 'mashup') { renderMashupForm(); return; }
-    for (const [id, btn] of Object.entries(presetButtons)) btn.setAttribute('aria-checked', String(id === preset));
+    checkRadios(presetButtons, preset);
     setText(presetHint, t(`remix.presetHint.${preset}`));
     gainBox.hidden = preset !== 'rebalance';
     barsBox.hidden = preset !== 'extended-intro';
-    for (const [id, btn] of Object.entries(lengthButtons)) btn.setAttribute('aria-checked', String(id === vocal.length));
+    checkRadios(lengthButtons, vocal.length);
     setText(lengthHint, t(`remix.lengthHint.${vocal.length}`));
     const source = sources.find((s) => s.id === select.value);
+    renderFacts(source);
     const style = renderStyles(source);
     const needsGrid = mode === 'vocal' || preset === 'extended-intro';
     let hint = '';
@@ -432,10 +478,8 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const titleOf = (id) => assets.find((a) => a.id === id)?.title || sources.find((x) => x.id === id)?.label || id;
 
   function renderAuto() {
-    for (const [id, btn] of Object.entries(autoButtons)) {
-      btn.setAttribute('aria-checked', String(id === autoLevel));
-      btn.disabled = typeof services.saveSettings !== 'function';
-    }
+    checkRadios(autoButtons, autoLevel);
+    for (const btn of Object.values(autoButtons)) btn.disabled = typeof services.saveSettings !== 'function';
     setText(autoHint, t(`remix.auto.hint.${autoLevel}`));
     const rows = autoRows(state?.remix, titleOf);
     syncList(autoList, autoRowsCache, rows, () => row('wait'), (r, item) => {
@@ -472,11 +516,11 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     renderAuto();
   }
 
-  function row(tone) {
+  function row(tone, kind = 'auto') {
     const name = h('span.deck-name');
     const status = h('span.deck-status');
     const actions = h('span.remix-actions');
-    const li = h('li.deck-row.remix-row', { dataset: { tone } }, h('span.deck-dot', { 'aria-hidden': 'true' }), name, status, actions);
+    const li = h(`li.deck-row.remix-row.remix-${kind}-row`, { dataset: { tone } }, h('span.deck-dot', { 'aria-hidden': 'true' }), name, status, actions);
     return { li, name, status, actions };
   }
 
@@ -496,13 +540,19 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   }
 
   function makeJobRow(job) {
-    const r = row('wait');
+    const r = row('wait', 'job');
     r.runNow = h('button.btn-secondary.small', { type: 'button', onclick: () => act(() => services.runNow(r.id)) }, L('remix.runNow'));
     r.cancel = h('button.btn-ghost.small', { type: 'button', onclick: () => act(() => services.cancelJob(r.id)) }, L('remix.cancel'));
     r.actions.append(r.runNow, r.cancel);
     r.fill = h('div.progress-fill');
-    r.progress = h('div.progress.thin.remix-progress', { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100 }, r.fill);
-    r.li.append(r.progress);
+    r.progress = h('div.progress.remix-progress', { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100 }, r.fill);
+    // The job's own steps (separate → arrange → render → analyse → register), so a long job shows where it is.
+    r.stages = h('ol.remix-stages', { 'aria-label': L('remix.stages') });
+    r.pct = h('span.remix-pct');
+    r.steps = h('div.remix-steps', {}, r.stages, r.pct);
+    r.stageKey = '';
+    r.stageItems = [];
+    r.li.append(r.steps, r.progress);
     r.id = job.id;
     return r;
   }
@@ -511,16 +561,36 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     const v = jobView(job);
     r.li.dataset.tone = v.tone;
     setText(r.name, job.title || '');
+    setTitle(r.name, job.title || '');
     setText(r.status, v.status);
     r.runNow.hidden = !v.showRunNow;
     r.cancel.hidden = !v.showCancel;
-    r.progress.hidden = !v.active;
+    r.progress.hidden = job.state !== 'running'; // a waiting job has its steps, not an empty bar
+    patchStages(r, job, v);
     if (v.active) {
       const pct = v.percent ?? 0;
       r.fill.style.transform = `scaleX(${pct / 100})`;
       r.progress.setAttribute('aria-valuenow', String(Math.round(pct)));
       r.progress.setAttribute('aria-label', job.title || '');
     }
+  }
+
+  function patchStages(r, job, v) {
+    const stages = jobStages(job);
+    const key = stages.map((x) => x.id).join(',');
+    if (key !== r.stageKey) {
+      r.stageKey = key;
+      r.stageItems = stages.map((x) => h('li.remix-stage', { title: L(`remix.stage.${x.id}`) }, h('span.remix-stage-bar', { 'aria-hidden': 'true' }), h('span.remix-stage-label', {}, L(`remix.stage.${x.id}`))));
+      r.stages.replaceChildren(...r.stageItems);
+    }
+    stages.forEach((x, i) => {
+      const li = r.stageItems[i];
+      if (li.dataset.state !== x.state) li.dataset.state = x.state;
+      if (x.state === 'current') { if (li.getAttribute('aria-current') !== 'step') li.setAttribute('aria-current', 'step'); } else if (li.hasAttribute('aria-current')) li.removeAttribute('aria-current');
+    });
+    // A finished job needs no steps; a failed or cancelled one keeps them to show where it stopped.
+    r.steps.hidden = job.state === 'done';
+    setText(r.pct, v.active && job.state === 'running' ? `${Math.floor(v.percent ?? 0)}%` : '');
   }
 
   function announce(shown) {
@@ -542,11 +612,11 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   }
 
   function makeAssetRow(a) {
-    const r = row('ok');
+    const r = row('ok', 'asset');
     r.id = a.id;
-    r.preview = h('button.btn-ghost.small', { type: 'button', onclick: () => togglePreview(r.id) });
+    r.preview = h('button.btn-secondary.small.remix-listen', { type: 'button', onclick: () => togglePreview(r.id) });
     r.add = h('button.btn-secondary.small', { type: 'button', onclick: () => addToSet(r.asset) }, L('remix.addToSet'));
-    r.del = h('button.btn-ghost.small', { type: 'button', onclick: () => remove(r.asset) }, L('remix.delete'));
+    r.del = h('button.btn-ghost.small.remix-del', { type: 'button', onclick: () => remove(r.asset) }, L('remix.delete'));
     r.actions.append(r.preview, r.add, r.del);
     r.details = h('span.remix-details');
     r.strip = h('div.remix-strip', { hidden: true, role: 'img' });
@@ -554,6 +624,7 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     r.abOriginal = h('button.seg', { type: 'button', role: 'radio', onclick: () => switchSide('original') }, L('remix.ab.original'));
     r.abRemix = h('button.seg', { type: 'button', role: 'radio', onclick: () => switchSide('remix') }, L('remix.ab.remix'));
     r.ab = h('div.segmented.remix-ab', { role: 'radiogroup', 'aria-label': L('remix.ab.label'), hidden: true }, r.abOriginal, r.abRemix);
+    radioKeys(r.ab, { original: r.abOriginal, remix: r.abRemix }, switchSide);
     r.li.append(r.details, r.strip, r.ab);
     return r;
   }
@@ -578,7 +649,9 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     const playing = previewId === a.id;
     r.asset = a;
     r.li.dataset.tone = a.status === 'stale' ? 'wait' : 'ok';
+    if (r.li.dataset.playing !== String(playing)) r.li.dataset.playing = String(playing);
     setText(r.name, a.title || '');
+    setTitle(r.name, a.title || '');
     setText(r.status, `${remixLabel(a)}${a.status === 'stale' ? ` · ${t('remix.stale')}` : ''}`);
     setText(r.preview, playing ? t('remix.stopPreview') : t('remix.preview'));
     r.preview.disabled = running && !playing;
@@ -595,8 +668,7 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     r.ab.hidden = !playing || !original;
     r.abOriginal.disabled = running;
     r.abRemix.disabled = running;
-    r.abOriginal.setAttribute('aria-checked', String(playing && previewSide === 'original'));
-    r.abRemix.setAttribute('aria-checked', String(!playing || previewSide === 'remix'));
+    checkRadios({ original: r.abOriginal, remix: r.abRemix }, playing && previewSide === 'original' ? 'original' : 'remix');
   }
 
   function setTitle(el, text) {

@@ -4,7 +4,7 @@
 
 import { h, setText, toast } from './dom.js';
 import { L, formatNumber, lm, t } from '../i18n/index.js';
-import { createFreeAiSetup, createOllamaClient } from './settingsPanel.js';
+import { createFreeAiSetup, createOllamaClient, freeAiReady } from './settingsPanel.js';
 
 export const WELCOME_KEY = 'sonara.welcome';
 
@@ -84,6 +84,13 @@ export function folderText(musicDir, tracks, scanning = false) {
   if (Number(tracks) > 0) return t('onb.folder.found', { dir: musicDir, tracks: trackCountText(tracks) });
   if (scanning) return t('onb.folder.scanning', { dir: musicDir });
   return t('onb.folder.empty', { dir: musicDir });
+}
+
+/** The AI step's "already set up" line for /api/health `ai` ({ active, model? }), or '' when only the built-in planner runs. */
+export function aiReadyText(ai) {
+  if (ai?.active === 'local') return t('onb.aiReady.local', { model: typeof ai.model === 'string' && ai.model ? ai.model : t('onb.localAi') });
+  if (ai?.active === 'claude') return t('onb.aiReady.claude');
+  return '';
 }
 
 /** "123456" -> "123 456". */
@@ -184,9 +191,12 @@ export function createOnboarding({
   // The same one-click "Set up free AI" as in Settings (the server owns the job, so both show the same progress).
   const freeAiApi = services.ollama || (services.hostInfo ? createOllamaClient(services.hostInfo) : null);
   const freeAi = freeAiApi ? createFreeAiSetup({ api: freeAiApi, lead: false }) : null;
+  // What already plans on this computer (from /api/health `ai`): no "Set up free AI" offer when a model is ready.
+  const aiReadyLine = h('p.onb-ai-ready', { role: 'status', hidden: true });
   const stepAi = h('section.onb-step', { 'aria-labelledby': 'onb-title-1' },
     h('h2#onb-title-1.onb-title', { tabindex: '-1' }, L(STEPS[1].key)),
     h('p.hint.onb-lead', {}, L('onb.aiLead')),
+    aiReadyLine,
     h('ul.onb-options', {},
       h('li.onb-option', {},
         h('span.onb-option-title', {}, L('onb.builtin')),
@@ -259,7 +269,7 @@ export function createOnboarding({
     step = Math.max(0, Math.min(STEPS.length - 1, i));
     render();
     if (STEPS[step].id === 'phone') loadPairing();
-    if (STEPS[step].id === 'ai') freeAi?.attach();
+    if (STEPS[step].id === 'ai') { freeAi?.attach(); loadAiStatus(); }
     stepEls[step].querySelector('.onb-title')?.focus();
   }
 
@@ -337,6 +347,16 @@ export function createOnboarding({
     const tracks = Number(done.tracks) || 0;
     if (tracks > 0) await refreshLibrary();
     await reportScan(done.musicDir || path, tracks);
+  }
+
+  /** Marks the AI step as done when a local model or Claude already plans (the same answer Settings shows). */
+  async function loadAiStatus() {
+    let ai = null;
+    try { ai = (await services.health?.())?.ai || null; } catch { ai = null; }
+    const text = aiReadyText(ai);
+    setText(aiReadyLine, text);
+    show(aiReadyLine, Boolean(text));
+    freeAi?.setReady?.(freeAiReady(ai?.active, ai?.model ? { model: ai.model } : null)); // same test as Settings
   }
 
   async function loadPairing() {

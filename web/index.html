@@ -4,10 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#08080b">
   <title>SONARA</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23a855f7'/%3E%3Cstop offset='1' stop-color='%236d28d9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='16' cy='16' r='14' fill='none' stroke='url(%23g)' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='5' fill='url(%23g)'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/web/styles.css">
+  <!-- Design system first (tokens -> base -> components), then one stylesheet per area. See docs/DESIGN.md. -->
+  <link rel="stylesheet" href="/web/styles/tokens.css">
+  <link rel="stylesheet" href="/web/styles/base.css">
+  <link rel="stylesheet" href="/web/styles/components.css">
+  <link rel="stylesheet" href="/web/styles/shell.css">
+  <link rel="stylesheet" href="/web/styles/start.css">
+  <link rel="stylesheet" href="/web/styles/onboarding.css">
+  <link rel="stylesheet" href="/web/styles/live.css">
+  <link rel="stylesheet" href="/web/styles/settings.css">
+  <link rel="stylesheet" href="/web/styles/remix.css">
   <script type="module" src="/web/app.js"></script>
 </head>
 <body>
@@ -27,15 +36,40 @@
         <span class="wordmark">SONARA</span>
       </div>
       <nav class="tabs" role="tablist" aria-label="Views" data-i18n-attr="aria-label:app.views">
-        <button id="tab-start" class="tab" type="button" role="tab" aria-selected="true" aria-controls="views" data-i18n="app.tabMoods">Moods</button>
-        <button id="tab-live" class="tab" type="button" role="tab" aria-selected="false" aria-controls="views" disabled data-i18n="app.tabLive">Live</button>
-        <button id="tab-remix" class="tab" type="button" role="tab" aria-selected="false" aria-controls="views" data-i18n="app.tabRemix">Remix</button>
+        <button id="tab-start" class="tab" type="button" role="tab" aria-selected="true" tabindex="0">
+          <svg class="tab-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z"/></svg>
+          <span data-i18n="app.tabMoods">Moods</span>
+        </button>
+        <button id="tab-live" class="tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-disabled="true" aria-describedby="tab-live-hint">
+          <svg class="tab-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6.5v3M5 4v8M8 2v12M11 5v6M14 7v2"/></svg>
+          <span data-i18n="app.tabLive">Live</span>
+          <span class="tab-onair" aria-hidden="true"></span>
+        </button>
+        <button id="tab-remix" class="tab" type="button" role="tab" aria-selected="false" tabindex="-1">
+          <svg class="tab-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h3.5l5 7H14M2 11.5h3.5l1.6-2.2M9.4 6.7l1.1-1.2H14M12 3l2 1.5-2 1.5M12 10l2 1.5-2 1.5"/></svg>
+          <span data-i18n="app.tabRemix">Remix</span>
+        </button>
       </nav>
-      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <span id="tab-live-hint" class="visually-hidden" data-i18n="app.tabLiveHint">Opens when a set is playing</span>
+      <div class="topbar-status">
+        <span id="engine-dot" class="dot engine-dot" data-tone="idle" aria-hidden="true"></span>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </div>
       <div class="topbar-actions">
+        <button id="btn-ai" class="topbar-chip" type="button" hidden>
+          <span id="ai-dot" class="dot" aria-hidden="true"></span>
+          <span class="topbar-chip-label" data-i18n="app.ai.label">AI</span>
+          <span id="ai-name" class="topbar-chip-value"></span>
+        </button>
         <span id="link" class="link-state" data-state="reconnecting">Connecting…</span>
-        <button id="btn-sound" class="btn-pill" type="button" aria-controls="sound-drawer" data-i18n="sound.title">Sound</button>
-        <button id="btn-settings" class="btn-pill" type="button" data-i18n="settings.title">Settings</button>
+        <button id="btn-sound" class="btn-pill" type="button" aria-controls="sound-drawer" aria-expanded="false">
+          <svg class="btn-pill-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v12M8 2v12M13 2v12"/><path class="knob" d="M1.5 10h3M6.5 5h3M11.5 8.5h3"/></svg>
+          <span class="btn-pill-text" data-i18n="sound.title">Sound</span>
+        </button>
+        <button id="btn-settings" class="btn-pill" type="button">
+          <svg class="btn-pill-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>
+          <span class="btn-pill-text" data-i18n="settings.title">Settings</span>
+        </button>
       </div>
     </header>
 

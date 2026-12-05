@@ -317,8 +317,8 @@ describe('onboarding: wiring and styles', () => {
     assert.match(app, /mountWelcomeButton\(settings\.el/);
   });
 
-  test('styles: an /* onboarding */ block at the end, purple accents and no pink', () => {
-    const css = read('web/styles.css');
+  test('styles: web/styles/onboarding.css has the /* onboarding */ block, purple accents and no pink', () => {
+    const css = read('web/styles/onboarding.css');
     const i = css.indexOf('/* onboarding');
     assert.ok(i > 0, 'onboarding block present');
     const block = css.slice(i);

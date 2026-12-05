@@ -31,6 +31,9 @@ export const SETUP_STAGES = Object.freeze(['check', 'gpu', 'download-uv', 'pytho
 export const SETUP_ERRORS = Object.freeze(['download', 'checksum', 'extract', 'python', 'venv', 'torch', 'packages', 'model', 'selftest', 'busy']);
 export const JOB_ERRORS = Object.freeze(['low-vram', 'low-memory', 'decode', 'cuda', 'worker-crashed', 'spawn', 'not-installed', 'source-missing', 'source-changed', 'needs-analysis', 'too-long', 'model', 'internal', 'drift', 'meter-uncertain', 'style-tempo', 'no-vocals', 'stretch']);
 const JOB_STAGE_NAMES = Object.freeze(['separate', 'arrange', 'render', 'analyse', 'register']);
+/** The stages a job runs (server/remix/jobs.js JOB_STAGES / VOCAL_REMIX_STAGES), when the job has no `plan` of its own. */
+const EDIT_PLAN = Object.freeze(['separate', 'render', 'analyse', 'register']);
+const VOCAL_PLAN = JOB_STAGE_NAMES;
 const ACTIVE = new Set(['queued', 'running']);
 
 /** True for an English server message the UI knows how to say in every language (not raw technical text). */
@@ -227,6 +230,34 @@ export function jobView(job) {
     tone: job?.state === 'done' ? 'ok' : job?.state === 'error' ? 'error' : 'wait',
     presetLabel: remixLabel(job),
   };
+}
+
+/**
+ * The step-by-step view of a job: its plan (separate → arrange → render → analyse → register) with the state of each
+ * step, from the job's own `plan` and `stage` (nothing estimated). → [{ id, label, state: 'done'|'current'|'todo'|'error'|'stopped' }]
+ */
+export function jobStages(job) {
+  const own = Array.isArray(job?.plan) ? job.plan.filter((s) => JOB_STAGE_NAMES.includes(s)) : [];
+  const kind = job?.kind ?? job?.spec?.kind;
+  const plan = own.length ? own : kind === 'vocal-remix' || kind === 'mashup' ? VOCAL_PLAN : EDIT_PLAN;
+  const at = plan.indexOf(job?.stage);
+  const st = job?.state;
+  return plan.map((id, i) => {
+    let state = 'todo';
+    if (st === 'done') state = 'done';
+    else if (at >= 0 && i < at) state = 'done';
+    else if (at >= 0 && i === at) state = st === 'running' ? 'current' : st === 'error' ? 'error' : st === 'cancelled' ? 'stopped' : 'todo';
+    return { id, label: t(`remix.stage.${id}`), state };
+  });
+}
+
+/** The line about the chosen source track: its tempo and whether its beat grid is ready (both real library data). */
+export function sourceFacts(source) {
+  if (!source) return [];
+  const facts = [];
+  if (Number.isFinite(source.bpm)) facts.push({ id: 'bpm', text: t('remix.src.bpm', { bpm: Math.round(source.bpm * 10) / 10 }), tone: '' });
+  facts.push(source.analysed ? { id: 'grid', text: t('remix.src.analysed'), tone: 'ok' } : { id: 'grid', text: t('remix.src.notAnalysed'), tone: 'wait' });
+  return facts;
 }
 
 /** True while any job still runs or waits (the page keeps polling). */

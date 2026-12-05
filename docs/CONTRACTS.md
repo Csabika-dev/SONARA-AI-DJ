@@ -247,7 +247,7 @@ Capture extension; YouTube Premium recommended (ads inside a deck are detected a
 
 ## 5. `web/` — desktop app (the host)
 
-`web/index.html`, `web/styles.css`, `web/app.js` (bootstrap + host controller), `web/ui/*.js` (views), `web/analysis-worker.js`.
+`web/index.html`, `web/styles/*.css` (design system: see docs/DESIGN.md), `web/app.js` (bootstrap + host controller), `web/ui/*.js` (views), `web/analysis-worker.js`.
 
 Host controller: gets the host token, opens `ws ?role=host`, builds `engine` + catalogs + performers + `DJSession`, persists `SoundSettings` and custom profiles in `localStorage` (`sonara.sound`, `sonara.profiles`), handles every protocol command from phones and from its own UI through **one** `dispatch(cmd, args)` function, broadcasts DJState (session state + sound state + meters) on change and ≥ 1×/s while playing.
 

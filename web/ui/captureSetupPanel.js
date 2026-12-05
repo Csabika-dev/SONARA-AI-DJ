@@ -53,10 +53,12 @@ export function createCaptureSetupPanel({ setup }) {
     h('button.btn-ghost.small', { type: 'button', onclick: () => setup.dismissError() }, L('common.dismiss')));
   const adNote = h('p.setup-ad', { role: 'status', hidden: true });
 
+  const progress = h('span.badge.badge-accent.setup-progress');
   const el = h('section.capture-setup.card', { 'aria-labelledby': 'capture-setup-title', hidden: true },
-    h('div.card-head', {},
+    h('div.card-head.setup-head', {},
       h('h2#capture-setup-title.setup-title', {}, L('source.capture')),
-      h('span.chip.setup-chip', {}, 'Chrome + SONARA Capture')),
+      h('span.chip.setup-chip', {}, 'Chrome + SONARA Capture'),
+      progress),
     h('p.hint.setup-lede', {}, L('cap.lede')),
     errorBox,
     h('ol.setup-steps', {}, stepExt.el, stepDecks.el, stepConnect.el, stepReady.el),
@@ -124,6 +126,10 @@ export function createCaptureSetupPanel({ setup }) {
       ? t('cap.ad', { decks: ads.map((d) => t('cap.deck', { deck: d })).join(t('common.and')) })
       : '');
     setFlag(el, '.is-ready', current === 'ready');
+    // Header badge: where the user is in the checklist ("Step 2 of 4"), or "Ready to mix".
+    setText(progress, current === 'ready' ? t('cap.step.ready') : t('cap.progress', { n: currentIdx + 1, total: STEP_ORDER.length }));
+    setFlag(progress, '.badge-success', current === 'ready');
+    setFlag(progress, '.badge-accent', current !== 'ready');
   }
 
   return {

@@ -1,0 +1,73 @@
+/* SONARA welcome guide. Owner: agent A (shell / nav / start / onboarding). Token-only; see docs/DESIGN.md. */
+
+/* onboarding: first-run welcome guide (web/ui/onboarding.js). */
+
+.onboarding {
+  width: min(38rem, 92vw); max-height: 90vh; padding: 0; overflow: hidden;
+  border-radius: var(--radius-lg); border: 1px solid var(--line-2); color: var(--text-1);
+  background: radial-gradient(90% 50% at 100% 0%, rgb(var(--accent-deep-rgb) / .16), transparent 60%), var(--bg-1);
+  box-shadow: var(--highlight), var(--shadow-3);
+}
+.onboarding[open] { display: flex; flex-direction: column; animation: rise var(--dur-slow) var(--ease-out) both; }
+.onboarding::backdrop { background: var(--scrim); }
+.onb-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); padding: var(--space-5) var(--space-6) var(--space-1); }
+.onb-eyebrow { margin: 0; font-size: var(--fs-xs); letter-spacing: var(--tracking-caps); text-transform: uppercase; font-weight: var(--fw-bold); color: var(--accent-text); }
+.onb-meta { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); }
+.onb-progress { font-size: var(--fs-sm); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.onb-dots { display: flex; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.onb-dots li { width: 1.6rem; height: .25rem; border-radius: var(--radius-xs); background: var(--line-2); transition: background-color var(--dur-slow) var(--ease-out); }
+.onb-dots li.is-done { background: var(--accent-deep); }
+.onb-dots li.is-current { background: var(--accent); }
+.onb-body { padding: var(--space-1) var(--space-6) var(--space-4); overflow-y: auto; }
+/* The dialog is anchored to the top (not centred), so a step change only grows or shrinks it downwards and the head
+   never jumps. The body is at least as tall as the shortest step and scrolls only past what the window can show. */
+@media (min-width: 601px) and (min-height: 640px) {
+  .onboarding { margin-top: max(2rem, 8vh); }
+  .onb-body { min-height: min(20rem, 45vh); max-height: calc(88vh - 10rem); }
+}
+.onb-step { animation: rise var(--dur-slow) var(--ease-out) both; }
+.onb-title { margin: var(--space-1) 0 var(--space-4); font-size: var(--fs-xl); letter-spacing: var(--tracking-tight); }
+.onb-title:focus { outline: none; }
+.onb-lead { margin: 0 0 var(--space-4); }
+.onb-choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-bottom: var(--space-4); }
+.onb-choice {
+  display: flex; flex-direction: column; gap: var(--space-1); text-align: left; padding: var(--space-4);
+  border-radius: var(--radius-md); border: 1px solid var(--line-2); background: var(--bg-2);
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.onb-choice:hover { background: var(--bg-3); }
+.onb-choice[aria-pressed="true"] { border-color: var(--accent-edge); background: rgb(var(--accent-rgb) / .14); }
+.onb-choice-title { font-weight: var(--fw-bold); }
+.onb-choice-text { font-size: var(--fs-sm); color: var(--text-2); }
+.onb-panel { padding: var(--space-4); border-radius: var(--radius-md); background: var(--bg-2); }
+.onb-panel p { margin: 0 0 var(--space-2); }
+.onb-panel .hint { display: block; }
+.onb-detected { color: var(--accent-text); word-break: break-word; }
+.onb-scan:empty { display: none; }
+.onb-scan { margin-top: var(--space-2); color: var(--text-2); word-break: break-word; }
+.onb-options { list-style: none; margin: 0; padding: 0; display: grid; }
+/* Options read as a list (title + text, hairline between), not as boxes inside a box. */
+.onb-option { padding: var(--space-3) 0; }
+.onb-option + .onb-option { border-top: 1px solid var(--line-1); }
+.onb-option p { margin: var(--space-1) 0 0; color: var(--text-2); font-size: var(--fs-md); }
+.onb-option-title { font-weight: var(--fw-bold); color: var(--text-1); }
+.onb-actions { align-items: center; margin-top: var(--space-2); }
+.onb-actions .btn-secondary.small { margin: 0; }
+.onb-ai-ready {
+  margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  background: rgb(var(--success-rgb) / .08); color: var(--text-1); font-size: var(--fs-md);
+  box-shadow: inset 2px 0 0 var(--success);
+}
+.onb-link { color: var(--accent-text); text-underline-offset: .2em; font-weight: var(--fw-semibold); }
+.onb-link:hover { color: var(--white); }
+.onb-lan { word-break: break-word; }
+.onb-code { margin: var(--space-1) 0 var(--space-2); }
+.onb-foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6) var(--space-5); border-top: 1px solid var(--line-1); }
+.onb-nav { display: flex; gap: var(--space-2); }
+.onb-settings-block .btn-secondary { margin-top: var(--space-2); }
+
+@media (max-width: 34rem) { .onb-choices { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) {
+  .onboarding[open], .onb-step { animation: none; }
+  .onb-dots li { transition: none; }
+}

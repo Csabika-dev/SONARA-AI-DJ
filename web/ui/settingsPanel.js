@@ -4,7 +4,7 @@
 // "Download recommended model" and "Cancel download": keep them in step when renaming (test/site-links.test.js,
 // test/web-ollama-setup.test.js).
 
-import { h, setText, toast } from './dom.js';
+import { h, prefersReducedMotion, setFlag, setText, toast } from './dom.js';
 import { analysisStatus } from './format.js';
 import { L, getLanguage, lm, onLanguageChange, t } from '../i18n/index.js';
 
@@ -67,41 +67,74 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   let pullTimer = null;
   let awaitingTest = null; // model whose finished download should be tested (downloads started from this page)
 
+  const ollamaDot = h('span.dot', { 'aria-hidden': 'true' });
+  const lmstudioDot = h('span.dot', { 'aria-hidden': 'true' });
   const localBox = h('div.ai-local', {},
-    h('p.hint', {}, L('ai.localTitle')),
-    ollamaLine, lmstudioLine,
-    h('label.hint', { for: 'ai-model' }, L('ai.model')),
+    h('p.hint.ai-local-title', {}, L('ai.localTitle')),
+    h('ul.ai-backends', {},
+      h('li.ai-backend-row', {}, ollamaDot, ollamaLine),
+      h('li.ai-backend-row', {}, lmstudioDot, lmstudioLine)),
+    h('label.label', { for: 'ai-model' }, L('ai.model')),
     h('div.inline-form', {}, modelSelect, refreshAiBtn, testAiBtn),
     testLine, ollamaBox, localHelp);
   const advanced = h('details.ai-advanced', {}, h('summary', {}, L('ai.free.advanced')), localBox);
   let aiInfo = null;
 
   const code = h('p.pair-code', { 'aria-live': 'polite' }, '······');
-  const lanLine = h('p.hint');
-  const regenBtn = h('button.btn-secondary', { type: 'button', onclick: regenerate }, L('phone.newCode'));
-  const forgetBtn = h('button.btn-danger', { type: 'button', onclick: forget }, L('phone.forget'));
+  const lanLine = h('p.hint.pair-lan');
+  const regenBtn = h('button.btn-secondary.small', { type: 'button', onclick: regenerate }, L('phone.newCode'));
+  const forgetBtn = h('button.btn-danger.small', { type: 'button', onclick: forget }, L('phone.forget'));
 
+  // Library: one status line, a percent readout and a thin bar (a meter, not an input underline).
+  const libraryPct = h('span.settings-lib-pct');
+  const libraryPanel = h('div.panel.settings-lib', {},
+    h('div.settings-lib-line', {}, libraryLine, libraryPct), analysisProgress);
+
+  // Links to the two other places that hold settings (the Sound panel and Remix Studio). They close this dialog first.
+  const soundBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => goElsewhere('sound') }, L('settings.openSound'));
+  const remixBtn = h('button.btn-secondary.small', { type: 'button', onclick: () => goElsewhere('remix') }, L('settings.openRemix'));
+
+  // Hidden (with its nav entry) while Remix Studio is switched off in the config (the /api/remix routes answer 404).
+  const remixSection = section('remix', L('settings.sec.remix'), null,
+    h('div.settings-link', {}, h('p.hint', {}, L('settings.remixHint')), remixBtn));
+  const plannerDot = h('span.dot', { 'aria-hidden': 'true' });
   const closeBtn = h('button.btn-icon', { type: 'button', 'aria-label': L('settings.close'), onclick: () => el.close() }, '\u00d7');
+  const nav = h('ul.settings-nav-list');
+  const body = h('div.settings-body', {},
+    section('library', L('settings.sec.library'), L('settings.sec.libraryHint'),
+      field(L('settings.musicFolder'), 'music-dir', folderForm, L('settings.musicFolderHint')),
+      field(L('settings.library'), null, libraryPanel)),
+    section('ai', L('settings.sec.ai'), L('settings.aiHint'),
+      field(L('settings.ai'), 'ai-provider', providerSelect),
+      h('p.ai-status', {}, plannerDot, activeLine),
+      ollamaApi ? freeAi.el : null,
+      advanced,
+      h('ul.settings-facts', {}, h('li', {}, claudeLine), h('li', {}, youtubeLine)),
+      h('div.settings-sub', {},
+        h('h4.settings-sub-title', {}, L('settings.claudeApp')),
+        h('p.hint', {}, L('settings.claudeApp1'), h('code', {}, 'npm run mcp'), L('settings.claudeApp2')))),
+    section('audio', L('settings.output'), L('settings.outputHint'),
+      h('label.visually-hidden', { for: 'output-device' }, L('settings.output')),
+      h('div.inline-form', {}, outputSelect, namesBtn), outputNotice, outputLine,
+      h('div.settings-link', {}, h('p.hint', {}, L('settings.soundHint')), soundBtn)),
+    section('phone', L('settings.phone'), null,
+      h('div.pair', {},
+        h('div.pair-card', {},
+          h('span.label', {}, L('phone.code')), code,
+          h('div.button-row', {}, regenBtn, forgetBtn)),
+        h('div.pair-how', {},
+          h('ol.steps', {},
+            h('li', {}, L('phone.step1')),
+            h('li', {}, L('phone.step2')),
+            h('li', {}, L('phone.step3'))),
+          lanLine))),
+    remixSection,
+    languageSwitch ? section('language', L('lang.title'), L('lang.hint'), languageSwitch) : null);
   const el = h('dialog.settings', { 'aria-labelledby': 'settings-title' },
-    h('header.drawer-head', {}, h('h2#settings-title', {}, L('settings.title')), closeBtn),
-    h('div.settings-body', {},
-      languageSwitch ? block(L('lang.title'), h('p.hint', {}, L('lang.hint')), languageSwitch) : null,
-      block(L('settings.musicFolder'), h('label.hint', { for: 'music-dir' }, L('settings.musicFolderHint')), folderForm),
-      block(L('settings.library'), libraryLine, analysisProgress),
-      block(L('settings.output'),
-        h('label.hint', { for: 'output-device' }, L('settings.outputHint')),
-        h('div.inline-form', {}, outputSelect, namesBtn), outputNotice, outputLine),
-      block(L('settings.ai'),
-        h('label.hint', { for: 'ai-provider' }, L('settings.aiHint')),
-        providerSelect, activeLine, ollamaApi ? freeAi.el : null, advanced, claudeLine, youtubeLine),
-      block(L('settings.claudeApp'),
-        h('p.hint', {}, L('settings.claudeApp1'), h('code', {}, 'npm run mcp'), L('settings.claudeApp2'))),
-      block(L('settings.phone'),
-        h('ol.steps', {},
-          h('li', {}, L('phone.step1')),
-          h('li', {}, L('phone.step2')),
-          h('li', {}, L('phone.step3'))),
-        lanLine, code, h('div.button-row', {}, regenBtn, forgetBtn))));
+    h('header.drawer-head.settings-head', {}, h('h2#settings-title', {}, L('settings.title')), closeBtn),
+    h('div.settings-layout', {},
+      h('nav.settings-nav', { 'aria-label': L('settings.nav') }, nav),
+      body));
 
   el.addEventListener('click', (e) => { if (e.target === el) el.close(); }); // click on the backdrop closes
   let poll = null;
@@ -110,6 +143,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   let lastHealth = null;
   let lastHost = null;
   onLanguageChange(() => {
+    renderNav();
     renderLibrary();
     renderOutput();
     renderAi();
@@ -118,11 +152,96 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     renderLan(lastHost);
   });
 
+  /** Remix Studio is on unless app.js says otherwise (services.remixAvailable) or its tab is hidden. */
+  function remixAvailable() {
+    if (typeof services.remixAvailable === 'function') return services.remixAvailable() !== false;
+    return !globalThis.document?.getElementById?.('tab-remix')?.hidden;
+  }
+
   async function open() {
+    remixSection.hidden = !remixAvailable();
     if (!el.open) el.showModal();
+    renderNav(); // sections added later (the welcome guide block) get their entry too
     await refresh();
     clearInterval(poll);
     poll = setInterval(renderLibrary, 2000);
+  }
+
+  // ---- section navigation: one entry per section of the body (built from the headings, so blocks other modules
+  // append, like the welcome guide, are listed too). Clicking scrolls the section to the top and moves focus to it.
+  let navSig = '';
+  let navItems = [];
+  function renderNav() {
+    const sections = [...body.children].filter((c) => c.localName === 'section' && !c.hidden);
+    sections.forEach((sec, i) => {
+      if (!sec.id) sec.id = `settings-sec-${i + 1}`;
+      const head = sec.querySelector('h3');
+      if (head && !head.hasAttribute('tabindex')) head.setAttribute('tabindex', '-1');
+      if (head && !head.id) head.id = `${sec.id}-title`;
+      if (head && !sec.hasAttribute('aria-labelledby')) sec.setAttribute('aria-labelledby', head.id);
+    });
+    const entries = sections.map((sec) => ({ id: sec.id, label: sec.querySelector('h3')?.textContent || '' }));
+    const sig = entries.map((e) => `${e.id}\u0000${e.label}`).join('\u0001');
+    if (sig === navSig) return;
+    navSig = sig;
+    navItems = entries.map((e) => {
+      const a = h('a.settings-nav-item', { href: `#${e.id}`, dataset: { target: e.id }, onclick: (ev) => { ev.preventDefault(); goTo(e.id); } }, e.label);
+      return a;
+    });
+    nav.replaceChildren(...navItems.map((a) => h('li', {}, a)));
+    markNav(entries[0]?.id);
+  }
+
+  function goTo(id) {
+    const sec = body.querySelector(`#${id}`);
+    if (!sec) return;
+    const smooth = !prefersReducedMotion();
+    if (typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
+    sec.querySelector('h3')?.focus?.({ preventScroll: true });
+    markNav(id);
+  }
+
+  function markNav(id) {
+    for (const a of navItems) {
+      const on = a.dataset.target === id;
+      if ((a.getAttribute('aria-current') === 'true') !== on) {
+        if (on) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
+      }
+    }
+  }
+
+  // Scroll spy: the last section whose top passed the top of the body is current. One read per frame at most.
+  let spyQueued = false;
+  body.addEventListener('scroll', () => {
+    if (spyQueued || typeof requestAnimationFrame !== 'function') return;
+    spyQueued = true;
+    requestAnimationFrame(() => {
+      spyQueued = false;
+      const top = body.scrollTop + 32;
+      const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
+      const sections = [...body.children].filter((c) => c.localName === 'section');
+      let current = sections[0];
+      for (const sec of sections) if (sec.offsetTop <= top) current = sec; // .settings-body is position: relative
+      if (atEnd) current = sections[sections.length - 1];
+      if (current) markNav(current.id);
+    });
+  }, { passive: true });
+
+  /** Opens the Sound panel or Remix Studio: app.js may pass services.openSound/openRemix; else the page's own buttons. */
+  function goElsewhere(where) {
+    el.close();
+    const fn = where === 'sound' ? services.openSound : services.openRemix;
+    if (typeof fn === 'function') { fn(); return; }
+    if (where === 'sound') {
+      // Opening the drawer moves focus into it (role=dialog, aria-modal): do not pull focus back to the opener.
+      document.querySelector('[aria-controls="sound-drawer"]')?.click?.();
+      return;
+    }
+    const tab = document.getElementById('tab-remix');
+    if (!tab || tab.hidden || !remixAvailable()) return;
+    tab.click?.();
+    tab.focus?.();
   }
 
   // ---- audio output
@@ -338,6 +457,9 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     advanced.hidden = !showLocal;
     setText(ollamaLine, backendLine('Ollama', status.local.ollama));
     setText(lmstudioLine, backendLine('LM Studio', status.local.lmstudio));
+    setTone(ollamaDot, backendTone(status.local.ollama));
+    setTone(lmstudioDot, backendTone(status.local.lmstudio));
+    setTone(plannerDot, plannerTone(status));
     const options = modelOptions(status.local, settings.local);
     const sig = `${getLanguage()}\u0001${options.map((o) => `${o.value}\u0000${o.label}`).join('\u0001')}`;
     if (modelSelect.dataset.sig !== sig) {
@@ -349,7 +471,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     if (!localHelp.hidden && status.local.ollama.error === 'forbidden (403)') localHelp.hidden = true;
     renderClaude(status.claude);
     renderOllama();
-    freeAi.setReady(status.active === 'local' && Boolean(status.local.selected) && !/[-:]cloud$/i.test(status.local.selected.model || ''));
+    freeAi.setReady(freeAiReady(status.active, status.local.selected));
   }
 
   async function saveAi(patch, what) {
@@ -392,6 +514,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     const { total, analysed } = services.libraryProgress();
     setText(libraryLine, total ? t('settings.libraryLine', { count: total, status: analysisStatus(analysed, total) }) : analysisStatus(0, 0));
     const pct = total ? Math.round((analysed / total) * 100) : 0;
+    setText(libraryPct, total ? `${pct}%` : '');
     analysisBar.style.transform = `scaleX(${pct / 100})`;
     analysisProgress.setAttribute('aria-valuenow', String(pct));
   }
@@ -633,6 +756,16 @@ export function freeAiView(job, { ready = false, extensionBlocked = false, platf
 }
 
 /**
+ * "Set up free AI" is done: a local model on this computer plans the set. A cloud model served through Ollama
+ * ("…-cloud" / "…:cloud") does not count. Shared by Settings (/api/ai: status.local.selected) and the welcome guide
+ * (/api/health ai, which carries the selected model for requests from this computer), so both say the same.
+ * freeAiReady(active, selected: { model } | null) -> boolean
+ */
+export function freeAiReady(active, selected) {
+  return active === 'local' && Boolean(selected) && !/[-:]cloud$/i.test(selected.model || '');
+}
+
+/**
  * The "Set up free AI" box (Settings → AI planner and the welcome guide). `api`: createOllamaClient(...).
  * onDone(job) runs once when a job this box follows finishes (any end state).
  * → { el, attach() (read the server's job, follow it if it runs), start(), cancel(), stop(), setReady(bool), get job }
@@ -652,14 +785,18 @@ export function createFreeAiSetup({ api, onDone = () => {}, lead = true, pollMs 
   const manualLink = h('a', { href: OLLAMA_DOWNLOAD_URL, target: '_blank', rel: 'noopener noreferrer' }, 'ollama.com/download');
   const manualCode = h('code', {});
   const manualBox = h('p.free-ai-manual', { hidden: true }, manualLink, ' ', manualCode);
+  const leadEl = lead ? h('p.hint.free-ai-lead', {}, L('ai.free.lead')) : null;
   const el = h('div.free-ai', {},
-    lead ? h('p.hint.free-ai-lead', {}, L('ai.free.lead')) : null,
+    leadEl,
     h('div.button-row', {}, button, cancelBtn),
     progress, stageLine, resultLine, manualBox);
 
   function render() {
     const v = freeAiView(job, { ready, extensionBlocked: extension.blocked, platform: extension.platform });
     button.hidden = v.button === 'hidden';
+    // Once a local model plans, the pitch for setting one up is noise: show only the result line.
+    if (leadEl) leadEl.hidden = v.button === 'hidden';
+    setFlag(el, '.is-done', v.button === 'hidden' && v.kind === 'ok');
     setText(button, v.button === 'continue' ? t('ai.free.continue') : t('ai.free.button'));
     cancelBtn.hidden = !v.showCancel;
     progress.hidden = !v.busy;
@@ -805,8 +942,35 @@ export function pullSentence(pull) {
   }
 }
 
-function block(title, ...children) {
-  return h('section.settings-block', {}, h('h3.section-title', {}, title), ...children);
+/** A settings section: heading, an optional one-line description, then its content. */
+function section(key, title, lead, ...children) {
+  return h(`section#settings-sec-${key}.settings-block.settings-sec`, {},
+    h('h3.settings-sec-title', {}, title),
+    lead ? h('p.hint.settings-sec-lead', {}, lead) : null,
+    ...children);
+}
+
+/** A labelled control: a small label above it (linked with `for` when the control has an id) and an optional hint. */
+function field(label, forId, control, hint = null) {
+  return h('div.settings-field', {},
+    forId ? h('label.label', { for: forId }, label) : h('span.label', {}, label),
+    control,
+    hint ? h('p.hint', {}, hint) : null);
+}
+
+function setTone(dot, tone) {
+  if (tone) { if (dot.dataset.tone !== tone) dot.dataset.tone = tone; } else if (dot.dataset.tone) delete dot.dataset.tone;
+}
+
+/** Status-dot tone for one local backend: 'ok' running with a model, 'next' running without one, '' otherwise. */
+export function backendTone(s) {
+  if (!s?.running) return s?.error === 'forbidden (403)' ? 'error' : '';
+  return Array.isArray(s.models) && s.models.length ? 'ok' : 'next';
+}
+
+/** Status-dot tone for the planner line: 'ok' when an AI plans, '' for the built-in planner or a fallback. */
+export function plannerTone(status) {
+  return status?.active === 'local' || status?.active === 'claude' ? 'ok' : '';
 }
 
 /** "123456" -> "123 456" for reading aloud / typing on a phone. */

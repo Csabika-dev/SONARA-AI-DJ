@@ -1,0 +1,129 @@
+/* SONARA Start (Moods) view: headline, mood grid, the controls panel and the START button.
+   Owner: agent A (shell / nav / start / onboarding). Token-only; see docs/DESIGN.md. */
+
+/* ---------------------------------------------------------------- headline */
+
+.start-head {
+  display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-4) var(--space-6); flex-wrap: wrap;
+  margin-bottom: clamp(1rem, 2.4vh, 1.75rem);
+}
+.start-head-text { max-width: 46rem; }
+.display { font-size: var(--fs-display); line-height: 1.05; letter-spacing: var(--tracking-display); font-weight: var(--fw-bold); margin: 0 0 var(--space-2); }
+.lede { color: var(--text-2); font-size: var(--fs-base); margin: 0; max-width: 40rem; }
+
+/* While a set plays: what is on air + the way back to the Live screen. */
+.start-onair {
+  display: inline-flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius-md);
+  background: var(--accent-wash); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / .25);
+  font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text-1);
+}
+.start-onair-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- mood tiles
+   Five columns (15 moods = 3 full rows), lit from the top-left in the mood's violet tint. The energy bars are the
+   mood's planned energy over the set (src/engine/journey.js), the BPM range is the mood's tempo window. */
+
+.mood-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); }
+.mood-tile {
+  position: relative; overflow: hidden; text-align: left; min-height: 6rem; padding: var(--space-3) var(--space-4) var(--space-4);
+  border-radius: var(--radius-lg); border: 1px solid var(--line-1); color: var(--text-1);
+  background: radial-gradient(120% 90% at 0% 0%, rgb(var(--mood-rgb) / .13), transparent 62%), var(--surface-panel);
+  box-shadow: var(--highlight);
+  display: flex; flex-direction: column; justify-content: flex-start; gap: var(--space-1);
+  transition: transform var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out),
+    background-color var(--dur-base) var(--ease-out);
+}
+.mood-tile:hover { transform: translateY(-1px); border-color: rgb(var(--mood-rgb) / .38); }
+.mood-tile:active { transform: translateY(0); }
+.mood-tile[aria-pressed="true"] {
+  border-color: rgb(var(--accent-rgb) / .7);
+  background: radial-gradient(120% 90% at 0% 0%, rgb(var(--mood-rgb) / .26), transparent 70%), var(--surface-panel);
+  box-shadow: var(--highlight), inset 0 0 0 1px rgb(var(--accent-rgb) / .35), 0 8px 28px rgb(var(--accent-rgb) / .16);
+}
+/* Titles share a line across a row: the title block is top-aligned under the energy bars, not pushed to the bottom. */
+.mood-top { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-2); padding-bottom: var(--space-3); }
+.mood-energy { display: flex; align-items: flex-end; gap: 2px; height: 1.25rem; }
+.mood-energy-bar {
+  display: block; width: 3px; height: 100%; border-radius: var(--radius-xs); transform-origin: bottom;
+  background: rgb(var(--mood-rgb) / .45);
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+.mood-tile[aria-pressed="true"] .mood-energy-bar { background: var(--mood); }
+.mood-bpm { font-size: var(--fs-2xs); font-weight: var(--fw-medium); color: var(--text-3); letter-spacing: .02em; white-space: nowrap; }
+.mood-tile[aria-pressed="true"] .mood-bpm { color: var(--text-2); }
+.mood-name { font-weight: var(--fw-bold); font-size: var(--fs-base); letter-spacing: -0.01em; }
+.mood-desc {
+  color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-snug);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* ---------------------------------------------------------------- controls: vibe · source · intensity · START */
+
+.start-controls {
+  display: grid; grid-template-columns: minmax(14rem, 1fr) auto minmax(11rem, 15rem) auto;
+  grid-template-areas: "vibe source intensity start";
+  gap: var(--space-4) var(--space-6); align-items: start;
+  margin-top: var(--space-4); padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg); background: var(--surface-panel); border: 1px solid var(--line-1); box-shadow: var(--highlight);
+}
+.field-vibe { grid-area: vibe; }
+.field-source { grid-area: source; min-width: 0; }
+.field-intensity { grid-area: intensity; }
+.start-controls .vibe-input { min-height: 2.25rem; }
+/* The source hint wraps to the column the switch sets; it never widens it. */
+.field-source .hint { contain: inline-size; min-height: 2.6em; }
+.field-intensity .slider { margin-top: var(--space-1); }
+.start-cell { grid-area: start; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: var(--space-2); min-width: 13rem; }
+.start-cell .btn-start { width: 100%; }
+.start-block { margin: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-1) var(--space-2); text-align: center; color: var(--accent-text); font-size: var(--fs-sm); max-width: 16rem; }
+.start-show-setup { color: var(--accent-text); }
+
+/* While a set runs, the hero button steers the set ("Change mood"): an outlined accent action, not a second START. */
+.view-start.is-running .btn-start {
+  background: var(--accent-wash); color: var(--text-1); letter-spacing: 0; font-weight: var(--fw-bold);
+  box-shadow: inset 0 0 0 1px var(--accent-edge);
+}
+.view-start.is-running .btn-start::before { display: none; }
+.view-start.is-running .btn-start:hover:not(:disabled) { background: rgb(var(--accent-rgb) / .22); box-shadow: inset 0 0 0 1px var(--accent); transform: none; }
+
+/* ---------------------------------------------------------------- responsive (start) */
+
+@media (max-width: 1240px) {
+  .mood-tile { min-height: 5.5rem; }
+}
+/* One-row layout on narrower desktops: the vibe column is slim. A slightly smaller text keeps the (HU) placeholder on
+   two lines, so the panel does not grow and the first screen still fits 1280x720. */
+@media (min-width: 1181px) and (max-width: 1320px) {
+  .start-controls .vibe-input { font-size: var(--fs-md); }
+}
+/* Narrower still, the placeholder needs a third line in any language: make room for it instead of an inner scroll. */
+@media (min-width: 1181px) and (max-width: 1279px) {
+  .start-controls .vibe-input { min-height: 5.75rem; }
+}
+@media (max-width: 1180px) {
+  .start-controls {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas: "vibe vibe start" "source intensity start";
+  }
+}
+@media (max-width: 880px) {
+  .mood-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .start-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "vibe vibe" "source intensity" "start start"; }
+  .start-cell { justify-self: end; min-width: 15rem; }
+}
+@media (max-width: 600px) {
+  .mood-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mood-grid { gap: var(--space-1) var(--space-2); }
+  .mood-tile { min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); }
+  .mood-top { padding-bottom: var(--space-2); }
+  .mood-desc { display: none; }
+  .start-controls { grid-template-columns: minmax(0, 1fr); grid-template-areas: "vibe" "source" "intensity" "start"; padding: var(--space-4); gap: var(--space-4); }
+  .start-cell { justify-self: stretch; min-width: 0; }
+  .start-block { max-width: none; }
+  .start-onair { width: 100%; }
+}
+@media (max-height: 760px) and (min-width: 601px) {
+  .mood-tile { min-height: 5rem; }
+  .mood-desc { -webkit-line-clamp: 1; }
+}

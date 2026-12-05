@@ -10,18 +10,7 @@ import {
   normalizeSetlist, toText, toM3u8, toJson, youtubeVideoIds, watchVideosLinks, setlistFilename, setTitle, shortDate,
 } from '../../src/export/setlist.js';
 
-const STYLE_ID = 'save-set-style';
-const CSS = `
-.save-set .save-set-summary { margin: 0 0 .8rem; color: var(--text-dim); }
-.save-set .save-set-list { width: 100%; min-height: 12rem; max-height: 40vh; font-family: var(--mono); font-size: .82rem;
-  line-height: 1.5; white-space: pre; overflow: auto; }
-.save-set .button-row { margin-top: .8rem; }
-.save-set .save-set-links { display: flex; flex-direction: column; gap: .4rem; margin-top: .4rem; }
-.save-set .save-set-links a { color: var(--accent-light); font-weight: 600; }
-.save-set-btn { margin-left: .4rem; }
-.save-set-last-set { display: flex; align-items: center; gap: .4rem; margin: 0 0 1rem; }
-.save-set-last-set[hidden] { display: none; }
-`;
+// Styles: web/styles/settings.css (.save-set*). This module injects no CSS.
 
 /** A set's date for the dialog, in the UI language ("4 Dec 2026"; Hungarian "2026. dec. 4."). */
 function displayDate(ms) {
@@ -95,14 +84,6 @@ export function linkLabel(link, total) {
   return total > 1 ? t('save.ytPart', { part: Math.ceil(link.from / 50), from: link.from, to: link.to }) : t('save.yt');
 }
 
-function ensureStyle(doc) {
-  if (doc.getElementById(STYLE_ID)) return;
-  const style = doc.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = CSS;
-  doc.head.append(style);
-}
-
 function download(doc, name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = h('a', { href: url, download: name, hidden: true });
@@ -134,26 +115,25 @@ async function copyText(text, fallbackArea) {
  */
 export function createSaveSetButton({ controller, getSetlist, fetchPaths = fetchLocalPaths } = {}) {
   const doc = document;
-  ensureStyle(doc);
   const readSetlist = getSetlist || (() => controller?.session?.getSetlist?.() ?? null);
 
   const heading = h('h2#save-set-title', {}, L('save.title'));
   const summary = h('p.save-set-summary');
   const note = h('p.hint');
   const list = h('textarea.text-input.save-set-list', { readOnly: true, 'aria-label': L('save.tracklist'), spellcheck: 'false', rows: 12 });
-  const copyBtn = h('button.btn-secondary', { type: 'button', onclick: copy }, L('save.copy'));
+  const copyBtn = h('button.btn-primary', { type: 'button', onclick: copy }, L('save.copy'));
   const txtBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('txt') }, L('save.download', { ext: '.txt' }));
   const m3uBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('m3u8') }, L('save.download', { ext: '.m3u8' }));
   const jsonBtn = h('button.btn-secondary', { type: 'button', onclick: () => saveFile('json') }, L('save.download', { ext: '.json' }));
   const ytLinks = h('div.save-set-links');
   const ytHint = h('p.hint', {}, L('save.ytHint'));
-  const ytBlock = h('div.settings-block', {}, h('span.eyebrow', {}, 'YouTube'), ytLinks, ytHint);
+  const ytBlock = h('div.dialog-section.save-set-yt', {}, h('span.eyebrow', {}, 'YouTube'), ytLinks, ytHint);
   const closeBtn = h('button.btn-icon', { type: 'button', 'aria-label': L('common.close'), onclick: () => dialog.close() }, '×');
 
-  const dialog = h('dialog.settings.save-set', { 'aria-labelledby': 'save-set-title' },
-    h('header.drawer-head', {}, heading, closeBtn),
+  const dialog = h('dialog.dialog.save-set', { 'aria-labelledby': 'save-set-title' },
+    h('header.dialog-head', {}, heading, closeBtn),
     summary, note, list,
-    h('div.button-row', {}, copyBtn, txtBtn, m3uBtn, jsonBtn),
+    h('div.button-row.save-set-actions', {}, copyBtn, txtBtn, m3uBtn, jsonBtn),
     ytBlock);
   dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
 

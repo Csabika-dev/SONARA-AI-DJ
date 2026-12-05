@@ -33,6 +33,10 @@ export function h(tag, props = {}, ...children) {
     else el.setAttribute(k, v === true ? '' : v);
   }
   append(el, children);
+  if (name === 'input' && el.type === 'range') { // filled slider track (web/styles/components.css .slider uses --fill)
+    syncSliderFill(el);
+    el.addEventListener('input', () => syncSliderFill(el));
+  }
   return el;
 }
 
@@ -66,6 +70,32 @@ export function setSlider(input, value) {
   if (document.activeElement === input && input.dataset.dragging === '1') return;
   const v = String(value);
   if (input.value !== v) input.value = v;
+  syncSliderFill(input);
+}
+
+/**
+ * Writes a range input's position as --fill (0-100%), which the .slider track paints as its filled part in
+ * Chromium/WebKit (Firefox fills natively). Writes only when the value changed; a no-op without a real style.
+ */
+export function syncSliderFill(input) {
+  const style = input?.style;
+  if (!style || typeof style.setProperty !== 'function') return;
+  const min = Number(input.min || 0);
+  const max = Number(input.max === undefined || input.max === '' ? 100 : input.max);
+  const v = Number(input.value);
+  const pct = max > min && Number.isFinite(v) ? Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100)) : 0;
+  const fill = `${Math.round(pct * 10) / 10}%`;
+  if (typeof style.getPropertyValue === 'function' && style.getPropertyValue('--fill') === fill) return;
+  style.setProperty('--fill', fill);
+}
+
+/** True when the user asked the OS for reduced motion (skip non-essential animation; keep state changes instant). */
+export function prefersReducedMotion() {
+  try {
+    return Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
 }
 
 /** Marks sliders while dragged so incoming state doesn't fight the user's hand. */
@@ -148,4 +178,33 @@ export async function run(controller, cmd, args) {
 /** CSS custom property value from :root. */
 export function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/**
+ * Segmented radio groups (.segmented, role=radiogroup > .seg role=radio), shared by every view so they all behave the
+ * same for the keyboard: checkRadios() sets which radio is checked, and only the checked one is a tab stop (roving
+ * tabindex); radioKeys() makes the arrow keys / Home / End pick and focus the next usable radio.
+ * `buttons` is { id: button }.
+ */
+export function checkRadios(buttons, selected) {
+  for (const [id, btn] of Object.entries(buttons)) {
+    const on = id === selected;
+    if (btn.getAttribute('aria-checked') !== String(on)) btn.setAttribute('aria-checked', String(on));
+    const tab = on ? '0' : '-1';
+    if (btn.getAttribute('tabindex') !== tab) btn.setAttribute('tabindex', tab);
+  }
+}
+
+export function radioKeys(group, buttons, pick) {
+  group.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step && e.key !== 'Home' && e.key !== 'End') return;
+    const ids = Object.keys(buttons).filter((id) => !buttons[id].disabled && !buttons[id].hidden);
+    if (!ids.length) return;
+    e.preventDefault();
+    const at = ids.findIndex((id) => buttons[id].getAttribute('aria-checked') === 'true');
+    const id = e.key === 'Home' ? ids[0] : e.key === 'End' ? ids.at(-1) : ids[(Math.max(0, at) + step + ids.length) % ids.length];
+    pick(id);
+    buttons[id].focus?.();
+  });
 }

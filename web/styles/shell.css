@@ -1,0 +1,150 @@
+/* SONARA shell: wordmark, boot screen, top bar + navigation, view container and transitions, YouTube player dock.
+   Owner: agent A (shell / nav / start / onboarding). Token-only; see docs/DESIGN.md. */
+
+/* ---------------------------------------------------------------- wordmark + boot */
+
+.wordmark {
+  font-weight: var(--fw-heavy); letter-spacing: var(--tracking-wordmark); font-size: var(--fs-sm);
+  background: linear-gradient(90deg, var(--text-1), var(--violet-300)); -webkit-background-clip: text; background-clip: text; color: transparent;
+  padding-left: var(--tracking-wordmark); /* optical centring of the tracked-out letters */
+}
+.boot { position: fixed; inset: 0; display: grid; place-items: center; z-index: var(--z-boot); background: var(--bg-0); }
+.boot-card { text-align: center; max-width: 34rem; padding: var(--space-7); }
+.boot-card .wordmark { font-size: var(--fs-2xl); margin-bottom: var(--space-5); }
+.boot-card h1 { font-size: var(--fs-xl); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
+.boot-card p { color: var(--text-2); margin: 0; }
+.boot.replaced { background: rgb(var(--bg-0-rgb) / .94); }
+.boot.replaced .btn-secondary { margin-top: var(--space-5); }
+/* Loading line: a short fade-in, then still (no endless pulse). */
+.boot-line { animation: fade-in var(--dur-slower) var(--ease-out) both; }
+
+/* ---------------------------------------------------------------- top bar
+   [brand] [Moods | Live | Remix] [● status …………] [AI chip] [remote] [EN|HU] [Sound] [Settings] */
+
+.app { position: relative; z-index: var(--z-base); min-height: 100%; display: flex; flex-direction: column; }
+.topbar {
+  position: sticky; top: 0; z-index: var(--z-sticky);
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "brand tabs status actions";
+  align-items: center; column-gap: var(--space-6); row-gap: var(--space-2);
+  min-height: 3.5rem; padding: var(--space-2) var(--gutter);
+  background: linear-gradient(180deg, var(--bg-1), rgb(var(--bg-0-rgb) / .97));
+  box-shadow: inset 0 -1px 0 var(--line-1), var(--shadow-1);
+}
+.brand { grid-area: brand; display: flex; align-items: center; gap: var(--space-2); }
+.brand-mark { position: relative; width: 1.125rem; height: 1.125rem; border-radius: 50%; background: var(--accent-gradient); box-shadow: 0 0 12px rgb(var(--accent-rgb) / .35); }
+.brand-mark::after { content: ""; position: absolute; inset: 30%; border-radius: 50%; background: var(--bg-1); }
+
+/* Views: a quiet rail; the selected view gets a violet underline light, not a filled pill. */
+.tabs { grid-area: tabs; display: flex; gap: var(--space-1); }
+.tab {
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-2);
+  border: 0; background: none; padding: 0 var(--space-3); min-height: 2.25rem; border-radius: var(--radius-sm);
+  color: var(--text-3); font-size: var(--fs-md); font-weight: var(--fw-semibold); white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.tab::after {
+  content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: calc(-1 * var(--space-2)); height: 2px;
+  border-radius: var(--radius-xs); background: var(--accent); box-shadow: 0 0 12px rgb(var(--accent-rgb) / .7);
+  transform: scaleX(0); opacity: 0; transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out);
+}
+.tab-icon { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+.tab:hover:not([aria-disabled="true"]):not([aria-selected="true"]) { color: var(--text-1); background: var(--fill-1); }
+.tab[aria-selected="true"] { color: var(--text-1); }
+.tab[aria-selected="true"] .tab-icon { color: var(--accent-text); opacity: 1; }
+.tab[aria-selected="true"]::after { transform: scaleX(1); opacity: 1; }
+.tab[aria-disabled="true"] { color: var(--text-4); cursor: not-allowed; }
+/* On air: a small live light on the Live tab while a set plays (seen from any view). */
+.tab-onair { display: none; width: .375rem; height: .375rem; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px rgb(var(--live-rgb) / .8); }
+body.is-running .tab-onair { display: inline-block; }
+
+/* Engine state + status line (library analysis, planning, the current blend…). */
+.topbar-status { grid-area: status; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.status { margin: 0; min-width: 0; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.topbar-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; }
+
+/* AI planner chip: which planner shapes the set; opens AI settings. */
+.topbar-chip {
+  display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 16rem; min-height: 2rem;
+  padding: 0 var(--space-3); border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--fill-1);
+  font-size: var(--fs-sm); color: var(--text-2);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.topbar-chip:hover { background: var(--fill-2); border-color: var(--line-2); color: var(--text-1); }
+.topbar-chip-label { font-size: var(--fs-2xs); font-weight: var(--fw-bold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-3); }
+.topbar-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); font-weight: var(--fw-medium); }
+.topbar-chip .dot[data-tone="ok"] { background: var(--accent); box-shadow: 0 0 8px rgb(var(--accent-rgb) / .7); }
+
+.link-state { font-size: var(--fs-xs); color: var(--text-3); display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.link-state::before { content: ""; width: .375rem; height: .375rem; border-radius: 50%; background: var(--text-4); }
+.link-state[data-state="connected"]::before { background: var(--success); }
+.link-state[data-state="replaced"]::before { background: var(--warning); }
+
+.btn-pill {
+  display: inline-flex; align-items: center; gap: var(--space-2);
+  border: 1px solid var(--line-2); background: var(--bg-2); padding: 0 var(--space-3); min-height: 2rem;
+  border-radius: var(--radius-md); font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-1); box-shadow: var(--highlight);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.btn-pill:hover { background: var(--bg-3); border-color: var(--line-3); }
+.btn-pill[aria-expanded="true"] { border-color: var(--accent-edge); background: var(--accent-wash); }
+.btn-pill-icon { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; color: var(--text-2); }
+.btn-pill-icon .knob { stroke-width: 2.4; color: var(--text-1); }
+.btn-pill[aria-expanded="true"] .btn-pill-icon { color: var(--accent-text); }
+
+/* ---------------------------------------------------------------- views + transitions */
+
+.views { flex: 1; width: 100%; max-width: var(--content-max); margin: 0 auto; padding: clamp(1rem, 2.6vh, 2rem) var(--gutter) var(--space-9); }
+.views:focus { outline: none; }
+/* The incoming view slides a few pixels in from the side of its tab and fades in (transform/opacity only).
+   Reduced motion: the duration tokens are 0ms, so the view simply appears. */
+.view { animation: view-in var(--dur-slow) var(--ease-out) both; }
+.view[data-enter="fwd"] { animation-name: view-in-fwd; }
+.view[data-enter="back"] { animation-name: view-in-back; }
+@keyframes view-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes view-in-fwd { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes view-in-back { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+
+/* ---------------------------------------------------------------- YouTube players (shown as a small dock while YouTube plays) */
+
+.yt-players { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
+body.yt-mode.is-running .yt-players:not(:empty) {
+  left: var(--space-5); top: auto; bottom: var(--space-5); z-index: var(--z-floating); width: auto; height: auto;
+  display: flex; gap: var(--space-2); padding: var(--space-2);
+  border-radius: var(--radius-md); background: var(--bg-1); border: 1px solid var(--line-1); box-shadow: var(--shadow-2);
+}
+body.yt-mode.is-running .yt-players iframe { border: 0; border-radius: var(--radius-sm); display: block; }
+
+/* ---------------------------------------------------------------- responsive (shell) */
+
+/* Laptop: the status line moves under the bar, so tabs and actions keep their room. */
+@media (max-width: 1240px) {
+  .topbar { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "brand tabs actions" "status status status"; padding-bottom: var(--space-1); }
+  .topbar-status { padding-bottom: var(--space-1); }
+  .tab::after { bottom: calc(-1 * var(--space-1)); }
+}
+@media (max-width: 900px) {
+  .link-state { display: none; }
+  .topbar { column-gap: var(--space-4); }
+}
+/* Tablet / narrow window: icon-only Sound and Settings (their names stay as the accessible name). */
+@media (max-width: 760px) {
+  .btn-pill { width: 2.25rem; min-height: 2.25rem; padding: 0; justify-content: center; }
+  .btn-pill-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .topbar-chip { max-width: 11rem; }
+  .topbar-chip-label { display: none; }
+}
+/* Phone: brand + actions on top, the view tabs as a full-width rail, then the status line. The EN | HU switch
+   stays in Settings → Language. Everything fits at 390 px in both languages. */
+@media (max-width: 600px) {
+  .topbar {
+    grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "brand actions" "tabs tabs" "status status";
+    column-gap: var(--space-3); row-gap: var(--space-1); padding-top: var(--space-2);
+  }
+  .topbar-actions .lang-switch { display: none; }
+  .tab { flex: 1 1 0; justify-content: center; padding: 0 var(--space-2); min-width: 0; }
+  .tab::after { left: var(--space-2); right: var(--space-2); bottom: 0; }
+  .tab-icon { display: none; }
+  .topbar-chip { max-width: 9.5rem; }
+  .status { font-size: var(--fs-xs); }
+}

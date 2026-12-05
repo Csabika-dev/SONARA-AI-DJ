@@ -1,0 +1,349 @@
+/* SONARA settings & tools: YouTube Music (full mixing) capture setup, the Sound drawer, the Settings dialog,
+   AI planner / free AI setup, phone pairing, and the Save set dialog.
+   Owner: agent C (settings / sound / capture / dialogs). Token-only; see docs/DESIGN.md. */
+
+/* ---------------------------------------------------------------- YouTube Music (full mixing) setup (captureSetupPanel.js)
+   One accent card (the one lit surface on Moods while this source is chosen). The steps are flat wells, not cards:
+   the current step is lit, done steps are quiet, later steps are dimmed. */
+
+.capture-setup { margin-top: var(--space-4); background: var(--surface-accent); border-color: rgb(var(--accent-rgb) / .22); }
+.capture-setup.is-ready { border-color: var(--accent-edge); box-shadow: var(--highlight), var(--glow-accent); }
+.setup-head { flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+.setup-title { margin: 0; font-size: var(--fs-lg); letter-spacing: var(--tracking-tight); }
+.setup-chip { font-size: var(--fs-xs); color: var(--text-2); background: var(--fill-2); }
+.setup-progress { margin-left: auto; font-variant-numeric: tabular-nums; }
+.setup-lede { margin: var(--space-1) 0 var(--space-4); max-width: 90ch; }
+.setup-steps {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr);
+}
+.setup-step {
+  position: relative; display: flex; gap: var(--space-3); min-width: 0;
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-3);
+  border-radius: var(--radius-md); background: rgb(var(--bg-0-rgb) / .45);
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+/* The lit step: a violet top edge and a slightly brighter well. No box-shadow, so the focus outline stays visible. */
+.setup-step::before {
+  content: ""; position: absolute; left: var(--space-3); right: var(--space-3); top: 0; height: 2px;
+  border-radius: var(--radius-xs); background: var(--accent); opacity: 0; transition: opacity var(--dur-base) var(--ease-out);
+}
+.setup-step[data-state="current"] { background: var(--bg-2); }
+.setup-step[data-state="current"]::before { opacity: 1; }
+/* Upcoming steps stay readable (AA): only the step number ring and the (disabled) actions are dimmed, never the text. */
+.setup-step[data-state="todo"] .step-title { color: var(--text-2); }
+.setup-step[data-state="todo"] .setup-text,
+.setup-step[data-state="todo"] .deck-status { color: var(--text-3); }
+.setup-step[data-state="todo"] .step-mark { border-color: var(--line-1); color: var(--text-3); }
+.setup-step[data-state="todo"] :is(button, .btn-primary, .btn-secondary, .btn-ghost) { opacity: .55; }
+.step-mark {
+  flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center;
+  font-size: var(--fs-sm); font-weight: var(--fw-bold); border: 1px solid var(--line-2); color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.setup-step[data-state="current"] .step-mark { background: var(--accent-fill); border-color: transparent; color: var(--white); }
+.setup-step[data-state="done"] .step-mark { background: rgb(var(--accent-rgb) / .2); border-color: var(--accent-edge); color: var(--accent-text); font-size: 0; }
+.setup-step[data-state="done"] .step-mark::after { content: "\2713"; font-size: var(--fs-md); }
+.step-body { min-width: 0; flex: 1; }
+.step-title { margin: var(--space-0) 0 var(--space-1); font-size: var(--fs-base); font-weight: var(--fw-semibold); line-height: var(--lh-snug); }
+.setup-text { margin: 0 0 var(--space-2); color: var(--text-2); font-size: var(--fs-md); line-height: var(--lh-snug); }
+.setup-text strong { color: var(--text-1); font-weight: var(--fw-semibold); }
+.steps.setup-help { font-size: var(--fs-sm); }
+.setup-step .deck-row { background: var(--bg-1); }
+.setup-error {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+  border-left: 3px solid var(--error); background: rgb(var(--error-rgb) / .08);
+}
+.setup-error .btn-ghost.small { margin-top: 0; }
+.setup-error-text { margin: 0; font-size: var(--fs-md); color: var(--text-1); }
+.setup-ad { margin: var(--space-3) 0 0; padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); background: var(--accent-wash); color: var(--text-2); font-size: var(--fs-md); }
+
+/* ---------------------------------------------------------------- Sound drawer (soundDrawer.js)
+   A modal side panel built like a channel strip: a sticky master section (meters) on top, then the processing chain. */
+
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--z-drawer); width: min(32rem, 100vw);
+  background: var(--bg-1); border-left: 1px solid var(--line-2); box-shadow: -24px 0 64px rgb(var(--black-rgb) / .55);
+  overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-6) var(--space-7);
+  transform: translateX(100%); transition: transform var(--dur-slow) var(--ease-out);
+}
+.drawer.open { transform: none; }
+.drawer > .drawer-head { padding-top: var(--space-5); margin-bottom: var(--space-3); }
+
+/* The scrim behind the panel (soundDrawer.js adds it next to the panel). Light: the set keeps playing. */
+.drawer-scrim {
+  position: fixed; inset: 0; z-index: var(--z-drawer); background: rgb(var(--black-rgb) / .5);
+  opacity: 0; transition: opacity var(--dur-slow) var(--ease-out);
+}
+.drawer-scrim.open { opacity: 1; }
+.drawer-scrim[hidden] { display: none; }
+
+.drawer-note { margin: 0 0 var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border-left: 3px solid var(--warning); background: rgb(var(--warning-rgb) / .08); color: var(--text-2); font-size: var(--fs-md); }
+.drawer-body { border: 0; padding: 0; margin: 0; min-width: 0; }
+.drawer-body:disabled { opacity: .4; }
+.drawer-section { padding: var(--space-4) 0; border-top: 1px solid var(--line-1); }
+.drawer-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 1.75rem; margin-bottom: var(--space-3); }
+.drawer-section-head .section-title { margin: 0; }
+.drawer-section-head .btn-ghost.small { margin: 0; }
+.drawer-section-head .switch-row { gap: 0; }
+
+/* Master strip: sticky at the top of the panel so the meters stay in view while tweaking. */
+.sound-master {
+  position: sticky; top: 0; z-index: 1; margin: 0 calc(-1 * var(--space-6)) var(--space-3);
+  padding: var(--space-3) var(--space-6); display: grid; gap: var(--space-2);
+  background: var(--bg-1); border-bottom: 1px solid var(--line-1);
+}
+.sound-master-row { display: grid; grid-template-columns: 4.75rem minmax(0, 1fr) 7.5rem; align-items: center; gap: var(--space-3); }
+.sound-master-row .label { margin: 0; }
+.sound-meter { position: relative; min-width: 0; }
+.sound-master .meter { height: 8px; border-radius: var(--radius-xs); }
+.sound-peak .meter-fill {
+  background: linear-gradient(90deg, var(--violet-700), var(--violet-400) 70%, var(--warning) 88%, var(--error));
+  transition: transform var(--dur-instant) linear;
+}
+/* Gain reduction grows from the right (0 dB at the right edge, -12 dB at the left). */
+.sound-master .sound-gr { height: 6px; }
+.sound-gr .meter-fill { transform-origin: right center; background: var(--next); transition: transform var(--dur-instant) linear; }
+.sound-scale { position: relative; height: 1rem; margin-top: var(--space-0); }
+.sound-scale span {
+  position: absolute; top: 0; transform: translateX(-50%); font-size: var(--fs-2xs); line-height: 1;
+  color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.sound-scale span:last-child { transform: translateX(-100%); }
+.sound-scale span::before { content: ""; display: block; width: 1px; height: 3px; margin: 0 auto 2px; background: var(--line-3); }
+.sound-scale span:last-child::before { margin-right: 0; }
+.sound-readout { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; }
+.meter-value { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.led { font-size: var(--fs-2xs); font-weight: var(--fw-bold); letter-spacing: var(--tracking-caps); padding: var(--space-0) var(--space-1); border-radius: var(--radius-xs); color: var(--text-3); border: 1px solid var(--line-2); line-height: 1.2; }
+.led.on { color: var(--white); background: var(--error-strong); border-color: var(--error-strong); box-shadow: 0 0 10px rgb(var(--error-rgb) / .7); }
+
+/* Rows: label | control | readout. */
+.row { display: grid; grid-template-columns: 4.75rem minmax(0, 1fr) 4.5rem; align-items: center; gap: var(--space-3); font-size: var(--fs-md); color: var(--text-2); }
+.row .value, .unit-row .value { font-variant-numeric: tabular-nums; font-size: var(--fs-sm); color: var(--text-1); min-width: 0; }
+.unit-row { grid-template-columns: minmax(0, 1fr) 4.5rem; }
+.unit-row.is-off .slider, .fx-row.is-off .slider { opacity: .45; }
+.unit-row.is-off .value, .fx-row.is-off .value { color: var(--text-3); }
+
+/* Bipolar sliders (EQ ±12 dB): the fill grows from the centre (0 dB) toward the thumb. --fill comes from dom.js. */
+.drawer .slider.bipolar { --track: var(--bg-4); --fill-color: var(--accent); }
+.drawer .slider.bipolar::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, var(--track) 0 min(var(--fill, 50%), 50%), var(--fill-color) min(var(--fill, 50%), 50%) max(var(--fill, 50%), 50%), var(--track) max(var(--fill, 50%), 50%) 100%);
+}
+.drawer .slider.bipolar::-moz-range-track {
+  background: linear-gradient(90deg, var(--track) 0 min(var(--fill, 50%), 50%), var(--fill-color) min(var(--fill, 50%), 50%) max(var(--fill, 50%), 50%), var(--track) max(var(--fill, 50%), 50%) 100%);
+}
+.drawer .slider.bipolar::-moz-range-progress { background: transparent; }
+.drawer .slider.vertical.bipolar::-webkit-slider-runnable-track {
+  background: linear-gradient(to top, var(--track) 0 min(var(--fill, 50%), 50%), var(--fill-color) min(var(--fill, 50%), 50%) max(var(--fill, 50%), 50%), var(--track) max(var(--fill, 50%), 50%) 100%);
+}
+.drawer .slider.vertical.bipolar::-moz-range-track {
+  background: linear-gradient(to top, var(--track) 0 min(var(--fill, 50%), 50%), var(--fill-color) min(var(--fill, 50%), 50%) max(var(--fill, 50%), 50%), var(--track) max(var(--fill, 50%), 50%) 100%);
+}
+
+
+/* Graphic EQ: ten faders in a well with a 0 dB line across the middle of the fader area. */
+.graphic { position: relative; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: var(--space-1); justify-items: center; padding: var(--space-3) var(--space-2); }
+.graphic::before {
+  content: ""; position: absolute; left: var(--space-3); right: var(--space-3);
+  top: calc(var(--space-3) + 1.25rem + var(--space-1) + 4rem); height: 1px; background: var(--line-2); pointer-events: none;
+}
+.band { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--space-1); min-width: 0; }
+.band-value { height: 1.25rem; line-height: 1.25rem; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+.band-hz { font-size: var(--fs-2xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Parametric EQ: the two bands side by side. */
+.param-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.param-band { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.param-band .row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label value" "slider slider"; gap: 0 var(--space-2); }
+.param-band .row > span { grid-area: label; font-size: var(--fs-sm); color: var(--text-3); }
+.param-band .row > .slider { grid-area: slider; }
+.param-band .row > .value { grid-area: value; }
+.param-title { font-weight: var(--fw-semibold); font-size: var(--fs-md); color: var(--text-1); }
+
+/* Effects: switch + name + one-line hint, then the amount. */
+.fx-list { display: flex; flex-direction: column; gap: var(--space-3); }
+.fx-row { display: grid; gap: var(--space-1); }
+.fx-row .switch-row { font-size: var(--fs-md); color: var(--text-1); }
+.fx-text { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.fx-text .hint { margin: 0; text-align: right; min-width: 0; }
+
+/* ---------------------------------------------------------------- Settings dialog (settingsPanel.js)
+   Section navigation on the left, one scrolling column of sections on the right. Each section: a real heading, one
+   short line of context, then labelled fields. */
+
+.settings {
+  width: min(58rem, 94vw); height: min(46rem, 90vh); max-height: 90vh; padding: 0; overflow: hidden;
+  border-radius: var(--radius-lg); border: 1px solid var(--line-2); background: var(--bg-1); color: var(--text-1);
+  box-shadow: var(--highlight), var(--shadow-3);
+}
+.settings[open] { display: flex; flex-direction: column; animation: rise var(--dur-slow) var(--ease-out) both; }
+.settings::backdrop { background: var(--scrim); }
+.settings-head { flex: none; margin: 0; padding: var(--space-4) var(--space-5) var(--space-4) var(--space-6); border-bottom: 1px solid var(--line-1); }
+.settings-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 13rem minmax(0, 1fr); }
+
+.settings-nav { min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-3); background: var(--bg-0); border-right: 1px solid var(--line-1); }
+.settings-nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-0); }
+.settings-nav-item {
+  position: relative; display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  color: var(--text-2); text-decoration: none; font-size: var(--fs-md); font-weight: var(--fw-medium); line-height: var(--lh-snug);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.settings-nav-item:hover { background: var(--fill-1); color: var(--text-1); }
+.settings-nav-item[aria-current="true"] { background: var(--accent-wash); color: var(--text-1); }
+.settings-nav-item[aria-current="true"]::before {
+  content: ""; position: absolute; left: 0; top: var(--space-2); bottom: var(--space-2); width: 2px; border-radius: var(--radius-xs); background: var(--accent);
+}
+
+.settings-body { position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-7) var(--space-8) var(--space-6); }
+.settings-body > .settings-block { padding: var(--space-6) 0; }
+.settings-body > .settings-block:first-child { border-top: 0; }
+.settings-body > .settings-block > h3 {
+  margin: 0 0 var(--space-1); font-size: var(--fs-lg); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-tight);
+  color: var(--text-1); text-transform: none;
+}
+.settings-body > .settings-block > h3:focus:not(:focus-visible) { outline: none; }
+.settings-sec-lead { margin: 0 0 var(--space-4); max-width: 60ch; }
+.settings-field { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-4); }
+.settings-sec-lead + .settings-field { margin-top: 0; }
+.settings-field > .label { margin: 0; }
+.settings-field > .inline-form { margin-top: 0; }
+.settings-field > .select-input { max-width: 24rem; }
+.settings-field > .hint { margin: 0; }
+.settings .inline-form { flex-wrap: wrap; }
+.settings .inline-form > .text-input, .settings .inline-form > .select-input { flex: 1 1 14rem; min-width: 0; }
+.settings code { font-family: var(--font-mono); font-size: .85em; padding: .05rem .3rem; border-radius: var(--radius-xs); background: rgb(var(--accent-rgb) / .16); color: var(--accent-text); }
+.settings .hint { display: block; }
+.setting-value { margin: 0; color: var(--text-2); }
+.steps { margin: 0 0 var(--space-3); padding-left: var(--space-5); color: var(--text-2); font-size: var(--fs-md); line-height: var(--lh-snug); }
+.steps li { margin: var(--space-1) 0; }
+
+/* Library status: the sentence and a percent on one line, a thin meter under it. */
+.settings-lib { padding: var(--space-3) var(--space-4); }
+.settings-lib-line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.settings-lib-line .setting-value { font-size: var(--fs-md); }
+.settings-lib-pct { font-size: var(--fs-sm); color: var(--text-1); font-variant-numeric: tabular-nums; }
+.settings-lib .progress.thin { margin-top: var(--space-2); }
+
+/* A row that links to another place (Sound panel, Remix Studio). */
+.settings-link { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--bg-2); }
+.settings-link .hint { margin: 0; }
+.settings-link .btn-secondary { flex: none; }
+.settings-sec-title + .settings-link { margin-top: var(--space-3); }
+
+.settings-sub { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line-1); }
+.settings-sub-title { margin: 0 0 var(--space-1); font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text-1); }
+.settings-sub .hint { margin: 0; }
+.settings-facts { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: grid; gap: var(--space-1); }
+.settings-facts .setting-value { font-size: var(--fs-sm); color: var(--text-3); }
+.settings-facts li:has(> [hidden]) { display: none; }
+
+/* Phone remote: the code on a lit panel, the how-to beside it. */
+.pair { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; margin-top: var(--space-3); }
+.pair-card { padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-accent); box-shadow: var(--highlight); }
+.pair-card .label { margin: 0; }
+.pair-code {
+  font-family: var(--font-mono); font-size: var(--fs-3xl); font-weight: var(--fw-bold); letter-spacing: var(--tracking-caps); line-height: 1.1;
+  margin: var(--space-2) 0 var(--space-4); color: var(--text-1); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.pair-how .steps { margin-top: 0; }
+.pair-card .button-row { gap: var(--space-2); }
+.pair-lan { margin: 0; overflow-wrap: anywhere; }
+
+/* AI planner (local model / Claude / built-in) */
+#ai-provider { margin: 0; }
+.ai-status { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-3) 0 0; }
+.ai-status .dot { margin-top: .45em; }
+.ai-active { margin: 0; color: var(--text-1); font-size: var(--fs-md); }
+.ai-local { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0 0; padding: var(--space-4); border-radius: var(--radius-md); background: var(--bg-2); }
+.ai-local-title { margin: 0 0 var(--space-1); }
+.ai-local > .label { margin-top: var(--space-2); }
+.ai-local .inline-form { margin-top: 0; align-items: center; }
+.ai-backends { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.ai-backend-row { display: flex; align-items: center; gap: var(--space-2); }
+.ai-backend { margin: 0; font-size: var(--fs-md); }
+.ai-test:not(:empty) { margin-top: var(--space-2); color: var(--accent-text); }
+.ai-help p { margin: 0 0 var(--space-1); }
+.ai-help .steps { margin: 0; }
+.ai-advanced { margin: var(--space-4) 0 0; }
+.ai-advanced > summary {
+  display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; list-style: none;
+  color: var(--text-2); font-size: var(--fs-md); font-weight: var(--fw-medium);
+}
+.ai-advanced > summary::-webkit-details-marker { display: none; }
+.ai-advanced > summary::before {
+  content: ""; width: .4rem; height: .4rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); transition: transform var(--dur-fast) var(--ease-out);
+}
+.ai-advanced[open] > summary::before { transform: rotate(45deg); }
+.ai-advanced > summary:hover { color: var(--text-1); }
+
+/* "Set up free AI": one button, one bar (Settings and the welcome guide). The button is .free-ai-btn (= primary). */
+.free-ai { margin: var(--space-4) 0 0; }
+.settings .free-ai { padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-accent); box-shadow: var(--highlight); }
+.settings .free-ai.is-done { padding: 0; background: none; box-shadow: none; }
+.free-ai-lead { margin: 0 0 var(--space-3); }
+.free-ai-progress { margin-top: var(--space-3); height: 6px; }
+.free-ai-stage:not(:empty) { margin-top: var(--space-1); font-variant-numeric: tabular-nums; }
+.free-ai-result { margin: var(--space-1) 0 0; font-size: var(--fs-md); color: var(--text-2); }
+.free-ai-result:empty { display: none; }
+.free-ai-result.is-ok { color: var(--accent-text); font-weight: var(--fw-semibold); }
+.free-ai-result.is-error { color: var(--error-text); }
+.free-ai-result.is-manual { color: var(--text-1); }
+.free-ai-manual { margin: var(--space-1) 0 0; font-size: var(--fs-md); }
+.free-ai-manual code { user-select: all; }
+
+/* ---------------------------------------------------------------- Save set dialog (saveSetDialog.js) and its buttons */
+
+.save-set { width: min(40rem, 92vw); }
+.save-set-summary { margin: 0 0 var(--space-3); color: var(--text-2); }
+.save-set > .hint { margin: 0 0 var(--space-3); }
+.save-set-list {
+  width: 100%; min-height: 12rem; max-height: 40vh; resize: vertical; font-family: var(--font-mono); font-size: var(--fs-sm);
+  line-height: var(--lh-body); white-space: pre; overflow: auto; background: var(--bg-0);
+}
+.save-set-actions { margin-top: var(--space-3); }
+.save-set-yt { margin-top: var(--space-5); }
+.save-set-links { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); }
+.save-set-links a { color: var(--accent-text); font-weight: var(--fw-semibold); }
+.save-set-btn { margin-left: var(--space-1); }
+.save-set-last-set { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-4); }
+.save-set-last-set[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- responsive */
+
+@media (max-width: 1100px) {
+  .setup-steps { grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .settings { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
+  .settings-head { padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); }
+  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings-nav { overflow-x: auto; overflow-y: hidden; padding: var(--space-2) var(--space-3); border-right: 0; border-bottom: 1px solid var(--line-1); scrollbar-width: none; }
+  .settings-nav-list { flex-direction: row; gap: var(--space-1); width: max-content; }
+  .settings-nav-item { padding: var(--space-1) var(--space-3); font-size: var(--fs-sm); white-space: nowrap; }
+  .settings-nav-item[aria-current="true"]::before { left: var(--space-3); right: var(--space-3); top: auto; bottom: 0; width: auto; height: 2px; }
+  .settings-body { padding: 0 var(--space-4) var(--space-8); }
+  .settings-body > .settings-block { padding: var(--space-5) 0; }
+  .pair { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .settings-link { flex-direction: column; align-items: stretch; }
+}
+
+@media (max-width: 600px) {
+  .settings .inline-form > .text-input { flex-basis: 100%; }
+  /* Deck rows in the checklist: the status goes on its own line under the name. */
+  .setup-step .deck-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .setup-step .deck-status { grid-column: 2 / -1; grid-row: 2; white-space: normal; }
+}
+
+@media (max-width: 600px) {
+  .drawer { padding: 0 var(--space-4) var(--space-7); }
+  .sound-master { margin: 0 calc(-1 * var(--space-4)) var(--space-3); padding: var(--space-3) var(--space-4); }
+  .sound-master-row { grid-template-columns: 4rem minmax(0, 1fr) 6.5rem; gap: var(--space-2); }
+  .param-grid { grid-template-columns: minmax(0, 1fr); }
+  .graphic { padding: var(--space-3) 0; }
+  .graphic::before { left: var(--space-1); right: var(--space-1); }
+  .graphic .slider.vertical { width: 1.25rem; }
+  .fx-text { flex-direction: column; align-items: flex-start; gap: var(--space-0); }
+  .fx-text .hint { text-align: left; }
+}

@@ -1,4 +1,5 @@
-// Live view visualizer: a beat-reactive purple ring of spectrum bars drawn on a canvas behind the artwork.
+// Live view visualizer: beat-reactive purple spectrum bars on a canvas: a mirrored strip in the playing deck's lane
+// (the Live view), or a ring behind an artwork tile.
 //
 // Sources, best first:
 //  - audio:     an AnalyserNode on the master output (after the limiter, see engine.visualizerTap()), when the set's
@@ -488,31 +489,101 @@ export function createRingRenderer(ctx, colors = VIZ_COLORS) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// DOM: stage around the artwork, canvas, toggle button
+// Spectrum strip renderer: mirrored bars across a deck lane (bass left, treble right), the Live deck's moving lane
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * createSpectrumRenderer(ctx2d) → { resize({ width, height, dpr }), draw(levels, pulse, intensity), clear() }
+ * One bar per band, mirrored around the lane's centre line. Geometry and the gradient are rebuilt on resize only;
+ * a frame is one path and one stroke.
+ */
+export function createSpectrumRenderer(ctx, colors = VIZ_COLORS) {
+  const geo = { w: 0, h: 0, cy: 0, step: 0, barW: 0, minHalf: 0, range: 0, dpr: 1, ready: false };
+  let grad = null;
+
+  function resize({ width, height, dpr = 1 }) {
+    geo.w = width;
+    geo.h = height;
+    geo.dpr = dpr;
+    geo.cy = height / 2;
+    geo.step = width / VIZ_BANDS;
+    geo.barW = Math.max(1, geo.step * 0.56);
+    geo.minHalf = Math.max(0.75, height * 0.02);
+    geo.range = Math.max(0, height / 2 - geo.minHalf - 1);
+    geo.ready = width > 0 && height > 0 && geo.range > 0;
+    if (!geo.ready) return;
+    grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, colors.tip);
+    grad.addColorStop(0.3, colors.mid);
+    grad.addColorStop(0.5, colors.base);
+    grad.addColorStop(0.7, colors.mid);
+    grad.addColorStop(1, colors.tip);
+  }
+
+  function clear() {
+    ctx.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
+    ctx.clearRect(0, 0, geo.w, geo.h);
+  }
+
+  function draw(levels, pulse = 0, intensity = 1) {
+    clear();
+    if (!geo.ready) return;
+    const p = pulse > 1 ? 1 : pulse < 0 ? 0 : pulse;
+    ctx.globalAlpha = (0.55 + 0.25 * p) * (0.6 + 0.4 * intensity);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = geo.barW;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    const n = Math.min(levels.length, VIZ_BANDS);
+    for (let i = 0; i < n; i++) {
+      let v = levels[i] * (1 + 0.15 * p);
+      if (v > 1) v = 1;
+      const half = geo.minHalf + v * geo.range;
+      const x = (i + 0.5) * geo.step;
+      ctx.moveTo(x, geo.cy - half);
+      ctx.lineTo(x, geo.cy + half);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  return { resize, draw, clear, geometry: () => ({ ...geo }) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// DOM: stage around the artwork (ring) or inside a host lane (strip), canvas, toggle button
 // ---------------------------------------------------------------------------------------------------------------------
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 /**
- * createVisualizer({ controller, art: HTMLElement, label?(key) }) → { stage, canvas, toggle, update(state), destroy() }
- * Wraps `art` in a stage that holds the canvas behind it; `toggle` is a button for the Live view. Follows the
+ * createVisualizer({ controller, art?: HTMLElement, host?: HTMLElement, label?(key) })
+ *   → { stage, canvas, toggle, update(state), destroy() }
+ * With `host` (the Live deck's lane), a spectrum strip fills the host behind its other children. Otherwise it wraps
+ * `art` in a stage that holds the ring canvas behind it. `toggle` is a button for the Live view. Follows the
  * controller's state (subscribe) by itself; `update(state)` is there for callers that prefer to push it.
  */
 export function createVisualizer({
-  controller, art, label = null, getEngine = currentAudioEngine,
+  controller, art, host = null, label = null, getEngine = currentAudioEngine,
   doc = globalThis.document, win = globalThis.window, storage = globalThis.localStorage,
 } = {}) {
+  const strip = !!host;
   const stage = doc.createElement('div');
-  stage.className = 'viz-stage';
+  stage.className = strip ? 'viz-stage viz-strip' : 'viz-stage';
   const canvas = doc.createElement('canvas');
   canvas.className = 'viz-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  if (art?.parentNode) art.parentNode.insertBefore(stage, art);
   stage.append(canvas);
-  if (art) stage.append(art);
+  if (strip) {
+    if (host.firstChild) host.insertBefore(stage, host.firstChild);
+    else host.append(stage);
+  } else {
+    if (art?.parentNode) art.parentNode.insertBefore(stage, art);
+    if (art) stage.append(art);
+  }
 
   const ctx2d = canvas.getContext?.('2d') ?? null;
-  const renderer = ctx2d ? createRingRenderer(ctx2d) : null;
+  const renderer = ctx2d ? (strip ? createSpectrumRenderer(ctx2d) : createRingRenderer(ctx2d)) : null;
   const render = renderer ? { draw: renderer.draw, clear: renderer.clear } : { draw() {}, clear() {} };
 
   let enabled = loadVisualizerEnabled(storage);
@@ -562,7 +633,7 @@ export function createVisualizer({
   function resize() {
     if (!renderer) return;
     const rect = canvas.getBoundingClientRect();
-    const artRect = art?.getBoundingClientRect?.();
+    const artRect = strip ? null : art?.getBoundingClientRect?.();
     if (!rect.width || !rect.height) return;
     const dpr = Math.min(2, win?.devicePixelRatio || 1); // cap: a 3× canvas costs more than it shows
     const w = Math.round(rect.width * dpr);

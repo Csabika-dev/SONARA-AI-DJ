@@ -544,8 +544,8 @@ describe('visualizer wiring', () => {
     assert.ok(hooks.some((l) => l.includes('createVisualizer')));
   });
 
-  test('CSS block sits at the end, marked, purple only', () => {
-    const css = readFileSync(`${root}web/styles.css`, 'utf8');
+  test('CSS block sits at the end of web/styles/live.css, marked, purple only', () => {
+    const css = readFileSync(`${root}web/styles/live.css`, 'utf8');
     const at = css.lastIndexOf('/* visualizer */');
     assert.ok(at > 0, 'marked block');
     const block = css.slice(at);

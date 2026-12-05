@@ -12,6 +12,7 @@ import {
   percentLabel, remixLabel, remixSources, runtimeView, serverError, styleChoices, tempoHint, JOB_ERRORS, MIX_BLOCKS, REMIX_MODES,
   SETUP_ERRORS, SETUP_STAGES, STYLE_IDS, AUTO_LEVELS, MASHUP_REASONS, ARRANGEMENT_SECTIONS, arrangementBlocks, assetDetails,
   autoLevelOf, autoRows, buildMashupRequest, engineDeviceLine, mashupView, originalOf, reasonText, semitoneLabel, tempoChangeLabel,
+  jobStages, sourceFacts,
 } from '../web/remixStudio.js';
 import { MASHUP_ERRORS, MASHUP_REFUSALS } from '../src/remix/mashupPlan.js';
 
@@ -87,6 +88,21 @@ describe('remixStudio helpers', () => {
     const cpu = runtimeView({ installed: true, device: 'cpu', setup: { state: 'done' } });
     assert.equal(cpu.cpu, true);
     assert.match(cpu.result, /processor/);
+  });
+
+  test('jobStages: the job’s own plan and stage, never estimated; sourceFacts: tempo and beat grid of the chosen track', () => {
+    const st = (job) => jobStages(job).map((x) => `${x.id}:${x.state}`).join(' ');
+    assert.equal(st({ state: 'running', stage: 'render', plan: ['separate', 'arrange', 'render', 'analyse', 'register'] }),
+      'separate:done arrange:done render:current analyse:todo register:todo');
+    assert.equal(st({ state: 'queued', spec: { preset: 'acapella' } }), 'separate:todo render:todo analyse:todo register:todo', 'stem edits have no arrange step');
+    assert.equal(st({ state: 'queued', kind: 'mashup' }).split(' ').length, 5);
+    assert.equal(st({ state: 'error', stage: 'arrange', kind: 'vocal-remix' }), 'separate:done arrange:error render:todo analyse:todo register:todo');
+    assert.equal(st({ state: 'cancelled', stage: 'separate' }), 'separate:stopped render:todo analyse:todo register:todo');
+    assert.ok(jobStages({ state: 'done', existing: true }).every((x) => x.state === 'done'));
+    assert.equal(jobStages({ state: 'running', stage: 'render' })[1].label, 'Render');
+    assert.deepEqual(sourceFacts(null), []);
+    assert.deepEqual(sourceFacts({ bpm: 124, analysed: true }).map((f) => f.text), ['124 BPM', 'Beat grid ready']);
+    assert.deepEqual(sourceFacts({ bpm: null, analysed: false }).map((f) => [f.text, f.tone]), [['Not analysed yet', 'wait']]);
   });
 
   test('jobView / jobStatusText / anyActive', () => {
@@ -336,7 +352,9 @@ describe('Remix Studio view (fake DOM, fake services)', () => {
       await view.attach();
       const text = view.el.textContent;
       assert.match(text, /Remix Studio/);
-      assert.match(text, /graphics card, about 30× real time/);
+      // Ready: one device line (no second "ready … × real time" line) and a Ready badge.
+      assert.match(text, /Runs on: graphics card · about 30× real time/);
+      assert.doesNotMatch(text, /Remix engine ready/);
       assert.match(text, /personal use only/);
       const sourceSelect = find(view.el, (n) => n.getAttribute?.('id') === 'remix-source');
       const options = findAll(sourceSelect, (n) => n.tagName?.toLowerCase() === 'option' && n.getAttribute('value') === LOCAL);
@@ -703,6 +721,52 @@ describe('Remix Studio view (fake DOM, fake services)', () => {
       view.update({ running: true, remix: { auto: 'auto', pending: [{ trackId: LOCAL2, action: 'mashup', status: 'running', percent: 70 }], ready: [RX] } });
       assert.equal(list.children[0], first, 'patched in place, not rebuilt');
       assert.match(list.textContent, /Being made… 70%/);
+    } finally {
+      view.stop();
+    }
+  });
+
+  test('job rows show their steps (current, failed) and percent; mode tabs and other radio groups move with the arrow keys', async () => {
+    const { createRemixView } = await import('../web/ui/remixView.js');
+    const { world, services } = fakeServices();
+    world.jobs = [
+      { id: 'job-00000000000a', kind: 'vocal-remix', state: 'running', stage: 'render', percent: 58.4, title: 'A', plan: ['separate', 'arrange', 'render', 'analyse', 'register'] },
+      { id: 'job-00000000000b', state: 'queued', title: 'B', spec: { preset: 'instrumental' } },
+      { id: 'job-00000000000c', kind: 'mashup', state: 'error', stage: 'arrange', title: 'C', error: { code: 'drift' } },
+    ];
+    const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+    try {
+      await view.attach();
+      const rows = byClass(view.el, 'remix-jobs').children;
+      const states = (r) => byClass(r, 'remix-stages').children.map((li) => li.dataset.state);
+      assert.deepEqual(states(rows[0]), ['done', 'done', 'current', 'todo', 'todo']);
+      assert.equal(byClass(rows[0], 'remix-stages').children[2].getAttribute('aria-current'), 'step');
+      assert.equal(byClass(rows[0], 'remix-pct').textContent, '58%');
+      assert.deepEqual(states(rows[1]), ['todo', 'todo', 'todo', 'todo']);
+      assert.equal(byClass(rows[1], 'remix-progress').hidden, true, 'a waiting job shows its steps, not an empty bar');
+      assert.deepEqual(states(rows[2]), ['done', 'error', 'todo', 'todo', 'todo']);
+      // the job moves on: patched in place
+      const first = byClass(rows[0], 'remix-stages').children[0];
+      world.jobs = [{ ...world.jobs[0], stage: 'analyse', percent: 80 }];
+      await view.attach();
+      assert.equal(byClass(rows[0], 'remix-stages').children[0], first);
+      assert.deepEqual(states(rows[0]), ['done', 'done', 'done', 'current', 'todo']);
+      world.jobs = [{ ...world.jobs[0], state: 'done', percent: 100 }];
+      await view.attach();
+      assert.equal(byClass(rows[0], 'remix-steps').hidden, true, 'a finished job needs no steps');
+      // roving radio groups: one tab stop; arrow keys change the mode
+      const modes = byClass(view.el, 'remix-modes');
+      assert.deepEqual(modes.children.map((b) => b.getAttribute('tabindex')), ['0', '-1', '-1', '-1']);
+      const key = (k) => { const e = new Event('keydown'); e.key = k; modes.dispatchEvent(e); };
+      key('ArrowRight');
+      assert.equal(view.mode, 'vocal');
+      assert.deepEqual(modes.children.map((b) => b.getAttribute('tabindex')), ['-1', '0', '-1', '-1']);
+      key('End');
+      assert.equal(view.mode, 'auto');
+      key('ArrowRight');
+      assert.equal(view.mode, 'edit', 'wraps around');
+      key('ArrowLeft');
+      assert.equal(view.mode, 'auto');
     } finally {
       view.stop();
     }
