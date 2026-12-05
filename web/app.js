@@ -23,6 +23,7 @@ import { createTasteSaver } from './tasteSave.js'; // taste hook
 import { createOnboarding, mountWelcomeButton } from './ui/onboarding.js'; // onboarding hook
 import { L, applyDocumentLabels, initLanguage, lm, onLanguageChange, t, tFor } from './i18n/index.js'; // i18n
 import { createLanguageSwitch } from './ui/languageSwitch.js'; // i18n
+import { createYouTubeDock } from './ui/ytDock.js';
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -328,6 +329,11 @@ async function boot() {
     lastSetupError = msg;
   });
   capturePanel.update(setup.state);
+  // The YouTube players' dock: minimise / move it; the page keeps room for it so it never covers the views.
+  let ytDock = null;
+  try {
+    ytDock = createYouTubeDock({ dock: document.getElementById('yt-dock'), players: document.getElementById('yt-players') });
+  } catch (err) { console.warn('[sonara] YouTube dock', err); }
   const live = createLiveView({ controller, moodColor, journeyFor, onChangeMood: () => showView('start') });
   const sound = createSoundDrawer({ controller, bands: mods.profiles.GRAPHIC_BANDS, onClose: () => { syncSoundExpanded(); soundBtn.focus(); } });
   let remixOff = false; // Remix Studio switched off in the config: /api/remix answers 404 (set below)
@@ -457,6 +463,8 @@ async function boot() {
       if (name === 'remix') remix.attach();
       else remix.stop();
       if (window.scrollY > 0) window.scrollTo(0, 0);
+      const appEl = document.querySelector('.app'); // the scroller while the YouTube dock reserves its strip
+      if (appEl && appEl.scrollTop > 0) appEl.scrollTop = 0;
     },
   });
   function showView(name) { tabs.select(name); }
@@ -554,6 +562,7 @@ async function boot() {
     if (engineDot.dataset.tone !== tone) engineDot.dataset.tone = tone;
     document.body.classList.toggle('yt-mode', state.provider === 'youtube');
     document.body.classList.toggle('is-running', state.running);
+    ytDock?.update(state);
     const moodRgb = hexToRgbTriplet(moodColor(state.mood.id)); // ambient glow: written only when the mood changes
     if (moodRgb !== lastMoodRgb) { document.documentElement.style.setProperty('--mood-rgb', moodRgb); lastMoodRgb = moodRgb; }
     start.update(state);

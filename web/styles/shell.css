@@ -105,15 +105,96 @@ body.is-running .tab-onair { display: inline-block; }
 @keyframes view-in-fwd { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 @keyframes view-in-back { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
 
-/* ---------------------------------------------------------------- YouTube players (shown as a small dock while YouTube plays) */
+/* ---------------------------------------------------------------- YouTube player dock (web/ui/ytDock.js)
+   In plain YouTube mode the two IFrame players are the decks. YouTube's terms want them visible, unobscured and at
+   least 200x200 while they play, so they are never hidden, faded or shrunk below that, and nothing is drawn over
+   them. While a set plays (body.yt-dock-on) the dock floats in a bottom corner and the page reserves a strip of
+   --yt-dock-reserve for it: the page scrolls above it, and toasts, drawers and dialogs stop above it.
+   Minimise / move only change data attributes and custom properties, never the iframes (that would stop the music).
+   --yt-player-w / -h and --yt-dock-reserve are set by ytDock.js from the dock size. */
 
-.yt-players { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
-body.yt-mode.is-running .yt-players:not(:empty) {
-  left: var(--space-5); top: auto; bottom: var(--space-5); z-index: var(--z-floating); width: auto; height: auto;
-  display: flex; gap: var(--space-2); padding: var(--space-2);
-  border-radius: var(--radius-md); background: var(--bg-1); border: 1px solid var(--line-1); box-shadow: var(--shadow-2);
+:root { --yt-player-w: 384px; --yt-player-h: 216px; --yt-dock-reserve: 262px; }
+
+/* Before and between sets the players wait off screen (nothing plays then). */
+.yt-dock { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
+.yt-dock-rail { display: none; }
+
+.yt-dock[data-on] {
+  left: var(--space-4); right: auto; top: auto; bottom: var(--space-4); z-index: var(--z-floating);
+  width: auto; height: auto; overflow: visible;
+  display: flex; align-items: stretch; gap: var(--space-2); padding: var(--space-2);
+  border-radius: var(--radius-lg); background: var(--surface-panel); border: 1px solid var(--line-2);
+  box-shadow: var(--highlight), var(--shadow-2);
 }
-body.yt-mode.is-running .yt-players iframe { border: 0; border-radius: var(--radius-sm); display: block; }
+.yt-dock[data-on][data-corner="right"] { left: auto; right: var(--space-4); }
+
+/* Buttons sit on the inner edge (towards the middle of the window), so the outer corner stays the players'. */
+.yt-dock[data-on] .yt-dock-rail { display: flex; flex-direction: column; gap: var(--space-1); order: 2; }
+.yt-dock[data-on][data-corner="right"] .yt-dock-rail { order: 0; }
+.yt-dock-btn {
+  display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0;
+  border: 0; border-radius: var(--radius-sm); background: var(--fill-1); color: var(--text-2);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.yt-dock-btn:hover { background: var(--fill-3); color: var(--text-1); }
+.yt-dock[data-size="mini"] .yt-dock-size { color: var(--accent-text); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / .45); }
+.yt-dock-btn svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* Tooltips open sideways, towards the page (never over the players, never off screen). */
+.yt-dock .yt-dock-btn.tip[data-tip]::after { left: calc(100% + var(--space-2)); bottom: 50%; transform: translate(-4px, 50%); }
+.yt-dock[data-corner="right"] .yt-dock-btn.tip[data-tip]::after { left: auto; right: calc(100% + var(--space-2)); transform: translate(4px, 50%); }
+@media (hover: hover) { .yt-dock .yt-dock-btn.tip[data-tip]:hover::after { transform: translate(0, 50%); } }
+.yt-dock .yt-dock-btn.tip[data-tip]:focus-visible::after { transform: translate(0, 50%); }
+
+.yt-dock[data-on] .yt-players { display: flex; gap: var(--space-2); order: 1; }
+.yt-dock[data-on] .yt-players iframe {
+  display: block; border: 0; border-radius: var(--radius-sm); background: var(--black);
+  /* Full size shrinks with a narrow window but never under YouTube's 200 px minimum. */
+  width: max(200px, min(var(--yt-player-w), calc((100vw - 8.5rem) / 2))); height: max(200px, var(--yt-player-h));
+}
+.yt-dock[data-on][data-size="mini"] .yt-players iframe { width: 200px; height: 200px; }
+
+/* The reserved strip: the page scrolls inside the area above it, so nothing ever passes under the dock (sticky
+   bars inside the views stick to the bottom of that area). */
+body.yt-dock-on .app { height: calc(100dvh - var(--yt-dock-reserve)); min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+body.yt-dock-on .app > * { flex-shrink: 0; } /* a fixed-height flex column must not squeeze the top bar */
+body.yt-dock-on .toasts { bottom: calc(var(--yt-dock-reserve) + var(--space-2)); }
+body.yt-dock-on :is(.drawer, .drawer-scrim) { bottom: var(--yt-dock-reserve); }
+body.yt-dock-on dialog[open] { bottom: var(--yt-dock-reserve); max-height: calc(100dvh - var(--yt-dock-reserve) - var(--space-7)); }
+body.yt-dock-on dialog::backdrop { bottom: var(--yt-dock-reserve); }
+/* The welcome guide is pinned to the top (onboarding.css), so its top margin counts against the room above the strip. */
+@media (min-width: 601px) and (min-height: 640px) {
+  body.yt-dock-on .onboarding[open] { max-height: calc(100dvh - var(--yt-dock-reserve) - max(2rem, 8vh) - var(--space-4)); }
+  body.yt-dock-on .onb-body { min-height: 0; flex: 1 1 auto; }
+}
+/* With the strip reserved the scroll area is short, and a sticky Remix footer would sit over the fields the keyboard
+   tabs to (the browser scrolls a focused field only into the area, not clear of sticky bars). It scrolls with the
+   form instead while the dock shows. */
+body.yt-dock-on .remix-footer { position: static; }
+/* Likewise, a field focused while tabbing backwards must land below the sticky top bar, not under it. */
+body.yt-dock-on .app { scroll-padding-top: 5.5rem; /* the top bar is up to ~4.6rem tall (two rows on narrower windows) */ }
+
+/* Phone and short windows (e.g. a phone in landscape): no room for a floating dock plus a usable page. It sits in
+   the page under the views, full width, players stacked. Keep in step with DOCK_IN_PAGE_QUERY in ytDock.js. */
+@media (max-width: 600px), (max-height: 600px) {
+  body.yt-dock-on .app { height: auto; min-height: 100%; overflow-y: visible; }
+  body.yt-dock-on .topbar { position: relative; } /* a sticky bar would slide over the players */
+  body.yt-dock-on .toasts { bottom: var(--space-6); }
+  body.yt-dock-on :is(.drawer, .drawer-scrim) { bottom: 0; }
+  body.yt-dock-on dialog[open] { bottom: 0; max-height: 88vh; }
+  body.yt-dock-on dialog::backdrop { bottom: 0; }
+  .yt-dock[data-on], .yt-dock[data-on][data-corner="right"] {
+    position: static; z-index: auto; flex-direction: column; margin: 0 var(--gutter) var(--space-6); box-shadow: var(--highlight);
+  }
+  .yt-dock[data-on] .yt-dock-rail, .yt-dock[data-on][data-corner="right"] .yt-dock-rail { flex-direction: row; order: 0; }
+  .yt-dock[data-on] .yt-dock-move { display: none; }
+  .yt-dock[data-on] .yt-players { flex-wrap: wrap; justify-content: center; }
+  .yt-dock[data-on] .yt-players > * { flex: 1 1 100%; display: flex; justify-content: center; }
+  .yt-dock[data-on] .yt-players iframe { width: 100%; max-width: 30rem; min-width: 200px; }
+  .yt-dock[data-on][data-size="mini"] .yt-players > * { flex: 0 0 auto; }
+  .yt-dock .yt-dock-btn.tip[data-tip]::after, .yt-dock[data-corner="right"] .yt-dock-btn.tip[data-tip]::after {
+    left: calc(100% + var(--space-2)); right: auto;
+  }
+}
 
 /* ---------------------------------------------------------------- responsive (shell) */
 

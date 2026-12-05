@@ -74,11 +74,14 @@
     </header>
 
     <main id="views" class="views" tabindex="-1"></main>
+    <!-- YouTube mode: the official IFrame players (the decks) live in this dock while YouTube plays. The page keeps room
+         for it, so it never covers anything; web/ui/ytDock.js adds the minimise / move buttons. -->
+    <aside id="yt-dock" class="yt-dock" aria-label="YouTube players" data-i18n-attr="aria-label:ytDock.label">
+      <div id="yt-players" class="yt-players" aria-label="YouTube player" data-i18n-attr="aria-label:app.ytPlayer"></div>
+    </aside>
     <div id="overlays"></div>
   </div>
 
-  <!-- YouTube mode: the official IFrame players live here (shown as a small panel while YouTube plays). -->
-  <div id="yt-players" class="yt-players" aria-label="YouTube player" data-i18n-attr="aria-label:app.ytPlayer"></div>
   <div id="toasts" class="toasts" aria-live="polite"></div>
 </body>
 </html>

@@ -112,6 +112,12 @@ for circles. Nothing else is allowed (this is tested).
 `--z-base`, `--z-sticky` (top bar), `--z-floating` (YouTube dock, tooltips), `--z-drawer`, `--z-boot`, `--z-toast`,
 `--z-skip`.
 
+The YouTube dock is the one floating element that must never be covered (YouTube's terms: the players stay visible,
+unobscured and at least 200×200 while they play). While it shows, `body.yt-dock-on` reserves `--yt-dock-reserve` at
+the bottom of the window: `.app` becomes the scroller above that strip (sticky bars stick to its bottom), and
+toasts, drawers and dialogs end above the strip. New fixed bottom UI must do the same (see the dock block in `shell.css`).
+On phones and short windows (`(max-width: 600px), (max-height: 600px)`) the dock sits in the page flow instead.
+
 ### Legacy aliases (removed)
 
 The old aliases `--accent-a`, `--accent-b`, `--accent-light`, `--text`, `--text-dim`, `--text-faint`, `--mono` and

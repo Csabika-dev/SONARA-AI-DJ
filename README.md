@@ -192,6 +192,14 @@ The limits of the plain YouTube mode are deliberate. YouTube's terms forbid extr
 its player, and the player is cross-origin, so its audio can't be routed through Web Audio. SONARA can only set each
 player's volume and timing. Some videos refuse embedding; SONARA skips them automatically.
 
+While a plain YouTube set plays, the two YouTube players (they are the decks: the music comes from them) sit in a
+small dock in a bottom corner. YouTube's terms require them to stay visible and at least 200×200 pixels, so they can't
+be hidden, but they never cover anything: the page scrolls in the area above the dock's strip, and dialogs, drawers and
+messages stop above it. Use the buttons beside the players to **minimise** them (both shrink to 200×200) or **expand** them
+again, and to **move** the dock to the other bottom corner. SONARA remembers the choice on this computer, and the music
+keeps playing while you change it. On a phone, or in a short window such as a phone turned sideways, the players sit at the end of the page
+instead; when the Sound drawer or a dialog opens there, the page scrolls so it doesn't cover them.
+
 **Full mixing** works differently: YouTube Music plays in its own tabs, and Chrome's tab capture (which you allow
 with one click on the SONARA icon per deck tab) hands their live audio to SONARA's mixer. Nothing is downloaded or
 saved. To set it up, pick "YouTube Music (full mixing)" and follow the checklist under the source switch:

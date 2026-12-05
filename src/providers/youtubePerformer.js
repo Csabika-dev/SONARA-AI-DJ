@@ -112,7 +112,7 @@ export function createGainLane(events, initial = 1) {
 
 /**
  * @param {{
- *   container: HTMLElement,           // where the two (hidden) player iframes live
+ *   container: HTMLElement,           // where the two player iframes live (the YouTube dock, visible while a set plays)
  *   window?, document?, timers?, now?: () => ms,
  *   apiTimeoutMs?: number, loadTimeoutMs?: number, playerSize?: { width, height },
  *   log?: (level, message) => void,
@@ -126,7 +126,7 @@ export function createYouTubePerformer({
   now = () => globalThis.performance?.now?.() ?? Date.now(),
   apiTimeoutMs = 15000,
   loadTimeoutMs = 15000,
-  playerSize = { width: 320, height: 180 },
+  playerSize = { width: 384, height: 216 }, // YouTube's minimum is 200x200; the dock (web/ui/ytDock.js) sizes them by CSS
   log = () => {},
 } = {}) {
   if (!container) throw new Error('createYouTubePerformer: container element required');
