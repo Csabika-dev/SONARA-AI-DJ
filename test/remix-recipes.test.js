@@ -127,6 +127,24 @@ describe('editAnalysis', () => {
     assert.equal((ANALYSIS.beatOffset + plan.shift - a.beatOffset) % 2, 0);
   });
 
+  test('vocal regions and section labels (analysis v2): empty without vocals, shifted by the extended intro', () => {
+    const v2 = {
+      ...ANALYSIS, version: 2, meter: { beats: 4, confidence: 0.6 },
+      vocalRegions: [{ start: 20, end: 40, confidence: 0.9 }],
+      sectionLabels: [{ start: 0, end: 16.25, label: 'intro', confidence: 0.7 }, { start: 16.25, end: 240, label: 'chorus', confidence: 0.5 }],
+    };
+    const inst = editAnalysis(v2, buildStemEditPlan(normalizeStemEdit({ preset: 'instrumental' }).value, v2), {});
+    assert.deepEqual(inst.vocalRegions, []);
+    assert.deepEqual(inst.sectionLabels, v2.sectionLabels);
+    const aca = editAnalysis(v2, buildStemEditPlan(normalizeStemEdit({ preset: 'acapella' }).value, v2), {});
+    assert.deepEqual(aca.vocalRegions, v2.vocalRegions);
+    const ext = editAnalysis(v2, buildStemEditPlan(normalizeStemEdit({ preset: 'extended-intro', introBars: 16 }).value, v2), {});
+    assert.deepEqual(ext.vocalRegions, [{ start: 51.75, end: 71.75, confidence: 0.9 }]);
+    assert.deepEqual(ext.sectionLabels.map((x) => [x.start, x.label]), [[0, 'intro'], [31.75, 'intro'], [48, 'chorus']]);
+    assert.equal(ext.meter.beats, 4);
+    assert.equal(editAnalysis(ANALYSIS, buildStemEditPlan(normalizeStemEdit({ preset: 'instrumental' }).value, ANALYSIS), {}).vocalRegions, undefined);
+  });
+
   test('no source analysis → null; titles', () => {
     assert.equal(editAnalysis(null, { shift: 0 }), null);
     assert.equal(editTitle('Strobe', 'instrumental'), 'Strobe (Instrumental)');

@@ -7,7 +7,8 @@ const SR = 22050;
 
 /** Assert the ARCHITECTURE.md §3 shape and that every number in it is finite. */
 function assertValid(r, label) {
-  const keys = ['bpm', 'bpmConfidence', 'beatInterval', 'beatOffset', 'danceability', 'duration', 'energy', 'key', 'loudness', 'structure', 'waveform'];
+  const keys = ['bpm', 'bpmConfidence', 'beatInterval', 'beatOffset', 'danceability', 'duration', 'energy', 'key', 'loudness', 'structure', 'waveform',
+    'meter', 'drift', 'sectionLabels', 'version'];
   assert.deepEqual(Object.keys(r).sort(), keys.sort(), label);
   assert.deepEqual(Object.keys(r.loudness).sort(), ['lufs', 'peakDb', 'rmsDb']);
   assert.deepEqual(Object.keys(r.structure).sort(), ['breakdowns', 'drops', 'introEnd', 'outroStart', 'phraseBeats', 'sections']);

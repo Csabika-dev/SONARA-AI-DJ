@@ -556,7 +556,8 @@ function createLibraryWatcher({ api, analyzer, controller, isAnalysed, isActive,
       onReloaded?.();
       if (isActive()) {
         // analyzeLibrary skips analysed tracks, replaces any earlier queue, and resolves when the queue drains.
-        analyzer.analyzeLibrary(tracks, { prioritize, onProgress: report })
+        // Upgrades of older-version analyses wait while a set plays (those tracks still play fine meanwhile).
+        analyzer.analyzeLibrary(tracks, { prioritize, onProgress: report, holdOutdated: () => Boolean(controller.getState().running) })
           .then(() => { if (!analyzer.progress().active) reload(); })
           .catch((err) => console.warn('[sonara] library analysis', err));
       }
@@ -572,21 +573,26 @@ function createLibraryWatcher({ api, analyzer, controller, isAnalysed, isActive,
 
   function report() {
     const { total, analysed } = progress();
+    const p = analyzer.progress();
     // DJState.status is broadcast to phones: English here, the host page shows it in its language (lm in render).
     controller.setHostStatus(!isActive() ? null
       : total === 0 ? tFor('en', 'library.addFolder')
-        : analysed < total && analyzer.progress().active ? analysisStatus(analysed, total, 'en')
-          : tFor('en', 'library.ready', { count: total }));
+        : p.active && p.freshPending > 0 && analysed < total ? analysisStatus(analysed, total, 'en')
+          : p.active && p.outdatedDone < p.outdatedTotal
+            ? tFor('en', 'library.updating', { count: total, done: p.outdatedDone, total: p.outdatedTotal })
+            : tFor('en', 'library.ready', { count: total }));
   }
 
   function start() {
     clearInterval(timer);
     signature = null;
     reload();
-    // Pick up files added to the folder; never while the queue is busy (it reloads itself when done).
+    // Pick up files added to the folder; never while new tracks are being analysed (the queue reloads itself when
+    // done). Upgrades of older analyses do not block discovery: a new file restarts the queue, new tracks first.
     timer = setInterval(() => {
       if (!isActive()) { controller.setHostStatus(null); return; }
-      if (!analyzer.progress().active) reload();
+      const p = analyzer.progress();
+      if (!p.active || !(p.freshPending > 0)) reload();
     }, LIBRARY_POLL_MS);
   }
 

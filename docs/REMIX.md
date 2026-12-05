@@ -46,7 +46,9 @@ web/ui/remixView.js ──HTTP (host token, loopback)──► server/api.js /ap
    (uv, Python, torch,    (persisted FIFO,  (stem cache,      (rx- ids, virtual    (pure: presets, recipe
     worker process)        one at a time)    LRU cap)          library entries)     key, render plan)
          │
-   worker.py (JSON lines over stdin/stdout: ping, selftest, separate, render, quit)
+   worker.py (JSON lines over stdin/stdout: ping, selftest, separate, render, pcm, quit)
+
+jobs.js analyse stage ──► worker.py pcm (22.05 kHz mono float32) ──► analyse.js ──► worker_thread: src/analysis
 ```
 
 - **Runtime** (`server/remix/runtime.js`). A private Python 3.12 managed by [uv](https://github.com/astral-sh/uv)
@@ -64,7 +66,7 @@ web/ui/remixView.js ──HTTP (host token, loopback)──► server/api.js /ap
   header and again after decoding. Stems are written as 24-bit FLAC; the remix as 16-bit FLAC, matched in
   integrated loudness (ITU-R BS.1770: K-weighted, gated) to the sum of the stems (which equals the source) and limited
   at −1 dBFS. Output files are written to `.part`, flushed, then renamed.
-- **Jobs** (`server/remix/jobs.js`). Stages `separate` (70 %), `render` (22 %), `analyse` (3 %), `register` (5 %).
+- **Jobs** (`server/remix/jobs.js`). Stages `separate` (68 %), `render` (22 %), `analyse` (6 %), `register` (4 %).
   One job at a time, at most 20 waiting; persisted in `data/remix/jobs.json`. The saved queue is loaded before the
   server answers requests; jobs start after the first library scan. After a crash or restart, unfinished jobs are
   queued again (a finished render is not repeated). Cancel works at every stage: an analysis or asset stored while
@@ -72,6 +74,15 @@ web/ui/remixView.js ──HTTP (host token, loopback)──► server/api.js /ap
   priority; on the processor only, jobs wait for the set to end (`waiting: 'set-running'`) unless run now. Before a
   separation the server checks free memory (2 GB + 3.2 MB per second of audio) and refuses tracks over 20 minutes. A
   source file that changed since the request fails the job (`source-changed`).
+- **Analysis** (`server/remix/analyse.js`, analysis v2). In the `analyse` stage the worker decodes the vocal stem
+  with `pcm` (mono float32 little-endian at 22 050 Hz, written to `data/remix/pcm/<job>-vocals.f32` and deleted right
+  after reading). `createAnalyser()` runs `detectVocalRegions` in a Node `worker_thread` (one per analysis, 120 s
+  timeout, terminated on cancel), so the server never blocks. The regions are stored on the **source** track's analysis
+  (`vocalRegions`) and inherited by the remix (empty for an edit without vocals, shifted for the extended intro), and
+  listed on the asset (`vocalRegions`). A source nobody analysed yet is decoded too and analysed with `analyzeTrack`
+  (with its vocal stem) in the same way; the remix then inherits that analysis (`asset.analysis: 'analysed'`). Regions
+  measured on the same cached stems are reused. Analysis problems never fail the job: the remix is still made and its
+  analysis stays `pending` (the browser analyses it later).
 - **Stem cache** (`server/remix/stems.js`, `data/stems/<trackId>/<model>-<fingerprint>/`). The fingerprint is the
   source file's size and modification time. Stems in use by a job are never pruned.
 - **Assets** (`server/remix/assets.js`, `data/remix/assets/`). A remix id is `rx-` + 16 hex of SHA-256 over the recipe
@@ -126,6 +137,14 @@ existing?, error?: { code, message }, createdAt, startedAt?, finishedAt? }`. Err
 
 - `src/remix/recipes.js` is pure (presets, gains, recipe key, render plan, the remix's analysis): Node tests in
   `test/remix-recipes.test.js`.
+- Analysis v2 (`src/analysis/vocals.js`, `sections.js`, meter/drift in `tempo.js`, `version.js`): synthetic-signal
+  tests in `test/analysis-vocals.test.js` (tone-burst "vocals", F1 ≥ 0.85; measured 0.997), `analysis-meter.test.js`
+  (3/4 and 4/4 click tracks, drift), `analysis-sections.test.js` (energy profiles) and `analysis-cache-v2.test.js`
+  (schema versioning, merge). `test/server-remix-analyse.test.js` covers the worker_thread analyser (same result as
+  in-process, timeout, cancel). The fake worker's `pcm` (`test/remix-fakes.js`) writes real PCM: tone-burst vocals at
+  `FAKE_VOCAL_REGIONS` for a vocal stem, a 120 BPM beat otherwise.
+- Worker protocol `pcm`: `{ input, output, sampleRate = 22050 (8000–48000), maxSeconds? }` → `{ sampleRate, samples,
+  duration }`; the output is raw mono float32 little-endian, written to `.part`, fsynced, renamed.
 - The server tests (`test/server-remix-*.test.js`) run without Python: `test/remix-fakes.js` provides a fake runtime
   and worker, and `test/server-remix-runtime.test.js` a fake computer (nvidia-smi, uv, tar, python).
 - `test/web-remix.test.js` covers the page helpers and the view on a fake DOM.

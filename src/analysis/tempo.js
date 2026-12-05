@@ -7,7 +7,13 @@
 //    DJ range 78–175 BPM.
 // 4. Refinement to 0.1 BPM and beat phase: correlate an impulse train (one impulse per beat over the whole
 //    track) with the envelope for finely spaced tempi and phases. Long tracks make this very precise.
-// 5. Downbeat: of the 4 possible bar phases, the one with the strongest low-frequency (kick) onsets.
+// 5. Meter (analysis v2): the per-beat accent sequence (kick + onset strength at each beat of the grid) is
+//    autocorrelated at 3/6 and 4/8 beats. 3/4 is reported only when the 3-beat periodicity clearly wins; otherwise
+//    the meter is 4 (the previous behaviour), with an honest confidence (near 0 for "four on the floor", where every
+//    beat is equally strong and the meter cannot be heard from the accents).
+// 6. Downbeat: of the `meter` possible bar phases, the one with the strongest low-frequency (kick) onsets.
+// 7. Drift (analysis v2): the grid stays constant; each beat's onset peak is measured against it, and when the
+//    median offset of the track's segments spreads by more than DRIFT_MS the grid is flagged as drifting.
 
 import { getFFT, nextPow2, interp, movingAverage, clamp, mean, round } from './dsp.js';
 import { computeFeatures } from './features.js';
@@ -15,6 +21,12 @@ import { computeFeatures } from './features.js';
 export const MIN_BPM = 60, MAX_BPM = 200;
 export const DJ_MIN_BPM = 78, DJ_MAX_BPM = 175;
 const DEFAULT_BPM = 120;
+/** Spread (ms) of the per-segment grid offsets above which the constant grid is flagged as drifting. */
+export const DRIFT_MS = 60;
+const DRIFT_SEGMENTS = 8;
+// 3/4 wins only when its accent periodicity beats 4/4's by this margin and is itself clearly positive.
+const METER_MARGIN = 0.15, METER_MIN = 0.2;
+const MAX_DOWNBEATS = 4000;
 
 /** Normalised (unbiased) autocorrelation of a zero-mean signal, lags 0..maxLag. */
 function autocorrelation(x, maxLag) {
@@ -95,8 +107,75 @@ function fallback(features, reason) {
   return {
     bpm: DEFAULT_BPM, confidence: 0, beatInterval, beatOffset: 0,
     periodicity: 0, pulseClarity: 0, reason,
+    meter: 4, meterConfidence: 0, downbeats: [], drift: false, driftMs: 0,
     fps: features ? features.fps : 0,
   };
+}
+
+/** Largest value of `env` within ±1 frame of the fractional position p (beat-to-beat jitter of a frame). */
+function peakNear(env, p) {
+  const i = Math.round(p);
+  let v = -Infinity;
+  for (let k = i - 1; k <= i + 1; k++) if (k >= 0 && k < env.length && env[k] > v) v = env[k];
+  return v === -Infinity ? 0 : v;
+}
+
+/** Normalised autocorrelation of a zero-mean sequence at `lag` (0 when too short or flat). */
+function seqCorr(a, lag) {
+  let num = 0, den = 0;
+  for (let i = 0; i < a.length; i++) den += a[i] * a[i];
+  if (!(den > 1e-12) || a.length <= lag + 4) return 0;
+  for (let i = 0; i + lag < a.length; i++) num += a[i] * a[i + lag];
+  return (num / (a.length - lag)) / (den / a.length);
+}
+
+/**
+ * Meter from the accents of the beats: → { meter: 3|4, confidence 0..1, s3, s4 }.
+ * `accent` is one value per beat of the constant grid.
+ */
+export function meterFromAccents(accent) {
+  const n = accent.length;
+  if (n < 24) return { meter: 4, confidence: 0, s3: 0, s4: 0 };
+  const m = mean(accent);
+  const a = Float64Array.from(accent, (v) => v - m);
+  const s3 = (seqCorr(a, 3) + seqCorr(a, 6)) / 2;
+  const s4 = (seqCorr(a, 4) + seqCorr(a, 8)) / 2;
+  if (s3 > METER_MIN && s3 > s4 + METER_MARGIN) {
+    return { meter: 3, confidence: round(clamp((s3 - Math.max(0, s4)) / 0.6), 3), s3, s4 };
+  }
+  return { meter: 4, confidence: round(clamp((s4 - Math.max(0, s3)) / 0.6), 3), s3, s4 };
+}
+
+/** Offset (frames, parabolic sub-frame) of the envelope peak within ±radius of p, or null without a clear peak. */
+function peakOffset(env, p, radius, floor) {
+  const lo = Math.max(1, Math.ceil(p - radius)), hi = Math.min(env.length - 2, Math.floor(p + radius));
+  let best = -1, bv = floor;
+  for (let k = lo; k <= hi; k++) if (env[k] > bv) { bv = env[k]; best = k; }
+  if (best < 0) return null;
+  const a = env[best - 1], b = env[best], c = env[best + 1];
+  const den = a - 2 * b + c;
+  const frac = den < 0 ? clamp(0.5 * (a - c) / den, -0.5, 0.5) : 0;
+  return best + frac - p;
+}
+
+function medianOf(arr) {
+  const s = [...arr].sort((x, y) => x - y);
+  return s.length ? s[Math.floor(s.length / 2)] : 0;
+}
+
+/** Spread (ms) of the median beat offsets of DRIFT_SEGMENTS segments of the track against the constant grid. */
+function gridDrift(env, phase, period, fps) {
+  const floor = 1.5 * mean(env);
+  const beats = [];
+  for (let p = phase; p < env.length - 1; p += period) {
+    const off = peakOffset(env, p, 0.3 * period, floor);
+    if (off !== null) beats.push({ p, off });
+  }
+  if (beats.length < DRIFT_SEGMENTS * 4) return 0;
+  const per = Math.floor(beats.length / DRIFT_SEGMENTS);
+  const medians = [];
+  for (let s = 0; s < DRIFT_SEGMENTS; s++) medians.push(medianOf(beats.slice(s * per, (s + 1) * per).map((b) => b.off)));
+  return ((Math.max(...medians) - Math.min(...medians)) / fps) * 1000;
 }
 
 /**
@@ -104,7 +183,9 @@ function fallback(features, reason) {
  * @param {Float32Array} samples mono audio
  * @param {number} sampleRate
  * @param {{features?: object}} opts  pass precomputed features (from computeFeatures) to avoid recomputation
- * @returns {{bpm, confidence, beatInterval, beatOffset, periodicity, pulseClarity}}
+ * @returns {{bpm, confidence, beatInterval, beatOffset, periodicity, pulseClarity, meter, meterConfidence,
+ *   downbeats, drift, driftMs}}  meter: 3 or 4 beats per bar; downbeats: bar starts (s) on the constant grid;
+ *   drift: the music moves off the constant grid by more than DRIFT_MS somewhere (live / unquantised recordings)
  */
 export function detectTempo(samples, sampleRate, opts = {}) {
   const f = opts.features || computeFeatures(samples, sampleRate);
@@ -173,11 +254,16 @@ export function detectTempo(samples, sampleRate, opts = {}) {
   const avg = mean(smooth);
   const pulseClarity = avg > 0 ? clamp((onBeat / avg - 1) / 4) : 0;
 
-  // Downbeat: which of the 4 beats in a bar carries the strongest kick (low-band) onsets.
+  // Meter: the accent of every beat (kick + 0.25 x onset strength, as for the downbeat below).
   const lowS = movingAverage(low, 3);
+  const accent = [];
+  for (let p = phase; p < T - 1; p += period) accent.push(peakNear(lowS, p) + 0.25 * peakNear(smooth, p));
+  const { meter, confidence: meterConfidence } = meterFromAccents(accent);
+
+  // Downbeat: which of the `meter` beats in a bar carries the strongest kick (low-band) onsets.
   let barPhase = 0, barBest = -Infinity;
-  for (let k = 0; k < 4; k++) {
-    const s = trainScore(lowS, phase + k * period, 4 * period) + 0.25 * trainScore(smooth, phase + k * period, 4 * period);
+  for (let k = 0; k < meter; k++) {
+    const s = trainScore(lowS, phase + k * period, meter * period) + 0.25 * trainScore(smooth, phase + k * period, meter * period);
     if (s > barBest + 1e-12) { barBest = s; barPhase = k; }
   }
   const beatInterval = 60 / bpm;
@@ -185,12 +271,20 @@ export function detectTempo(samples, sampleRate, opts = {}) {
   // about half a hop after the transient (~17 ms late on synthetic kicks at 22.05 kHz without correction).
   // Using the midpoint of the two compared frames (t - 0.5) removes that systematic lag.
   let beatOffset = f.frameTime(phase + barPhase * period - 0.5);
-  while (beatOffset < 0) beatOffset += beatInterval * 4;
-  while (beatOffset >= beatInterval * 4) beatOffset -= beatInterval * 4;
+  const barLen = beatInterval * meter;
+  while (beatOffset < 0) beatOffset += barLen;
+  while (beatOffset >= barLen) beatOffset -= barLen;
+  beatOffset = round(beatOffset, 4);
+
+  const duration = samples ? samples.length / sampleRate : f.frameTime(T);
+  const downbeats = [];
+  for (let t = beatOffset; t < duration && downbeats.length < MAX_DOWNBEATS; t += barLen) downbeats.push(round(t, 3));
+  const driftMs = round(gridDrift(smooth, phase, period, fps), 1);
 
   const confidence = clamp(0.6 * clamp(periodicity / 0.35) + 0.4 * pulseClarity);
   return {
-    bpm, confidence: round(confidence, 3), beatInterval, beatOffset: round(beatOffset, 4),
-    periodicity: round(periodicity, 3), pulseClarity: round(pulseClarity, 3), fps,
+    bpm, confidence: round(confidence, 3), beatInterval, beatOffset,
+    periodicity: round(periodicity, 3), pulseClarity: round(pulseClarity, 3),
+    meter, meterConfidence, downbeats, drift: driftMs > DRIFT_MS, driftMs, fps,
   };
 }

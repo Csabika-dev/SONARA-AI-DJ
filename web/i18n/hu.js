@@ -47,6 +47,7 @@ export default {
   'library.analysing': 'Elemezzük a zenetáradat\u2026 {done}/{total}',
   'library.addFolder': 'Adj meg egy zenemappát a Beállításokban, hogy a saját zenédet játsszuk',
   'library.ready': 'Kész \u00b7 {count} szám',
+  'library.updating': 'Kész \u00b7 {count} szám \u00b7 elemzések frissítése {done}/{total}',
 
   // ---- hangulatok (a műfajnevek maradnak)
   'mood.club': 'Club',

@@ -24,36 +24,25 @@ function median(arr) {
 }
 
 /**
- * @param {Float32Array} samples
- * @param {number} sampleRate
- * @param {{features?, tempo?}} opts  precomputed features (computeFeatures) and tempo (detectTempo)
- * @returns {{introEnd, outroStart, drops, breakdowns, phraseBeats, sections}}
+ * Per-bar energy on the beat grid (or per 2 s block without a reliable beat): the data detectStructure and
+ * labelSections (sections.js) both build on.
+ * → { gridded, barLen, origin, beatsPerBar, nBars, E: Float64Array dB, L: Float64Array low-band dB, duration }
  */
-export function detectStructure(samples, sampleRate, opts = {}) {
-  const f = opts.features || computeFeatures(samples, sampleRate);
-  const tempo = opts.tempo || detectTempo(samples, sampleRate, { features: f });
-  const duration = samples.length / sampleRate;
-  const steady = tempo.confidence >= 0.5;
-  const phraseBeats = steady ? 32 : 16;
+export function computeBarEnergy(features, tempo, duration) {
+  const f = features;
   const gridded = tempo.confidence >= 0.2 && tempo.beatInterval > 0;
-  const barLen = gridded ? 4 * tempo.beatInterval : FALLBACK_BLOCK_S;
+  // 3/4 only when the meter detector reported it (tempo.meter); everything else keeps the 4-beat bar.
+  const beatsPerBar = tempo.meter === 3 ? 3 : 4;
+  const barLen = gridded ? beatsPerBar * tempo.beatInterval : FALLBACK_BLOCK_S;
   const origin = gridded ? tempo.beatOffset - Math.ceil(tempo.beatOffset / barLen) * barLen : 0;
-
-  const empty = {
-    introEnd: 0, outroStart: round(duration, 3), drops: [], breakdowns: [], phraseBeats,
-    sections: duration >= 0.5 ? [{ start: 0, end: round(duration, 3), energy: 0 }] : [],
-  };
-
-  // Per-bar mean power (full and low band).
   const nBars = Math.max(0, Math.ceil((duration - origin) / barLen));
-  if (nBars < 4) return empty;
+  const E = new Float64Array(nBars), L = new Float64Array(nBars);
   const pSum = new Float64Array(nBars), lSum = new Float64Array(nBars), cnt = new Uint32Array(nBars);
   for (let t = 0; t < f.frames; t++) {
     const b = Math.floor((f.frameTime(t) - origin) / barLen);
     if (b < 0 || b >= nBars) continue;
     pSum[b] += f.power[t]; lSum[b] += f.lowPower[t]; cnt[b]++;
   }
-  const E = new Float64Array(nBars), L = new Float64Array(nBars);
   for (let b = 0; b < nBars; b++) {
     E[b] = cnt[b] ? powerDb(pSum[b] / cnt[b]) : NaN;
     L[b] = cnt[b] ? powerDb(lSum[b] / cnt[b]) : NaN;
@@ -62,6 +51,32 @@ export function detectStructure(samples, sampleRate, opts = {}) {
     if (Number.isNaN(E[b])) { const nb = b > 0 && !Number.isNaN(E[b - 1]) ? b - 1 : Math.min(nBars - 1, b + 1); E[b] = E[nb]; L[b] = L[nb]; }
     if (Number.isNaN(E[b])) { E[b] = -100; L[b] = -100; }
   }
+  return { gridded, barLen, origin, beatsPerBar, nBars, E, L, duration };
+}
+
+/**
+ * @param {Float32Array} samples
+ * @param {number} sampleRate
+ * @param {{features?, tempo?, bars?}} opts  precomputed features (computeFeatures), tempo (detectTempo) and bar
+ *   energy (computeBarEnergy)
+ * @returns {{introEnd, outroStart, drops, breakdowns, phraseBeats, sections}}
+ */
+export function detectStructure(samples, sampleRate, opts = {}) {
+  const f = opts.features || computeFeatures(samples, sampleRate);
+  const tempo = opts.tempo || detectTempo(samples, sampleRate, { features: f });
+  const duration = samples.length / sampleRate;
+  const steady = tempo.confidence >= 0.5;
+  const triple = tempo.meter === 3;
+  // Phrases are 8 bars (32 beats in 4/4, 24 in 3/4); 4 bars when the tempo is uncertain.
+  const phraseBeats = (steady ? 8 : 4) * (triple ? 3 : 4);
+  const { gridded, barLen, origin, nBars, E, L } = opts.bars || computeBarEnergy(f, tempo, duration);
+
+  const empty = {
+    introEnd: 0, outroStart: round(duration, 3), drops: [], breakdowns: [], phraseBeats,
+    sections: duration >= 0.5 ? [{ start: 0, end: round(duration, 3), energy: 0 }] : [],
+  };
+
+  if (nBars < 4) return empty;
   const barStart = (b) => clamp(origin + b * barLen, 0, duration);
   const barEnd = (b) => clamp(origin + (b + 1) * barLen, 0, duration);
 

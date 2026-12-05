@@ -4,6 +4,25 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { addNotes, beatTrack } from './analysis-synth.js';
+
+/** The vocal phrases of the fake vocal stem (seconds) that the fake `pcm` command decodes. */
+export const FAKE_VOCAL_REGIONS = Object.freeze([{ start: 4, end: 10 }, { start: 16, end: 24 }]);
+const PCM_SECONDS = 30;
+
+/** Fake `pcm` output: tone-burst "vocals" for a vocals stem, a 120 BPM beat for anything else (mono, f32le). */
+function fakePcm(input, sampleRate) {
+  let x;
+  if (/vocals\.flac$/.test(String(input))) {
+    x = new Float32Array(PCM_SECONDS * sampleRate);
+    for (const r of FAKE_VOCAL_REGIONS) for (let t = r.start; t < r.end - 0.05; t += 0.4) addNotes(x, sampleRate, t, Math.min(0.36, r.end - t), [60 + ((t * 5) % 7)], 0.12);
+  } else {
+    x = beatTrack(120, PCM_SECONDS, sampleRate, { offset: 0.25 });
+  }
+  const buf = Buffer.alloc(x.length * 4);
+  for (let i = 0; i < x.length; i++) buf.writeFloatLE(x[i], i * 4);
+  return buf;
+}
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,6 +76,11 @@ export function fakeRemixWorld({ device = 'cuda', ready = true, speed = 20 } = {
         if (cmd === 'render') {
           await writeFile(args.output, Buffer.alloc(256, 3));
           return { duration: 30.01, sampleRate: 44100, gainDb: 1.5, peakDb: -1.2, loudnessDb: -10 };
+        }
+        if (cmd === 'pcm') {
+          const rate = args.sampleRate || 22050;
+          await writeFile(args.output, fakePcm(args.input, rate));
+          return { sampleRate: rate, samples: PCM_SECONDS * rate, duration: PCM_SECONDS };
         }
         return {};
       };

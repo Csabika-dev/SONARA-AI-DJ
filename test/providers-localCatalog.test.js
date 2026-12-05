@@ -161,7 +161,8 @@ test('localCatalog: prepare analyses, stores the analysis and merges it', async 
   assert.equal(ready.key, '8A');
   assert.equal(ready.energy, 0.74);
   assert.equal(ready.duration, 240);
-  assert.deepEqual(ready.structure, { beatOffset: 0.42, introEnd: 30, outroStart: 210, drops: [62], breakdowns: [{ start: 120, end: 150 }], phraseBeats: 32 });
+  // beatInterval and sections are kept (analysis v2): transitions read the real beat length.
+  assert.deepEqual(ready.structure, { beatOffset: 0.42, beatInterval: ANALYSIS.beatInterval, introEnd: 30, outroStart: 210, drops: [62], breakdowns: [{ start: 120, end: 150 }], phraseBeats: 32, sections: [] });
   assert.equal(ready.title, 'Raw deep');
 
   // The library cache now holds the analysed version.

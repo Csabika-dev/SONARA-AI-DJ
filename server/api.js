@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, validateAnalysis } from './analysis-store.js';
+import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, mergeStoredAnalysis, validateAnalysis } from './analysis-store.js';
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import { MAX_TASTE_BYTES } from './taste.js';
 import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
@@ -267,7 +267,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     const body = await readJson(req, MAX_ANALYSIS_BYTES);
     const checked = validateAnalysis(body);
     if (!checked.ok) throw new HttpError(400, checked.error);
-    await library.analysis.put(id, checked.value);
+    await library.analysis.put(id, mergeStoredAnalysis(library.analysis.get?.(id), checked.value));
     sendJson(res, 200, { ok: true });
   }
 

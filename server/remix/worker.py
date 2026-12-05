@@ -4,7 +4,7 @@
 #   {"id", "type": "progress", "stage", "frac"}   any number, while a command runs
 #   {"id", "type": "result", "result": {...}}      the command finished
 #   {"id", "type": "error", "code", "message"}     the command failed (the worker keeps running)
-# Commands run one at a time: ping, selftest, separate, render, quit. No network port is opened. The only network
+# Commands run one at a time: ping, selftest, separate, render, pcm, quit. No network port is opened. The only network
 # access is the first-use download of the Demucs weights (selftest/separate), from the original Meta URL with the
 # SHA-256 check torch.hub does (falling back to the author's own Hugging Face repository).
 #
@@ -478,7 +478,40 @@ def cmd_render(req_id, args):
             "loudnessDb": round(loudness_db(out, sr), 2), "referenceLoudnessDb": round(ref_db, 2)}
 
 
-COMMANDS = {"ping": cmd_ping, "selftest": cmd_selftest, "separate": cmd_separate, "render": cmd_render}
+def cmd_pcm(req_id, args):
+    """Decodes an audio file (a source track or a stem) to raw mono float32 little-endian PCM for the Node analysis
+    (server/remix/analyse.js): channels averaged, resampled to `sampleRate` (default 22050 Hz). Written to
+    <output>.part, fsynced, then renamed."""
+    import numpy as np
+    import torch
+    from demucs.audio import convert_audio
+    src = args.get("input")
+    output = args.get("output")
+    if not src or not output:
+        raise WorkerError("bad-request", "pcm needs input and output")
+    rate = int(args.get("sampleRate") or 22050)
+    if rate < 8000 or rate > 48000:
+        raise WorkerError("bad-request", "pcm sampleRate must be 8000-48000 Hz")
+    max_seconds = float(args.get("maxSeconds") or 0)
+    check_length(probe_seconds(src), max_seconds)
+    progress(req_id, "pcm", 0.0)
+    data, sr = read_audio(src)
+    check_length(data.shape[-1] / float(sr), max_seconds)
+    progress(req_id, "pcm", 0.4)
+    mono = torch.from_numpy(np.ascontiguousarray(data)).mean(dim=0, keepdim=True)
+    out = convert_audio(mono, sr, rate, 1)[0].numpy().astype("<f4")
+    progress(req_id, "pcm", 0.8)
+    part = str(output) + ".part"
+    with open(part, "wb") as fh:
+        fh.write(out.tobytes())
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(part, str(output))
+    progress(req_id, "pcm", 1.0)
+    return {"sampleRate": rate, "samples": int(out.shape[-1]), "duration": round(out.shape[-1] / float(rate), 4)}
+
+
+COMMANDS = {"ping": cmd_ping, "selftest": cmd_selftest, "separate": cmd_separate, "render": cmd_render, "pcm": cmd_pcm}
 
 
 def main():

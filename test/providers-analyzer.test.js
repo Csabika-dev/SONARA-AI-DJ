@@ -176,3 +176,61 @@ test('analyzer: a foreground request for a queued track shares its job; cancelLi
   analyzer.dispose();
   await assert.rejects(analyzer.analyze({ id: 'x' }), /disposed/);
 });
+
+test('analyzer: tracks analysed by an older analysis version are re-analysed lazily, after never-analysed ones', async () => {
+  const order = [];
+  const createWorker = fakeWorkers((msg) => ok(msg));
+  const api = fakeApi();
+  const origRaw = api.raw;
+  api.raw = (path) => {
+    order.push(path.split('/').pop());
+    return origRaw(path);
+  };
+  const analyzer = createAnalyzer({ api, createWorker, createOfflineContext: fakeOfflineContexts([]) });
+  const tracks = [
+    { id: 'old', structure: {}, estimated: false, analysisVersion: 1, energy: 0.9 },
+    { id: 'current', structure: {}, estimated: false, analysisVersion: 2 },
+    { id: 'capture', structure: {}, estimated: false }, // no version known (capture mode): never re-analysed here
+    { id: 'new', energy: 0.1 },
+  ];
+  const summary = await analyzer.analyzeLibrary(tracks, { prioritize: (t) => t.energy });
+  assert.deepEqual(summary, { total: 2, done: 2, failed: 0 });
+  assert.deepEqual(order, ['new', 'old']);
+  analyzer.dispose();
+});
+
+test('analyzer: upgrades of older analyses wait while holdOutdated() says so (a set plays); new tracks do not', async () => {
+  const order = [];
+  const createWorker = fakeWorkers((msg) => ok(msg));
+  const api = fakeApi();
+  const origRaw = api.raw;
+  api.raw = (path) => {
+    order.push(path.split('/').pop());
+    return origRaw(path);
+  };
+  const retries = [];
+  const timers = {
+    setTimeout: (fn, ms) => (ms === 15_000 ? (retries.push(fn), -1) : setTimeout(fn, ms)),
+    clearTimeout: (t) => { if (t !== -1) clearTimeout(t); },
+  };
+  const analyzer = createAnalyzer({ api, createWorker, timers, createOfflineContext: fakeOfflineContexts([]) });
+  let playing = true;
+  const tracks = [
+    { id: 'old', structure: {}, estimated: false, analysisVersion: 1 },
+    { id: 'new' },
+  ];
+  const lib = analyzer.analyzeLibrary(tracks, { holdOutdated: () => playing });
+  assert.equal(analyzer.progress().freshPending, 1);
+  const deadline = Date.now() + 2000;
+  while (!retries.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(order, ['new'], 'the never-analysed track ran; the upgrade waits');
+  assert.deepEqual(analyzer.progress(), { active: true, total: 2, done: 1, failed: 0, freshPending: 0, outdatedTotal: 1, outdatedDone: 0 });
+  // a foreground request is never held
+  await analyzer.analyze({ id: 'urgent', structure: {}, estimated: false, analysisVersion: 1 });
+  assert.deepEqual(order, ['new', 'urgent']);
+  playing = false;
+  retries.shift()();
+  assert.deepEqual(await lib, { total: 2, done: 2, failed: 0 });
+  assert.deepEqual(order, ['new', 'urgent', 'old']);
+  analyzer.dispose();
+});

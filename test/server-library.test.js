@@ -365,7 +365,20 @@ describe('library over HTTP', () => {
     assert.equal(atlas.duration, 61.5);
     assert.equal(atlas.analyzed, true);
     assert.equal(atlas.estimated, false);
-    assert.deepEqual(atlas.structure, { beatOffset: 0.21, introEnd: 15.7, outroStart: 47.2, drops: [31.5], breakdowns: [{ start: 20, end: 30 }], phraseBeats: 32 });
+    assert.deepEqual(atlas.structure, {
+      beatOffset: 0.21, beatInterval: analysis.beatInterval, introEnd: 15.7, outroStart: 47.2, drops: [31.5],
+      breakdowns: [{ start: 20, end: 30 }], phraseBeats: 32, sections: [],
+    });
+    assert.equal(atlas.analysisVersion, 1, 'an entry without a version is version 1');
+    assert.equal(atlas.meter, 4);
+
+    // Vocal regions (from a Remix Studio vocal stem) survive a browser re-analysis that can't measure them.
+    const vocalRegions = [{ start: 5, end: 12.5, confidence: 0.9 }];
+    assert.equal((await put(JSON.stringify({ ...analysis, version: 2, vocalRegions }))).status, 200);
+    assert.equal((await put(JSON.stringify({ ...analysis, version: 2, meter: { beats: 4, confidence: 0.4 } }))).status, 200);
+    const kept = await (await fetch(url, { headers: auth })).json();
+    assert.deepEqual(kept.vocalRegions, vocalRegions);
+    assert.deepEqual(kept.meter, { beats: 4, confidence: 0.4 });
   });
 
   test('analysis cache accepts yt-<videoId> ids from capture mode and rejects malformed ones', async () => {

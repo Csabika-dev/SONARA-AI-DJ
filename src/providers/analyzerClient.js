@@ -1,11 +1,12 @@
 // Browser-side analysis pipeline: download → decode → downmix/resample to 22.05 kHz mono → analysis worker.
 // Runs one job at a time (decoded audio is large); foreground requests jump ahead of the background library queue.
 
-import { isAnalysed, withTimeout } from './common.js';
+import { isAnalysed, needsAnalysis, withTimeout } from './common.js';
 
 const TARGET_RATE = 22050; // plenty for tempo/key/energy, and halves the work vs 44.1 kHz
 const JOB_TIMEOUT_MS = 180_000;
 const DECODE_TIMEOUT_MS = 120_000; // download + decode + downmix of one file
+const HOLD_RETRY_MS = 15_000; // how often a held re-analysis queue checks whether it may continue
 export const ANALYSIS_WORKER_URL = '/web/analysis-worker.js';
 
 const defaultCreateWorker = (url) => new Worker(url, { type: 'module' });
@@ -103,7 +104,8 @@ export function createAnalyzer({
   const runner = createWorkerRunner({ workerUrl, createWorker, timers, jobTimeoutMs });
   let running = false;
   let disposed = false;
-  let library = null; // { total, done, failed, onProgress, resolve }
+  let library = null; // { total, done, failed, onProgress, resolve, fresh: Set, freshLeft, outdatedTotal, holdOutdated }
+  let holdTimer = null;
 
   // ---- decoding ----------------------------------------------------------------------------------
 
@@ -165,9 +167,24 @@ export function createAnalyzer({
     return job.promise;
   }
 
+  // A background job for a track that already has an (older-version) analysis is only an upgrade: it waits while
+  // the library's holdOutdated() says so (e.g. a set is playing), so it never competes with the decks for CPU and
+  // network. Never-analysed tracks are sorted first and are not held.
+  function heldOutdated(job) {
+    if (!job || !library?.holdOutdated || library.fresh.has(job.track) || !isAnalysed(job.track)) return false;
+    try { return Boolean(library.holdOutdated()); } catch { return false; }
+  }
+
   async function pump() {
     if (running || disposed) return;
-    const job = foreground.shift() || background.shift();
+    let job = foreground.shift();
+    if (!job) {
+      if (heldOutdated(background[0])) {
+        if (!holdTimer) holdTimer = timers.setTimeout(() => { holdTimer = null; pump(); }, HOLD_RETRY_MS);
+        return;
+      }
+      job = background.shift();
+    }
     if (!job) return;
     running = true;
     try {
@@ -192,19 +209,25 @@ export function createAnalyzer({
   }
 
   /**
-   * Analyse every unanalysed track in the background and store results via `PUT /api/analysis/:id`.
+   * Analyse every unanalysed track (then every track analysed by an older ANALYSIS_VERSION) in the background and store results via `PUT /api/analysis/:id`.
    * `prioritize(track) → number`: higher numbers are analysed first (e.g. tracks matching the current mood).
+   * `holdOutdated() → boolean`: while true, re-analysis of tracks that already have an older analysis waits.
    * Resolves with `{ total, done, failed }` when the queue drains or `cancelLibrary()` is called.
    */
-  function analyzeLibrary(tracks, { prioritize, onProgress } = {}) {
+  function analyzeLibrary(tracks, { prioritize, onProgress, holdOutdated } = {}) {
     cancelLibrary();
-    const todo = tracks.filter((t) => t && t.id != null && !isAnalysed(t));
-    if (prioritize) {
-      const score = new Map(todo.map((t) => [t, Number(prioritize(t)) || 0]));
-      todo.sort((a, b) => score.get(b) - score.get(a));
-    }
+    // Never-analysed tracks first; then those analysed by an older analysis version (re-analysed lazily, still
+    // playable with their old analysis meanwhile).
+    const todo = tracks.filter((t) => t && t.id != null && needsAnalysis(t));
+    const fresh = new Map(todo.map((t) => [t, isAnalysed(t) ? 0 : 1]));
+    const score = prioritize ? new Map(todo.map((t) => [t, Number(prioritize(t)) || 0])) : null;
+    todo.sort((a, b) => fresh.get(b) - fresh.get(a) || (score ? score.get(b) - score.get(a) : 0));
     return new Promise((resolve) => {
-      const state = { total: todo.length, done: 0, failed: 0, onProgress, resolve, pending: todo.length };
+      const freshTracks = new Set(todo.filter((t) => fresh.get(t) === 1));
+      const state = {
+        total: todo.length, done: 0, failed: 0, onProgress, resolve, pending: todo.length,
+        fresh: freshTracks, freshLeft: freshTracks.size, outdatedTotal: todo.length - freshTracks.size, holdOutdated,
+      };
       library = state;
       if (!todo.length) return finishLibrary(state);
       for (const track of todo) {
@@ -230,6 +253,7 @@ export function createAnalyzer({
     if (error) state.failed++;
     else state.done++;
     state.pending--;
+    if (state.fresh.has(track)) state.freshLeft--;
     state.onProgress?.({ total: state.total, done: state.done, failed: state.failed, track, analysis, error });
     if (state.pending <= 0) finishLibrary(state);
   }
@@ -249,14 +273,24 @@ export function createAnalyzer({
     if (library) finishLibrary(library);
   }
 
+  /**
+   * `freshPending`: never-analysed tracks still queued (0 = only upgrades of older analyses are left);
+   * `outdatedTotal` / `outdatedDone`: the upgrade part of the queue.
+   */
   function progress() {
-    return library
-      ? { active: true, total: library.total, done: library.done, failed: library.failed }
-      : { active: false, total: 0, done: 0, failed: 0 };
+    if (!library) return { active: false, total: 0, done: 0, failed: 0, freshPending: 0, outdatedTotal: 0, outdatedDone: 0 };
+    const finished = library.done + library.failed;
+    const freshFinished = library.fresh.size - library.freshLeft;
+    return {
+      active: true, total: library.total, done: library.done, failed: library.failed,
+      freshPending: library.freshLeft, outdatedTotal: library.outdatedTotal, outdatedDone: finished - freshFinished,
+    };
   }
 
   function dispose() {
     cancelLibrary();
+    if (holdTimer) timers.clearTimeout(holdTimer);
+    holdTimer = null;
     disposed = true;
     const err = new Error('analyzer disposed');
     for (const job of foreground.splice(0)) job.reject(err);

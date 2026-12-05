@@ -46,6 +46,7 @@ export default {
   'library.analysing': 'Analysing your library\u2026 {done} of {total}',
   'library.addFolder': 'Add a music folder in Settings to play your own music',
   'library.ready': { one: 'Ready \u00b7 {count} track', other: 'Ready \u00b7 {count} tracks' },
+  'library.updating': { one: 'Ready \u00b7 {count} track \u00b7 updating analyses {done} of {total}', other: 'Ready \u00b7 {count} tracks \u00b7 updating analyses {done} of {total}' },
 
   // ---- moods (preset names by id; genre names stay as they are)
   'mood.club': 'Club',

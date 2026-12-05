@@ -5,15 +5,21 @@ import { decimate, round } from './dsp.js';
 import { computeFeatures } from './features.js';
 import { detectTempo } from './tempo.js';
 import { detectKey } from './key.js';
-import { detectStructure } from './structure.js';
+import { detectStructure, computeBarEnergy } from './structure.js';
+import { detectVocalRegions } from './vocals.js';
+import { labelSections } from './sections.js';
+import { ANALYSIS_VERSION } from './version.js';
 import { measureLoudness } from './loudness.js';
 import { computeEnergy, computeDanceability, computeWaveform } from './energy.js';
 
 export { FFT, getFFT, hann, stft, decimate } from './dsp.js';
 export { computeFeatures } from './features.js';
-export { detectTempo } from './tempo.js';
+export { detectTempo, meterFromAccents, DRIFT_MS } from './tempo.js';
 export { detectKey, computeChroma } from './key.js';
-export { detectStructure } from './structure.js';
+export { detectStructure, computeBarEnergy } from './structure.js';
+export { detectVocalRegions, vocalCoverage, instrumentalWindows, VOCAL_DEFAULTS } from './vocals.js';
+export { labelSections, SECTION_LABELS } from './sections.js';
+export { ANALYSIS_VERSION, analysisVersionOf } from './version.js';
 export { measureLoudness, integratedLoudness } from './loudness.js';
 export { computeEnergy, computeDanceability, computeWaveform } from './energy.js';
 
@@ -37,7 +43,8 @@ function sanitize(samples) {
  * Analyse a mono track.
  * @param {Float32Array} samples  mono PCM (-1..1); stereo must be downmixed by the caller
  * @param {number} sampleRate     Hz
- * @param {{onProgress?: (fraction:number) => void}} opts
+ * @param {{onProgress?: (fraction:number) => void, vocals?: {samples: Float32Array, sampleRate: number}}} opts
+ *   `vocals`: the separated vocal stem (Remix Studio) → also `vocalRegions`, used for the section labels
  */
 export function analyzeTrack(samples, sampleRate, opts = {}) {
   if (!(sampleRate > 0) || !Number.isFinite(sampleRate)) throw new TypeError(`Invalid sampleRate: ${sampleRate}`);
@@ -62,9 +69,12 @@ export function analyzeTrack(samples, sampleRate, opts = {}) {
   progress(0.65);
   const key = detectKey(y, sr);
   progress(0.85);
-  const structure = detectStructure(y, sr, { features, tempo });
+  const bars = computeBarEnergy(features, tempo, y.length / sr);
+  const structure = detectStructure(y, sr, { features, tempo, bars });
   const energy = computeEnergy(features, loudness.lufs);
   const danceability = computeDanceability(tempo);
+  const vocalRegions = opts.vocals && opts.vocals.samples ? detectVocalRegions(opts.vocals.samples, opts.vocals.sampleRate) : null;
+  const sectionLabels = labelSections(structure, { duration, bars, vocalRegions });
   progress(1);
 
   return {
@@ -79,6 +89,11 @@ export function analyzeTrack(samples, sampleRate, opts = {}) {
     loudness,
     structure,
     waveform,
+    meter: { beats: tempo.meter, confidence: tempo.meterConfidence },
+    drift: { detected: tempo.drift, ms: tempo.driftMs },
+    sectionLabels,
+    ...(vocalRegions ? { vocalRegions } : {}),
+    version: ANALYSIS_VERSION,
   };
 }
 

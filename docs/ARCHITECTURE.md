@@ -67,7 +67,11 @@ Track = {
   genres: [string],            // lower-case tags: 'techno', 'deep house'...
   bpm, key /* Camelot "8A" */, energy /* 0..1 */, danceability /* 0..1 */, popularity /* 0..1 */,
   estimated: bool,             // true = attributes guessed from genre, not measured
-  structure: { beatOffset, introEnd, outroStart, drops: [s], breakdowns: [{start,end}], phraseBeats } | null,
+  structure: { beatOffset, beatInterval? /* measured s per beat */, introEnd, outroStart, drops: [s], breakdowns: [{start,end}],
+               phraseBeats, sections: [{start,end,energy}] } | null,
+  // analysis v2 (all optional; local tracks): beats per bar, labelled sections, vocal activity, the analysis version
+  meter?: 3 | 4, meterConfidence?, sectionLabels?: [{start,end,label,confidence}], vocalRegions?: [{start,end,confidence}] | null,
+  analysisVersion?: 1 | 2,
   remix?: { kind: 'stem-edit', preset, sources: [trackId], status: 'ready' | 'stale' }, // only Remix Studio remixes (id 'rx-' + 16 hex), docs/REMIX.md
 }
 ```
@@ -81,9 +85,31 @@ analyzeTrack(samples /* Float32Array, mono */, sampleRate, opts?) => {
   energy /* 0..1 */, danceability /* 0..1 */,
   loudness: { rmsDb, peakDb, lufs /* approx. integrated */ },
   structure: { introEnd, outroStart, drops: [s], breakdowns: [{start,end}], phraseBeats, sections: [{start,end,energy}] },
-  waveform: [0..1 x 200]   // energy overview for the UI
+  waveform: [0..1 x 200],  // energy overview for the UI
+  // version 2 (ANALYSIS_VERSION, src/analysis/version.js):
+  meter: { beats: 3 | 4, confidence },          // 3 only when the accents clearly repeat every 3 beats
+  drift: { detected, ms },                       // the music leaves the constant grid by more than 60 ms somewhere
+  sectionLabels: [{ start, end, label: 'intro'|'verse'|'chorus'|'build'|'breakdown'|'drop'|'outro', confidence }],
+  vocalRegions?: [{ start, end, confidence }],   // only with opts.vocals = { samples, sampleRate } (a vocal stem)
+  version: 2
 }
 ```
+
+- **Meter and downbeats.** `detectTempo` autocorrelates the accent of every beat (kick + onset strength) at 3/6 and
+  4/8 beats; 3/4 needs a clear win, anything else stays 4/4 (so existing 4/4 results are unchanged). It also returns
+  `downbeats[]` (bar starts of the constant grid; not stored, since `beatOffset + k · meter · beatInterval` gives them)
+  and the drift check. In 3/4, bars are 3 beats and phrases 24 beats (8 bars) instead of 32.
+- **Section labels** (`src/analysis/sections.js`, `labelSections(structure, { duration, bars, vocalRegions })`): a
+  heuristic on detectStructure's boundaries and its per-bar energy (`computeBarEnergy`), with an honest confidence
+  (verse/chorus without vocal information ≤ 0.4). Repeated choruses are not recognised as repeats.
+- **Vocal regions** (`src/analysis/vocals.js`, `detectVocalRegions(vocalStem, sampleRate)`): gated voice-band level plus
+  spectral flatness (harmonic = voice) on a separated vocal stem, from Remix Studio (docs/REMIX.md §2).
+- **Versioning.** Cached analyses without `version` are version 1 and stay valid. The library lists
+  `analysisVersion`; the browser's background queue re-analyses older local tracks after the never-analysed ones
+  (`needsAnalysis`, `src/providers/common.js`), using the old analysis until then. A `PUT /api/analysis/:id` keeps the
+  stored `vocalRegions` when the new body has none and the length is the same.
+- **Merge.** `mergeAnalysis` / `trackFieldsFromAnalysis` keep `beatInterval` and `sections` (transitions and FX timing
+  read `structure.beatInterval`, falling back to `60 / bpm`).
 
 ## 4. Remote-control protocol (WebSocket `/ws`)
 

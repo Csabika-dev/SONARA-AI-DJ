@@ -1,6 +1,7 @@
 // Helpers shared by the catalogs and performers: error codes, genre/key normalisation, analysis merging.
 
 import { parseCamelot, keyNameToCamelot } from '../engine/camelot.js';
+import { ANALYSIS_VERSION, analysisVersionOf } from '../analysis/version.js';
 
 /** Error a catalog/performer throws when a track can't be played; the session then skips the track. */
 export function unplayable(message, cause, extra = {}) {
@@ -42,10 +43,21 @@ export function isAnalysed(track) {
   return !!track.structure && track.estimated !== true;
 }
 
+/**
+ * True when a local track should be (re-)analysed in the background: never analysed, or analysed by an older
+ * analysis version (ANALYSIS_VERSION). Older analyses stay in use until the new one is stored.
+ */
+export function needsAnalysis(track) {
+  if (!isAnalysed(track)) return true;
+  const v = track.analysis ? analysisVersionOf(track.analysis) : track.analysisVersion;
+  return Number.isInteger(v) && v < ANALYSIS_VERSION;
+}
+
 /** Merge an `analyzeTrack` result (ARCHITECTURE §3) into a Track. Returns a new object. */
 export function mergeAnalysis(track, a) {
   const { analysis: _drop, ...rest } = track;
   const s = a.structure || {};
+  const regions = (list) => (Array.isArray(list) ? list.filter((r) => r && Number.isFinite(r.start) && r.end > r.start) : null);
   return {
     ...rest,
     duration: num(a.duration) || track.duration || 0,
@@ -59,12 +71,19 @@ export function mergeAnalysis(track, a) {
     estimated: false,
     structure: {
       beatOffset: num(a.beatOffset) ?? 0,
+      ...(num(a.beatInterval) > 0 ? { beatInterval: a.beatInterval } : {}),
       introEnd: num(s.introEnd) ?? 0,
       outroStart: num(s.outroStart) ?? (num(a.duration) || 0),
       drops: Array.isArray(s.drops) ? s.drops.filter(Number.isFinite) : [],
       breakdowns: Array.isArray(s.breakdowns) ? s.breakdowns : [],
       phraseBeats: num(s.phraseBeats) || 32,
+      sections: regions(s.sections) ?? [],
     },
+    meter: a.meter?.beats === 3 ? 3 : 4,
+    meterConfidence: num(a.meter?.confidence) ?? null,
+    sectionLabels: regions(a.sectionLabels) ?? [],
+    vocalRegions: regions(a.vocalRegions),
+    analysisVersion: analysisVersionOf(a),
   };
 }
 

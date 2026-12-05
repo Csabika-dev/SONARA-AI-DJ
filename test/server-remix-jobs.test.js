@@ -4,13 +4,13 @@
 
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { createLibrary, trackId } from '../server/library.js';
 import { createRemix } from '../server/remix/index.js';
 import { MAX_QUEUED } from '../server/remix/jobs.js';
-import { SOURCE_ANALYSIS, fakeMusic, fakeRemixWorld, gate, waitFor } from './remix-fakes.js';
+import { FAKE_VOCAL_REGIONS, SOURCE_ANALYSIS, fakeMusic, fakeRemixWorld, gate, waitFor } from './remix-fakes.js';
 
 const roots = [];
 after(async () => { for (const r of roots) await rm(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
@@ -45,7 +45,8 @@ describe('remix jobs: lifecycle', () => {
     assert.equal(job.state, 'done', JSON.stringify(job.error));
     assert.equal(job.percent, 100);
     assert.equal(job.device, 'cuda');
-    assert.deepEqual(world.requests.map((q) => q.cmd), ['separate', 'render']);
+    // analysis v2: the vocal stem is decoded (pcm) for the vocal regions
+    assert.deepEqual(world.requests.map((q) => q.cmd), ['separate', 'render', 'pcm']);
     const render = world.requests[1].args;
     assert.deepEqual(render.plan.stems, ['drums', 'bass', 'other']);
     assert.ok(!JSON.stringify(job).includes(path.sep === '\\' ? ':\\' : '/tmp/'), 'no absolute paths in the job');
@@ -66,7 +67,7 @@ describe('remix jobs: lifecycle', () => {
     const again = await remix.jobs.submit({ trackId: SONG, preset: 'instrumental' });
     assert.equal(again.job.state, 'done');
     assert.equal(again.job.existing, true);
-    assert.equal(world.requests.length, 2);
+    assert.equal(world.requests.length, 3);
   });
 
   test('a second edit of the same track reuses the cached stems (no second separation)', async () => {
@@ -76,7 +77,7 @@ describe('remix jobs: lifecycle', () => {
     const b = await remix.jobs.submit({ trackId: SONG, preset: 'rebalance', gains: { vocals: 6 } });
     const job = await doneJob(remix, b.job.id);
     assert.equal(job.state, 'done');
-    assert.deepEqual(world.requests.map((q) => q.cmd), ['separate', 'render', 'render']);
+    assert.deepEqual(world.requests.map((q) => q.cmd), ['separate', 'render', 'pcm', 'render'], 'vocal regions measured once');
   });
 
   test('extended intro: the analysis is shifted onto the new grid', async () => {
@@ -89,15 +90,71 @@ describe('remix jobs: lifecycle', () => {
     assert.equal(a.structure.drops[0], 8.25 + 15.75);
   });
 
-  test('an unanalysed source: the edit is made, its analysis is left to the browser (pending)', async () => {
-    const { remix, library } = await setup({ analysed: false });
+  test('an unanalysed source is analysed on the server (worker_thread, PCM from the sidecar); the edit inherits it', async () => {
+    const { remix, library, world, dataDir } = await setup({ analysed: false });
+    const ext = await remix.jobs.submit({ trackId: SONG, preset: 'extended-intro' });
+    assert.deepEqual([ext.ok, ext.status, ext.code], [false, 409, 'needs-analysis'], 'the grid is needed before rendering');
     const r = await remix.jobs.submit({ trackId: SONG, preset: 'acapella' });
+    const job = await doneJob(remix, r.job.id);
+    assert.equal(job.state, 'done', JSON.stringify(job.error));
+    assert.deepEqual(world.requests.map((q) => q.cmd), ['separate', 'render', 'pcm', 'pcm']);
+    assert.match(world.requests[2].args.input, /vocals\.flac$/);
+    assert.equal(world.requests[2].args.sampleRate, 22050);
+    const source = library.analysis.get(SONG);
+    assert.equal(source.version, 2);
+    assert.ok(Math.abs(source.bpm - 120) <= 1, `bpm ${source.bpm}`);
+    assert.equal(source.meter.beats, 4);
+    assert.ok(Array.isArray(source.sectionLabels));
+    assert.equal(source.vocalRegions.length, FAKE_VOCAL_REGIONS.length, JSON.stringify(source.vocalRegions));
+    const asset = library.analysis.get(job.assetId);
+    assert.deepEqual(asset.vocalRegions, source.vocalRegions, 'an acapella keeps the vocal regions');
+    assert.equal(remix.assets.get(job.assetId).analysis, 'analysed');
+    assert.equal(library.getTrack(SONG).analyzed, true);
+    // the decoded audio is not kept
+    assert.equal(existsSync(path.join(dataDir, 'remix', 'pcm', `${job.id}-vocals.f32`)), false);
+    assert.equal(existsSync(path.join(dataDir, 'remix', 'pcm', `${job.id}-source.f32`)), false);
+    // now that the track has a grid, the extended intro is possible
+    assert.equal((await remix.jobs.submit({ trackId: SONG, preset: 'extended-intro' })).ok, true);
+  });
+
+  test('vocal regions are stored on the source analysis and on the asset; an instrumental has none', async () => {
+    const { remix, library } = await setup();
+    const r = await remix.jobs.submit({ trackId: SONG, preset: 'instrumental' });
+    const job = await doneJob(remix, r.job.id);
+    assert.equal(job.state, 'done');
+    const source = library.analysis.get(SONG);
+    assert.equal(source.bpm, SOURCE_ANALYSIS.bpm, 'the stored analysis is kept, only the regions are added');
+    assert.equal(source.vocalRegions.length, 2);
+    for (const [i, ref] of FAKE_VOCAL_REGIONS.entries()) {
+      assert.ok(Math.abs(source.vocalRegions[i].start - ref.start) < 0.3 && Math.abs(source.vocalRegions[i].end - ref.end) < 0.4, JSON.stringify(source.vocalRegions));
+    }
+    assert.deepEqual(library.analysis.get(job.assetId).vocalRegions, []);
+    assert.deepEqual(remix.assets.get(job.assetId).vocalRegions, []);
+    assert.deepEqual(library.getTrack(SONG).vocalRegions, source.vocalRegions, 'library tracks carry the regions');
+  });
+
+  test('a failing analysis never fails the edit', async () => {
+    const world = fakeRemixWorld();
+    world.fail.pcm = { code: 'decode', message: 'no' };
+    const { remix, library } = await setup({ world, analysed: false });
+    const r = await remix.jobs.submit({ trackId: SONG, preset: 'instrumental' });
     const job = await doneJob(remix, r.job.id);
     assert.equal(job.state, 'done');
     assert.equal(library.analysis.get(job.assetId), null);
     assert.equal(remix.assets.get(job.assetId).analysis, 'pending');
-    const ext = await remix.jobs.submit({ trackId: SONG, preset: 'extended-intro' });
-    assert.deepEqual([ext.ok, ext.status, ext.code], [false, 409, 'needs-analysis']);
+  });
+
+  test('cancel during the analyse stage stops the decode', async () => {
+    const world = fakeRemixWorld();
+    world.hold.pcm = gate();
+    const { remix, library } = await setup({ world });
+    const r = await remix.jobs.submit({ trackId: SONG, preset: 'acapella' });
+    await waitFor(() => world.requests.some((q) => q.cmd === 'pcm'));
+    assert.equal(remix.jobs.cancel(r.job.id).ok, true);
+    assert.deepEqual(world.aborted, ['pcm']);
+    world.hold.pcm.open();
+    assert.equal(library.analysis.get(r.job.assetId), null);
+    assert.equal(library.analysis.get(SONG).vocalRegions, undefined);
   });
 
   test('FIFO, one at a time', async () => {
@@ -262,7 +319,7 @@ describe('remix jobs: recovery after a crash', () => {
     const second = await setup({ world: world2, dataDir: first.dataDir, music: first.music });
     const job = await doneJob(second.remix, a.job.id);
     assert.equal(job.state, 'done');
-    assert.deepEqual(world2.requests.map((q) => q.cmd), ['render'], 'the stems were cached: no second separation');
+    assert.deepEqual(world2.requests.map((q) => q.cmd), ['render', 'pcm'], 'the stems were cached: no second separation');
     assert.ok(second.library.getTrack(job.assetId));
   });
 
@@ -339,6 +396,53 @@ describe('remix jobs: review fixes', () => {
     assert.equal(library.analysis.get(r.job.assetId), null, 'the analysis was rolled back');
     assert.equal(remix.assets.get(r.job.assetId), null);
     library.analysis.put = put;
+  });
+
+  test('a browser analysis stored while the vocals are analysed is kept; the regions are added to it', async () => {
+    const world = fakeRemixWorld();
+    world.hold.pcm = gate();
+    const { remix, library } = await setup({ world });
+    const r = await remix.jobs.submit({ trackId: SONG, preset: 'instrumental' });
+    await waitFor(() => world.requests.some((q) => q.cmd === 'pcm'));
+    // the browser PUTs a fresh analysis of the source meanwhile (e.g. the version upgrade of the library)
+    await library.analysis.put(SONG, { ...SOURCE_ANALYSIS, bpm: SOURCE_ANALYSIS.bpm + 2 });
+    world.hold.pcm.open();
+    const job = await doneJob(remix, r.job.id);
+    assert.equal(job.state, 'done', JSON.stringify(job.error));
+    const source = library.analysis.get(SONG);
+    assert.equal(source.bpm, SOURCE_ANALYSIS.bpm + 2, 'the newer analysis is not overwritten by the stale snapshot');
+    assert.equal(source.vocalRegions.length, FAKE_VOCAL_REGIONS.length);
+    assert.equal(library.analysis.get(job.assetId).bpm, SOURCE_ANALYSIS.bpm + 2, 'the edit inherits the newer analysis');
+  });
+
+  test('an analysis store error never fails the edit (the edit analysis stays pending)', async () => {
+    const { remix, library } = await setup();
+    const put = library.analysis.put;
+    library.analysis.put = async () => { throw new Error('disk full'); };
+    const r = await remix.jobs.submit({ trackId: SONG, preset: 'instrumental' });
+    const job = await doneJob(remix, r.job.id);
+    library.analysis.put = put;
+    assert.equal(job.state, 'done', JSON.stringify(job.error));
+    assert.equal(remix.assets.get(job.assetId).analysis, 'pending');
+    assert.equal(library.analysis.get(job.assetId), null);
+  });
+
+  test('decoded audio is cleaned up: the partial file of a cancelled decode, and files of earlier jobs', async () => {
+    const world = fakeRemixWorld();
+    world.hold.pcm = gate();
+    const { remix, dataDir } = await setup({ world });
+    const pcmDir = path.join(dataDir, 'remix', 'pcm');
+    await mkdir(pcmDir, { recursive: true });
+    const stale = path.join(pcmDir, 'rj-earlier-source.f32.part');
+    await writeFile(stale, Buffer.alloc(16));
+    const r = await remix.jobs.submit({ trackId: SONG, preset: 'acapella' });
+    await waitFor(() => world.requests.some((q) => q.cmd === 'pcm'));
+    assert.equal(existsSync(stale), false, 'a file left by an earlier job is removed when the analysis starts');
+    const part = `${world.requests.find((q) => q.cmd === 'pcm').args.output}.part`;
+    await writeFile(part, Buffer.alloc(16)); // the sidecar was writing when it was killed
+    assert.equal(remix.jobs.cancel(r.job.id).ok, true);
+    await waitFor(() => !existsSync(part));
+    world.hold.pcm.open();
   });
 
   test('cancel while registering: the asset is not left listed', async () => {

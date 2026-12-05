@@ -7,16 +7,17 @@
 // complete and fsynced, so a deck never loads a partial file.
 
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MODELS, RECIPE_VERSION, buildStemEditPlan, editAnalysis, editTitle, normalizeStemEdit, recipeKey } from '../../src/remix/recipes.js';
 import { RX_ID_RE, TRACK_ID_RE, validateAnalysis } from '../analysis-store.js';
+import { PCM_RATE, createAnalyser, readPcm } from './analyse.js';
 import { rxId } from './assets.js';
 import { fingerprintFile } from './stems.js';
 
 export const JOB_STAGES = Object.freeze(['separate', 'render', 'analyse', 'register']);
-export const JOB_WEIGHTS = Object.freeze({ separate: 70, render: 22, analyse: 3, register: 5 });
+export const JOB_WEIGHTS = Object.freeze({ separate: 68, render: 22, analyse: 6, register: 4 });
 export const MAX_QUEUED = 20;
 export const MAX_FINISHED = 50;
 export const MAX_SOURCE_SECONDS = 20 * 60;
@@ -46,18 +47,20 @@ const clip = (s, n = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0
 const httpError = (status, code, error) => ({ ok: false, status, code, error });
 
 /**
- * createRemixJobs({ dataDir, library, runtime, stems, assets, hub, log, now, freemem, version, pollMs }) → {
+ * createRemixJobs({ dataDir, library, runtime, stems, assets, hub, log, now, freemem, version, pollMs, analyser }) → {
  *   submit(body) → Promise<{ ok, job } | { ok: false, status, code, error }>,
  *   cancel(id), runNow(id) → { ok, job } | { ok: false, status, code, error },
  *   get(id), list(), load() (boot, before serving), start() (after the first scan), recover(), pump(), close()
  * }
  * `runtime` is server/remix/runtime.js (or a fake): ready, device, speed, setupState(), ensureWorker(), setPriority().
+ * `analyser` is server/remix/analyse.js createAnalyser() (worker_thread analysis; injectable for tests).
  */
 export function createRemixJobs({
   dataDir, library, runtime, stems, assets, hub = null, log = () => {}, now = Date.now, freemem = os.freemem,
-  version = '0.0.0', pollMs = 2000,
+  version = '0.0.0', pollMs = 2000, analyser = createAnalyser(),
 }) {
   const file = path.join(dataDir, 'remix', 'jobs.json');
+  const pcmDir = path.join(dataDir, 'remix', 'pcm'); // short-lived decoded audio for the Node analysis
   let jobs = []; // oldest first
   let current = null; // { job, ctrl }
   let timer = null;
@@ -269,6 +272,7 @@ export function createRemixJobs({
     if (!enter(job, ctrl, 'separate')) return;
     setRelease(await stems.acquire(job.trackId, job.model, job.fingerprint));
     let cached = await stems.lookup(job.trackId, job.model, job.fingerprint);
+    const separatedNow = !cached;
     if (!cached) {
       const duration = library.getTrack(job.trackId)?.duration;
       const need = BASE_RAM + RAM_PER_SECOND * (Number.isFinite(duration) && duration > 0 ? duration : 600);
@@ -308,22 +312,107 @@ export function createRemixJobs({
       persist();
     }
 
-    // 3. analyse: inherited from the source (sample-aligned), shifted for the extended intro
+    // 3. analyse (analysis v2). The vocal stem gives the vocal regions, stored on the SOURCE track's analysis and
+    // inherited by the edit; a source nobody analysed yet is analysed here (worker_thread, PCM from the sidecar).
+    // The edit's analysis is the source's (sample-aligned), shifted for the extended intro. Analysis problems never
+    // fail the job: the edit is still made, its analysis then stays pending for the browser.
     if (!enter(job, ctrl, 'analyse')) return;
+    let source = library.analysis?.get(job.trackId) ?? null;
+    const hadSourceAnalysis = Boolean(source);
+    const soft = (err) => {
+      if (err?.code === 'aborted' || !live()) throw err;
+      log('warn', `Remix analysis skipped (${job.title}): ${err?.message || err}`);
+      return null;
+    };
+    const decode = async (input, name, from, to) => {
+      await mkdir(pcmDir, { recursive: true });
+      const out = path.join(pcmDir, `${job.id}-${name}.f32`);
+      try {
+        const res = await worker.request('pcm', { input, output: out, sampleRate: PCM_RATE, maxSeconds: MAX_SOURCE_SECONDS }, {
+          signal,
+          onProgress: ({ frac }) => update(job, ctrl, { percent: Math.max(job.percent, progressOf('analyse', from + (to - from) * (Number(frac) || 0))) }),
+        });
+        return { samples: await readPcm(out), sampleRate: Number(res?.sampleRate) || PCM_RATE };
+      } finally {
+        // also the sidecar's partial file, left behind when a cancel killed it mid-write
+        await Promise.all([out, `${out}.part`].map((f) => rm(f, { force: true }).catch(() => {})));
+      }
+    };
+    // Decoded audio left by an earlier cancelled job (a killed sidecar can hold its file open for a moment on
+    // Windows, so the cancelling job's own cleanup may miss it). One job runs at a time: nothing else is in use.
+    await readdir(pcmDir).then((names) => Promise.all(names.filter((n) => !n.startsWith(`${job.id}-`))
+      .map((n) => rm(path.join(pcmDir, n), { force: true }).catch(() => {})))).catch(() => {});
+    // The analysis store can change while this stage decodes and analyses (the browser re-analyses tracks and PUTs
+    // the result): write against the latest entry, never the snapshot read above. A store error is soft too.
+    const putAnalysis = (id, value) => Promise.resolve().then(() => library.analysis.put(id, value)).then(() => true, soft);
+    // Regions measured by an earlier job on these same stems are reused (new stems: measured again).
+    let vocalRegions = !separatedNow && Array.isArray(source?.vocalRegions) ? source.vocalRegions : null;
+    let vocals = null;
+    if (!vocalRegions && cached.files?.vocals) {
+      vocals = await decode(cached.files.vocals, 'vocals', 0, 0.3).catch(soft);
+      if (!live()) return;
+      if (vocals && source) {
+        vocalRegions = await analyser.vocalRegions(vocals.samples, vocals.sampleRate, { signal }).catch(soft);
+        if (!live()) return;
+      }
+    }
+    if (!source) {
+      const mix = await decode(entry.file, 'source', 0.3, 0.6).catch(soft);
+      if (!live()) return;
+      const full = mix ? await analyser.analyse(mix.samples, mix.sampleRate, { vocals, signal }).catch(soft) : null;
+      if (!live()) return;
+      const checked = full ? validateAnalysis(full) : null;
+      const latest = library.analysis?.get(job.trackId) ?? null;
+      if (latest) {
+        // analysed meanwhile (by the browser): that analysis wins; the vocal regions measured here are added to it
+        source = latest;
+        const regions = checked?.ok ? checked.value.vocalRegions : null;
+        if (Array.isArray(regions) && !Array.isArray(latest.vocalRegions)) {
+          const merged = validateAnalysis({ ...latest, vocalRegions: regions });
+          if (merged.ok && await putAnalysis(job.trackId, merged.value)) source = merged.value;
+        }
+      } else if (checked?.ok) {
+        source = checked.value;
+        await putAnalysis(job.trackId, source);
+      } else if (checked) {
+        log('warn', `Source analysis not stored (${checked.error})`);
+      }
+    } else if (vocalRegions && source.vocalRegions !== vocalRegions) {
+      const latest = library.analysis?.get(job.trackId) ?? source;
+      const checked = validateAnalysis({ ...latest, vocalRegions });
+      if (checked.ok) {
+        source = checked.value;
+        await putAnalysis(job.trackId, source);
+      }
+    } else {
+      source = library.analysis?.get(job.trackId) ?? source;
+    }
+    if (!live()) return;
+    update(job, ctrl, { percent: Math.max(job.percent, progressOf('analyse', 0.9)) });
     let analysisState = 'pending';
-    const inherited = editAnalysis(sourceAnalysis, plan, { duration: rendered?.duration });
+    const inherited = editAnalysis(source, plan, { duration: rendered?.duration });
+    let assetVocals = null;
     if (inherited) {
       const checked = validateAnalysis(inherited);
       if (checked.ok) {
         if (!live()) return;
         const hadAnalysis = Boolean(library.analysis.get(job.assetId));
-        await library.analysis.put(job.assetId, checked.value);
+        let stored = true;
+        try {
+          await library.analysis.put(job.assetId, checked.value);
+        } catch (err) {
+          stored = false; // the edit is still made; its analysis stays pending for the browser
+          if (live()) log('warn', `Remix analysis not stored (${job.title}): ${err?.message || err}`);
+        }
         if (!live()) {
           // cancelled while writing: leave no orphan analysis behind (unless an earlier asset owns it)
           if (!hadAnalysis && !assets.has(job.assetId)) await Promise.resolve(library.analysis.remove?.(job.assetId)).catch(() => {});
           return;
         }
-        analysisState = 'inherited';
+        if (stored) {
+          analysisState = hadSourceAnalysis ? 'inherited' : 'analysed';
+          assetVocals = Array.isArray(checked.value.vocalRegions) ? checked.value.vocalRegions : null;
+        }
       } else {
         log('warn', `Remix analysis not stored (${checked.error})`);
       }
@@ -332,23 +421,24 @@ export function createRemixJobs({
 
     // 4. register: listed in the library, playable in sets
     if (!enter(job, ctrl, 'register')) return;
-    const source = library.getTrack(job.trackId) || {};
+    const sourceTrack = library.getTrack(job.trackId) || {};
     const existed = assets.has(job.assetId);
     if (!live()) return;
     await assets.put({
       id: job.assetId,
       kind: 'stem-edit',
       title: job.title,
-      artist: source.artist || job.artist || '',
-      album: source.album || '',
-      genres: Array.isArray(source.genres) ? source.genres.slice(0, 20) : [],
-      hasArtwork: Boolean(source.artwork),
+      artist: sourceTrack.artist || job.artist || '',
+      album: sourceTrack.album || '',
+      genres: Array.isArray(sourceTrack.genres) ? sourceTrack.genres.slice(0, 20) : [],
+      hasArtwork: Boolean(sourceTrack.artwork),
       duration: Number(rendered?.duration) || null,
       sources: [{ trackId: job.trackId, fingerprint: job.fingerprint, role: 'full', title: job.sourceTitle }],
       stems: [{ trackId: job.trackId, model: job.model, fingerprint: job.fingerprint }],
       settings: { ...job.spec },
       render: { gainDb: rendered?.gainDb ?? null, peakDb: rendered?.peakDb ?? null, loudnessDb: rendered?.loudnessDb ?? null },
       analysis: analysisState,
+      ...(assetVocals ? { vocalRegions: assetVocals } : {}),
       engine: { sonaraVersion: version, recipeVersion: RECIPE_VERSION, model: job.model, device: job.device },
     });
     if (!live()) {
@@ -383,6 +473,7 @@ export function createRemixJobs({
       }
     }
     if (resumed) log('info', `Resuming ${resumed} remix job${resumed === 1 ? '' : 's'} after a restart`);
+    await rm(pcmDir, { recursive: true, force: true }).catch(() => {}); // decoded audio left by a crash
     const known = new Set(jobs.map((j) => j.id));
     jobs = [...saved.filter((j) => !known.has(j.id)), ...jobs];
     if (jobs.length > saved.length) persist();

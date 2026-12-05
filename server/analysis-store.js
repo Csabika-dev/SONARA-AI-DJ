@@ -5,6 +5,8 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { SECTION_LABELS } from '../src/analysis/sections.js';
+import { ANALYSIS_VERSION, analysisVersionOf } from '../src/analysis/version.js';
 
 export const MAX_ANALYSIS_BYTES = 256 * 1024;
 export const TRACK_ID_RE = /^[0-9a-f]{16}$/;
@@ -19,6 +21,7 @@ const opt = (schema) => schema.nullable().optional();
 const MAX_SECONDS = 24 * 3600;
 const seconds = num.min(0).max(MAX_SECONDS);
 const unit = num.min(0).max(1);
+const region = z.object({ start: seconds, end: seconds, confidence: opt(unit) });
 
 export const AnalysisSchema = z.object({
   duration: num.positive().max(MAX_SECONDS),
@@ -44,8 +47,15 @@ export const AnalysisSchema = z.object({
     sections: z.array(z.object({ start: seconds, end: seconds, energy: opt(unit) })).max(512).optional(),
   })),
   waveform: z.array(unit).max(4000).optional(),
+  // Version 2 (src/analysis/version.js): all optional, so version-1 entries stay valid.
+  meter: opt(z.object({ beats: z.union([z.literal(3), z.literal(4)]), confidence: opt(unit) })),
+  drift: opt(z.object({ detected: z.boolean(), ms: opt(num.min(0).max(1e5)) })),
+  sectionLabels: z.array(region.extend({ label: z.enum(SECTION_LABELS) })).max(512).optional(),
+  vocalRegions: z.array(region).max(2000).optional(),
   version: z.number().int().min(0).max(1e6).optional(),
 });
+
+export { ANALYSIS_VERSION };
 
 /** Validates an analysis body. → { ok: true, value } | { ok: false, error } */
 export function validateAnalysis(body) {
@@ -66,15 +76,35 @@ export function trackFieldsFromAnalysis(a) {
     danceability: a.danceability ?? null,
     structure: s && {
       beatOffset: a.beatOffset ?? 0,
+      ...(a.beatInterval > 0 ? { beatInterval: a.beatInterval } : {}),
       introEnd: s.introEnd ?? null,
       outroStart: s.outroStart ?? null,
       drops: s.drops ?? [],
       breakdowns: s.breakdowns ?? [],
       phraseBeats: s.phraseBeats ?? 32,
+      sections: s.sections ?? [],
     },
+    meter: a.meter?.beats ?? 4,
+    meterConfidence: a.meter?.confidence ?? null,
+    sectionLabels: a.sectionLabels ?? [],
+    vocalRegions: a.vocalRegions ?? null,
+    analysisVersion: analysisVersionOf(a),
     estimated: false,
     analyzed: true,
   };
+}
+
+/**
+ * The analysis to store for a PUT: the new body, keeping the stored `vocalRegions` when the body has none. Vocal
+ * regions come from a separated vocal stem (Remix Studio); a browser re-analysis of the mix can't measure them.
+ * They are dropped when the length changed by more than a second (the file was replaced: the regions are stale).
+ */
+export function mergeStoredAnalysis(previous, next) {
+  if (previous && Array.isArray(previous.vocalRegions) && !Array.isArray(next.vocalRegions)
+    && Math.abs((previous.duration ?? 0) - (next.duration ?? 0)) <= 1) {
+    return { ...next, vocalRegions: previous.vocalRegions };
+  }
+  return next;
 }
 
 export function createAnalysisStore({ dataDir }) {

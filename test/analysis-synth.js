@@ -51,12 +51,12 @@ export function addNotes(buf, sr, t0, dur, notes, amp = 0.1) {
   }
 }
 
-/** Kick on every beat (downbeats accented), hats on off-beats. */
-export function beatTrack(bpm, seconds, sr, { offset = 0, accent = true, accentBeat = 0, hats = true } = {}) {
+/** Kick on every beat (downbeats accented, `beatsPerBar` beats per bar), hats on off-beats. */
+export function beatTrack(bpm, seconds, sr, { offset = 0, accent = true, accentBeat = 0, hats = true, beatsPerBar = 4 } = {}) {
   const buf = new Float32Array(Math.round(seconds * sr));
   const beat = 60 / bpm, rand = rng(3);
   for (let i = 0; offset + i * beat < seconds; i++) {
-    addKick(buf, sr, offset + i * beat, accent && i % 4 === accentBeat ? 0.9 : 0.55);
+    addKick(buf, sr, offset + i * beat, accent && i % beatsPerBar === accentBeat ? 0.9 : 0.55);
     if (hats) addHat(buf, sr, offset + (i + 0.5) * beat, 0.15, rand);
   }
   return buf;

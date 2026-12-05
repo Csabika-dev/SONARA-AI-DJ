@@ -19,8 +19,10 @@ It runs on your own computer: a small Node server, a desktop web app in your bro
 - **Real DJ transitions** (your own music): phrase-aligned blends with tempo matching and a bass swap so two bass lines
   never play together, short bass-swap mixes for clashing keys, filter sweeps, echo-outs and hard cuts into drops.
   Beat phase is kept locked during the overlap.
-- **Local audio analysis**: BPM, key, energy, danceability, intro/outro, drops and breakdowns are computed in your
-  browser by SONARA's own signal processing and cached on disk. Nothing is uploaded.
+- **Local audio analysis**: BPM, key, energy, danceability, intro/outro, drops and breakdowns, meter (4/4 or 3/4) and
+  labelled sections (intro, verse, chorus, build, breakdown, drop, outro) are computed in your browser by SONARA's own
+  signal processing and cached on disk. Nothing is uploaded. Tracks analysed by an older SONARA are re-analysed
+  quietly in the background.
 - **Sound shaping**: 8 sound profiles (Club, Hard Bass, Subwoofer, Techno, Festival, Studio, Balanced, Night) and your
   own custom ones, bass/mid/treble, bass boost, 10-band graphic EQ, 2 parametric bands, reverb, delay, stereo width,
   compressor, loudness normaliser and filter. A limiter, a safety monitor and a soft clipper protect your speakers.
@@ -241,6 +243,8 @@ which mixed directly inside the YouTube Music tab, is kept in [`extension/legacy
 The **Remix** tab makes new versions of your own music files: Instrumental, Acapella, Rebalance (each of vocals,
 drums, bass and other sounds louder or quieter) and Extended intro (8 to 64 bars of the track's own drums before the
 whole track). Remixes stay on your computer, keep the source's beat grid, and you can add them to the running set.
+While making a remix, SONARA also finds where the vocals are (from the separated vocal stem) and stores these vocal
+regions with the source track's analysis.
 
 The first time, press **Set up remix engine**: SONARA installs a private Python with PyTorch and Demucs in your user
 folder (about 3.9 GB with an NVIDIA graphics card, about 1 GB on the processor only; the page shows the size first).
@@ -265,7 +269,7 @@ The Remix Studio tests use a fake Python worker, so no Python is needed.
 ```
 server/            Node HTTP + WebSocket server (no framework): REST API, library scan and tags, pairing/auth,
                    YouTube search, AI planner (local model / Claude), MCP server for the Claude app, phone hub;
-                   server/remix/ = Remix Studio (Python runtime setup, worker.py, job queue, stem cache, remixes)
+                   server/remix/ = Remix Studio (Python runtime setup, worker.py, job queue, stem cache, remixes, worker_thread analysis)
 web/               Desktop app (the "host"): index.html, app.js (bootstrap), controller.js (every command), ui/ views,
                    analysis-worker.js
 src/remix/         Remix Studio recipes (pure): presets, recipe ids, render plans, the remix's beat grid
@@ -273,7 +277,7 @@ src/ai/            Journey-plan schema and the local AI client (Ollama, LM Studi
 src/engine/        The DJ brain (pure JS, Node-testable): moods, journeys, track selection, transitions, FX automation,
                    the DJSession
 src/audio/         Web Audio engine (two decks, EQ, effects, limiter, safety) and its pure helpers (profiles, curves)
-src/analysis/      Offline signal analysis: tempo, key, energy, loudness, structure
+src/analysis/      Offline signal analysis: tempo, meter, key, energy, loudness, structure, section labels, vocal regions
 src/providers/     Catalogs (discovery) and performers (playback) for local files, YouTube and YouTube capture
                    (captureBridge/capturePerformer/captureCatalog), API client, analyzer
 mobile/            Android remote (Expo / React Native)

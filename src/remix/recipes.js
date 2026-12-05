@@ -160,7 +160,8 @@ export function planDuration(plan, sourceDuration) {
 
 /**
  * The analysis of a stem edit, inherited from the source's (no new analysis: the audio is sample-aligned). For the
- * extended intro every time moves later by `plan.shift` and the new intro becomes a low-energy section.
+ * extended intro every time moves later by `plan.shift` and the new intro becomes a low-energy section (labelled
+ * "intro"). Vocal regions move with the original, and are empty when the edit leaves the vocals out.
  * `duration`: the rendered file's length (s). → analysis (same shape as analyzeTrack output) or null.
  */
 export function editAnalysis(source, plan, { duration } = {}) {
@@ -168,10 +169,18 @@ export function editAnalysis(source, plan, { duration } = {}) {
   const out = JSON.parse(JSON.stringify(source));
   const total = isNum(duration) && duration > 0 ? duration : planDuration(plan, source.duration);
   out.duration = r6(total);
+  // Vocal regions (analysis v2) describe the vocal stem: an edit without vocals has none.
+  if (Array.isArray(out.vocalRegions) && Array.isArray(plan?.stems) && !plan.stems.includes('vocals')) out.vocalRegions = [];
   const shift = isNum(plan?.shift) ? plan.shift : 0;
   if (shift <= 0) return out;
   const clamp = (v) => Math.max(0, Math.min(total, v));
   const move = (v) => (isNum(v) ? r6(clamp(v + shift)) : v);
+  const moveSpan = (x) => ({ ...x, start: move(x.start), end: move(x.end) });
+  if (Array.isArray(out.vocalRegions)) out.vocalRegions = out.vocalRegions.map(moveSpan).filter((x) => x.end > x.start);
+  if (Array.isArray(out.sectionLabels)) {
+    out.sectionLabels = [{ start: 0, end: r6(shift), label: 'intro', confidence: 0.9 }, ...out.sectionLabels.map(moveSpan)]
+      .filter((x) => x.end > x.start).slice(0, 512);
+  }
   out.beatOffset = isNum(plan.beatOffset) ? plan.beatOffset : 0;
   const s = out.structure;
   if (isObj(s)) {
