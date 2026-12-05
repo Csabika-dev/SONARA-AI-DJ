@@ -44,7 +44,7 @@ export const RECOMMENDED_MODELS = Object.freeze([
 ]);
 export const RECOMMENDED_MODEL = RECOMMENDED_MODELS[0];
 
-export const START_WAIT_MS = 20_000;
+export const START_WAIT_MS = 90_000; // a cold first start (new install, antivirus scan, slow disk) can take over a minute
 export const START_POLL_MS = 500;
 export const PULL_STALL_MS = 90_000; // no byte from Ollama for this long: the download is reported as stalled
 const PROBE_TIMEOUT_MS = 1500;

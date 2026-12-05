@@ -297,7 +297,7 @@ Every action is one explicit button click; opening Settings or pressing Refresh 
 | Ollama state | The box shows |
 |---|---|
 | not installed (no binary found, nothing answers) | a link to https://ollama.com/download and three steps: install, press Refresh / Start Ollama, Download recommended model |
-| installed, not running | **Start Ollama**: the server spawns the installed binary as `ollama serve` (detached, no window, `OLLAMA_HOST` set to the loopback host:port of the configured Ollama URL, so it never listens on the network) and waits up to 20 s for `/api/tags` to answer |
+| installed, not running | **Start Ollama**: the server spawns the installed binary as `ollama serve` (detached, no window, `OLLAMA_HOST` set to the loopback host:port of the configured Ollama URL, so it never listens on the network) and waits up to 90 s for `/api/tags` to answer (a cold first start on a laptop took over 20 s) |
 | running, no usable chat model | **Download recommended model (qwen2.5:3b, 1.9 GB)**: `POST /api/pull { model, stream: true }`; the server folds the NDJSON progress lines into one percentage that the page polls (live bar, percent, MB of GB, **Cancel download**, errors). No data for 90 s → "stalled" error. Ollama keeps partial downloads, so Download again resumes |
 | running with a model | hidden |
 | something else answers on the port (403, wrong reply) | hidden (the backend line explains it) |
