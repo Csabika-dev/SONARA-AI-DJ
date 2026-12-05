@@ -721,7 +721,7 @@ def best_lag(tail, y, y0, lag_max):
     return int(lo + int(np.argmax(score)))
 
 
-def stretch_locked(x, sr, factor, grid0=0.0, piece_s=2.0, on_piece=None):
+def stretch_locked(x, sr, factor, grid0=0.0, piece_s=2.0, on_piece=None, semitones=0.0):
     """Time-stretches x [channels, samples] by `factor` (pitch kept) so that source sample s lands at s / factor
     within a few ms over the WHOLE stem. One Rubber Band pass over a long stem drifts (about 100 ms after two
     minutes at ±5 %); here every piece of `piece_s` source seconds (cut on the source grid: grid0 + k × piece_s) is
@@ -750,7 +750,7 @@ def stretch_locked(x, sr, factor, grid0=0.0, piece_s=2.0, on_piece=None):
     for i in range(pieces):
         s0, s1 = cuts[i], cuts[i + 1]
         b, e = max(0, s0 - pre), min(n, s1 + post)
-        y = np.asarray(P.time_stretch(x[:, b:e], sr, stretch_factor=factor, pitch_shift_in_semitones=0.0), dtype="float32")
+        y = np.asarray(P.time_stretch(x[:, b:e], sr, stretch_factor=factor, pitch_shift_in_semitones=float(semitones)), dtype="float32")
         if y.ndim == 1:
             y = y[None]
         scale = y.shape[-1] / float(e - b)  # the piece's own length ratio: rounding spread over the piece
@@ -783,14 +783,46 @@ def stretch_locked(x, sr, factor, grid0=0.0, piece_s=2.0, on_piece=None):
     return out
 
 
-def render_graph(plan, stems_dir, req_id):
-    """Executes a 'vocal-remix' plan. → (out [2, n] float32, sample rate, info dict)."""
+CLIP_CONTEXT_S = 0.5  # source audio stretched around a mashup vocal clip and dropped (Rubber Band's start-up)
+
+
+def stretch_clip(src, sr, a, b, rate, semitones, grid0, bar):
+    """One mashup vocal clip: source samples [a, b) of src [channels, n], time-stretched by `rate` (key kept) and
+    pitch-shifted by `semitones`, ON ITS OWN in pieces of whole source bars (about 2 s) cut on the clip's own
+    downbeat grid (grid0, seconds), so its downbeat lands on the bed's within a few ms however long the clip is.
+    → [channels, round((b - a) / rate)] float32."""
+    if not hasattr(pb(), "time_stretch"):
+        raise WorkerError("stretch", "Changing the tempo needs a newer remix engine: set up the remix engine again")
+    ctx = int(round(CLIP_CONTEXT_S * sr))
+    w0, w1 = max(0, a - ctx), min(src.shape[-1], b + ctx)
+    piece_s = bar * max(1, round(2.0 / bar)) if bar > 0 else 2.0
+    y = stretch_locked(src[:, w0:w1], sr, rate, grid0=max(0.0, grid0 - w0 / float(sr)), piece_s=piece_s, semitones=semitones)
+    o0 = int(round((a - w0) / rate))
+    k = int(round((b - a) / rate))
+    return y[:, o0:o0 + k]
+
+
+def render_graph(plan, stems_dir, req_id, vocal_dir=None):
+    """Executes a 'vocal-remix' or 'mashup' plan. A mashup's vocals come from `vocal_dir` (the other track's stems)
+    and every vocal clip is stretched on its own (stretch_clip). → (out [2, n] float32, sample rate, info dict)."""
     import numpy as np
     duration = float(plan.get("duration") or 0)
     if not (0 < duration <= MAX_RENDER_SECONDS):
         raise WorkerError("bad-request", "The render plan is too long")
     names = [s for s in (plan.get("stems") or []) if s in STEMS]
-    stems, sr = load_stems(stems_dir, names, req_id) if names else ({}, 44100)
+    if plan.get("kind") == "mashup":
+        if not vocal_dir:
+            raise WorkerError("bad-request", "A mashup needs the vocal track's stems")
+        bed = [s for s in names if s != "vocals"]
+        stems, sr = load_stems(stems_dir, bed, req_id) if bed else ({}, 44100)
+        if "vocals" in names:
+            vs, vsr = load_stems(vocal_dir, ["vocals"], req_id)
+            if bed and vsr != sr:
+                raise WorkerError("io", "The stems have different sample rates")
+            stems.update(vs)
+            sr = vsr if not bed else sr
+    else:
+        stems, sr = load_stems(stems_dir, names, req_id) if names else ({}, 44100)
     mix = plan.get("mix") or {}
     stretch = float(plan.get("stretch") or 1.0)
     if not (0.5 <= stretch <= 2.0):
@@ -828,8 +860,21 @@ def render_graph(plan, stems_dir, req_id):
             raise WorkerError("bad-request", "The render plan uses a missing stem")
         if src.shape[0] == 1:
             src = np.repeat(src, 2, axis=0)
-        a = max(0, int(round(float(c.get("from") or 0) / stretch * sr)))
-        b = src.shape[-1] if c.get("to") is None else min(src.shape[-1], int(round(float(c["to"]) / stretch * sr)))
+        c_rate = float(c.get("rate") or 1.0)
+        c_semi = float(c.get("semitones") or 0.0)
+        if not (0.5 <= c_rate <= 2.0) or abs(c_semi) > 12:
+            raise WorkerError("bad-request", "The render plan's clip stretch is out of range")
+        if abs(c_rate - 1.0) > 1e-4 or abs(c_semi) > 1e-4:
+            # a mashup vocal clip: stretched and shifted on its own (the global stretch is 1 for a mashup)
+            a0 = max(0, int(round(float(c.get("from") or 0) * sr)))
+            b0 = src.shape[-1] if c.get("to") is None else min(src.shape[-1], int(round(float(c["to"]) * sr)))
+            if b0 <= a0:
+                continue
+            src = stretch_clip(src[:2], sr, a0, b0, c_rate, c_semi, float(c.get("grid0") or 0), float(c.get("bar") or 0))
+            a, b = 0, src.shape[-1]
+        else:
+            a = max(0, int(round(float(c.get("from") or 0) / stretch * sr)))
+            b = src.shape[-1] if c.get("to") is None else min(src.shape[-1], int(round(float(c["to"]) / stretch * sr)))
         at = int(round(float(c.get("at") or 0) * sr))
         if at < 0:
             a -= at
@@ -1033,6 +1078,8 @@ def cmd_render(req_id, args):
         raise WorkerError("bad-request", "render needs plan, stemsDir and output")
     if plan.get("kind") == "vocal-remix":
         return render_vocal_remix(req_id, plan, stems_dir, output)
+    if plan.get("kind") == "mashup":
+        return render_vocal_remix(req_id, plan, stems_dir, output, vocal_dir=args.get("vocalStemsDir"))
     if plan.get("kind") != "stem-edit":
         raise WorkerError("bad-request", "Unknown render plan kind")
     master = plan.get("master") or {}
@@ -1065,9 +1112,9 @@ def cmd_render(req_id, args):
             "loudnessDb": round(loudness_db(out, sr), 2), "referenceLoudnessDb": round(ref_db, 2)}
 
 
-def render_vocal_remix(req_id, plan, stems_dir, output):
+def render_vocal_remix(req_id, plan, stems_dir, output, vocal_dir=None):
     import numpy as np
-    out, sr, info = render_graph(plan, stems_dir, req_id)
+    out, sr, info = render_graph(plan, stems_dir, req_id, vocal_dir=vocal_dir)
     peak = float(np.abs(out).max()) if out.size else 0.0
     write_flac(output, out, sr, "PCM_16")
     progress(req_id, "render", 1.0)

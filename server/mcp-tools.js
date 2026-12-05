@@ -10,7 +10,9 @@ export const FX_NAMES = ['reverb', 'delay', 'width', 'compressor', 'loudness', '
 export const TOOL_NAMES = [
   'get_status', 'list_moods', 'search_library', 'search_youtube', 'start_set', 'stop_set', 'pause', 'resume',
   'skip_track', 'set_vibe', 'plan_journey', 'queue_tracks', 'set_intensity', 'set_volume', 'set_sound',
+  'set_auto_remix', 'play_remix',
 ];
+export const REMIX_AUTO_LEVELS = ['off', 'suggest', 'auto'];
 export const GUIDE_URI = 'sonara://guide/journey-planning';
 
 /** A failure with a plain sentence for the person using the Claude app. */
@@ -88,6 +90,14 @@ export function toStatus({ server, host, state }) {
       eq: isObj(s.eq) ? s.eq : null, bassBoost: isObj(s.bassBoost) ? s.bassBoost : null, fx: isObj(s.fx) ? s.fx : null,
     },
     profiles: (Array.isArray(s.profiles) ? s.profiles : []).filter(isObj).map((p) => ({ id: str(p.id), name: str(p.name) })),
+    remix: isObj(s.remix) ? {
+      auto: REMIX_AUTO_LEVELS.includes(s.remix.auto) ? s.remix.auto : 'off',
+      pending: (Array.isArray(s.remix.pending) ? s.remix.pending : []).filter(isObj).map((p) => ({
+        trackId: p.trackId ?? null, action: str(p.action), status: str(p.status), percent: num(p.percent),
+      })),
+      ready: (Array.isArray(s.remix.ready) ? s.remix.ready : []).filter((x) => typeof x === 'string'),
+      prepared: (Array.isArray(s.remix.prepared) ? s.remix.prepared : []).filter((x) => typeof x === 'string'),
+    } : null,
   };
 }
 
@@ -340,6 +350,26 @@ export function createTools(link) {
           applied.push(label);
         }
         return { applied };
+      },
+    },
+    {
+      name: 'set_auto_remix',
+      title: 'Automatic remixes',
+      description: 'How far SONARA goes on its own with remixes: off (never), suggest (lists fitting remixes, makes and plays nothing; the default) or auto (makes remixes of upcoming tracks on a GPU and may play a ready remix or mashup instead of the original). Saved on the host. The current level is get_status remix.auto.',
+      inputSchema: { level: z.enum(REMIX_AUTO_LEVELS).describe('off, suggest or auto') },
+      async handler({ level }) {
+        const ack = await run('remix.setAuto', { auto: level });
+        return ack.result || { auto: level };
+      },
+    },
+    {
+      name: 'play_remix',
+      title: 'Play a remix',
+      description: 'Play a ready remix or mashup next (after the current track). id is a remix asset id (rx-…) from get_status remix.ready or search_library. Needs a running set.',
+      inputSchema: { id: z.string().min(1).max(128).describe('Remix asset id (rx-…)') },
+      async handler({ id }) {
+        const ack = await run('remix.enqueue', { id });
+        return ack.result || { ok: true };
       },
     },
   ];

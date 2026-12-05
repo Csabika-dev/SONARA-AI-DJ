@@ -77,9 +77,15 @@ export class DJSession {
   #endedActiveMs = null; // active session ms when the set stopped (getSetlist's elapsed after a stop)
   #setLogBaseMs = null;  // active session ms when the first track started: getSetlist's times count from it (00:00)
 
-  constructor({ catalog, performer, planner = null, clock = { now: () => Date.now() }, storage = null, rng = Math.random, log = null, durationMin = 60, taste = null } = {}) {
+  /**
+   * `remix`: optional remix director (src/engine/remixDirector.js): { tick(snapshot, {force}), substitute(track, {played,
+   * target}) -> ready asset | null (synchronous), notePlayed(track), reset(), getState() }. Every call is guarded: a
+   * broken director never stops the music, and a deck load never waits on a render.
+   */
+  constructor({ catalog, performer, planner = null, clock = { now: () => Date.now() }, storage = null, rng = Math.random, log = null, durationMin = 60, taste = null, remix = null } = {}) {
     if (!catalog || !performer) throw new Error('DJSession needs a catalog and a performer');
     this.catalog = catalog;
+    this.remix = remix;
     this.taste = taste; // taste model (src/engine/taste.js) or null; see setTaste()
     this.performer = performer;
     this.planner = planner;
@@ -160,6 +166,7 @@ export class DJSession {
 
   async #boot(gen, { moodId, text, intensity, durationMin, spec }) {
     this.#resetRuntime();
+    this.#remixCall('reset');
     this.running = true;
     this.#setMood(moodId, text);
     if (intensity !== undefined) this.intensity = clamp01(Number(intensity) || 0);
@@ -522,6 +529,7 @@ export class DJSession {
       if (!this.#next && !this.#transitioning && !this.#discovery.hold && !setupHold) this.#guard(this.#planNext(gen));
       if (this.#next && !this.#transitioning && pos >= this.#next.plan.outStart) this.#guard(this.#runTransition(gen));
       this.#maybeDropBuild(pos);
+      this.#remixTick(false);
       if (this.clock.now() - this.#lastEmit >= STATE_INTERVAL_MS) this.#emit();
     } catch (e) {
       this.#log('error', `tick: ${errText(e)}`);
@@ -572,7 +580,67 @@ export class DJSession {
       queue: this.#queue.map((t) => ({ title: t.title, artist: t.artist })),
       // Taste: the playing track's id and explicit rating (true = liked, false = disliked, null = none).
       current: cur ? { trackId: cur.track.id == null ? null : String(cur.track.id), liked: this.#likedOf(cur.track) } : null,
+      // Remix Studio phase 5: { auto, pending, ready, suggestions } from the remix director (null without one).
+      remix: this.#remixState(),
     };
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Remix director hooks (all guarded: a failing director never touches playback)
+
+  #remixCall(name, ...args) {
+    const fn = this.remix?.[name];
+    if (typeof fn !== 'function') return undefined;
+    try {
+      const out = fn.apply(this.remix, args);
+      if (out && typeof out.catch === 'function') out.catch((e) => this.#log('warn', `Remix ${name}: ${errText(e)}`));
+      return out;
+    } catch (e) {
+      this.#log('warn', `Remix ${name}: ${errText(e)}`);
+      return undefined;
+    }
+  }
+
+  #remixState() {
+    const st = this.#remixCall('getState');
+    return st && typeof st === 'object' ? st : null;
+  }
+
+  #remixTick(force) {
+    if (!this.remix || !this.running) return;
+    this.#remixCall('tick', () => this.#remixSnapshot(), { force });
+  }
+
+  /** What plays after the prepared next track, for the director's lookahead (planLookahead's session input). */
+  #remixSnapshot() {
+    const cur = this.#current;
+    if (!cur || !this.journey) return null;
+    const pos = this.#position(cur.deck, cur.lastPos);
+    let remainingSec = Math.max(0, this.#duration(cur) - pos);
+    const skip = new Set([cur.track.id]);
+    const upcoming = [];
+    if (this.#next) {
+      const nd = this.#next.track.duration > 0 ? this.#next.track.duration : 240;
+      remainingSec += Math.max(30, nd - 20); // the next track is already on its deck: prepare the ones after it
+      skip.add(this.#next.track.id);
+      upcoming.push(...this.#next.follow);
+    }
+    upcoming.push(...this.#queue);
+    const queue = [];
+    for (const t of upcoming) if (t && !skip.has(t.id)) { skip.add(t.id); queue.push(t); }
+    return {
+      queue, remainingSec, journey: this.journey, elapsedMin: this.#journeyElapsedMin(), intensity: this.intensity,
+      played: [cur.track, ...this.#history],
+    };
+  }
+
+  /** A READY remix asset to play instead of `track` (never waits), or null. */
+  #remixFor(track, target) {
+    if (!this.remix) return null;
+    const played = [this.#current?.track, ...this.#history].filter(Boolean);
+    const alt = this.#remixCall('substitute', track, { played, target });
+    if (!alt || alt.id == null || this.#unplayable.has(alt.id) || this.#playedIds.has(alt.id)) return null;
+    return alt;
   }
 
   #likedOf(track) {
@@ -828,6 +896,26 @@ export class DJSession {
       });
       if (!pick) return null;
 
+      // A ready remix of the pick plays instead of it; any problem with it falls back to the original right away.
+      const alt = this.#remixFor(pick.track, target);
+      if (alt) {
+        try {
+          const remixed = { ...alt, ...(await this.catalog.prepare(alt)) };
+          if (!valid()) return null;
+          const plan = makePlan(remixed);
+          await this.performer.load(deck, remixed, { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? 1 });
+          if (!valid()) return null;
+          this.#setupError = null;
+          this.#log('info', `Remix instead of the original: ${remixed.title || remixed.id}`);
+          return { track: remixed, plan, follow: pick.plan.slice(1) };
+        } catch (e) {
+          if (!valid()) return null;
+          if (this.#notTheTrack(e)) return null;
+          this.#unplayable.add(alt.id);
+          this.#log('warn', `Remix "${alt.title || alt.id}" could not be used, the original plays: ${errText(e)}`);
+        }
+      }
+
       let track;
       try {
         track = { ...pick.track, ...(await this.catalog.prepare(pick.track)) };
@@ -952,6 +1040,14 @@ export class DJSession {
     this.#history.push(track);
     if (this.#history.length > MEMORY_TRACKS) this.#history.splice(0, this.#history.length - MEMORY_TRACKS);
     this.#playedIds.add(track.id);
+    // A remix counts as its sources too: the original never follows its own remix (and vice versa via substitute).
+    if (track.remix && Array.isArray(track.remix.sources)) {
+      for (const src of track.remix.sources) {
+        const id = src && typeof src === 'object' ? src.trackId : src;
+        if (id != null) this.#playedIds.add(String(id));
+      }
+    }
+    this.#remixCall('notePlayed', track);
     this.tracksPlayed++;
     this.#saveMemory();
     this.#setStatus(`Playing ${[track.title, track.artist].filter(Boolean).join(' – ')}`);
@@ -997,6 +1093,7 @@ export class DJSession {
         }
         this.#next = { deck: other(cur.deck), track: got.track, plan: got.plan, follow: got.follow };
         this.#log('info', `Next: ${got.track.title || got.track.id} (${got.plan.style}: ${got.plan.reason})`);
+        this.#remixTick(true); // what plays after it changed: look ahead now
         this.#emit();
       } catch (e) {
         this.#log('error', `Planning the next track failed: ${errText(e)}`);

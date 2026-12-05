@@ -23,7 +23,7 @@ const DJSTATE_KEYS = ['running', 'paused', 'provider', 'capabilities', 'mood', '
   // Listening ahead (ARCHITECTURE §4 DJState.next; phones may ignore it).
   'next',
   // Taste learning (ARCHITECTURE §4 DJState.current: { trackId, liked } | null).
-  'current'];
+  'current', 'remix'];
 const sorted = (o) => Object.keys(o).sort();
 
 describe('DJState assembly', () => {

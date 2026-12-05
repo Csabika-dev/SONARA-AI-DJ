@@ -521,6 +521,8 @@ All inputs are zod shapes; numbers are validated by the controller too.
 | `set_intensity` | `{ value: 0..1 }` | `setIntensity` | `{ ok: true }` |
 | `set_volume` | `{ value: 0..1 }` | `setVolume` | `{ ok: true }` |
 | `set_sound` | `{ profile?: string, eq?: { bass?, mid?, treble? } (−12..12 dB), bassBoost?: { enabled?, amount? }, fx?: [{ name: FxName, enabled?, amount? }] }` | `setProfile` then `setEq` / `setBassBoost` / `setFx` in that order; stops at the first failure | `{ applied: string[] }` |
+| `set_auto_remix` | `{ level: 'off' \| 'suggest' \| 'auto' }` | `remix.setAuto` | `{ auto }` |
+| `play_remix` | `{ id: string }` (a ready remix asset, `rx-…`) | `remix.enqueue` | `{ queued, skipped }` |
 
 ```js
 Status = { connected: { server: boolean, host: boolean },

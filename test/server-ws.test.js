@@ -97,8 +97,8 @@ describe('WebSocket hub over a real server', () => {
     // The host sees ids namespaced per connection ("<seq>:<id>"), so two clients may use the same id.
     const cmdA = await host.next((m) => typeof m.id === 'string' && m.id.endsWith(':id-a'));
     const cmdB = await host.next((m) => typeof m.id === 'string' && m.id.endsWith(':id-b'));
-    assert.deepEqual(cmdA, { type: 'command', id: cmdA.id, cmd: 'setVolume', args: { value: 0.4 } });
-    assert.deepEqual(cmdB, { type: 'command', id: cmdB.id, cmd: 'pause', args: {} });
+    assert.deepEqual(cmdA, { type: 'command', id: cmdA.id, cmd: 'setVolume', args: { value: 0.4 }, from: 'remote' });
+    assert.deepEqual(cmdB, { type: 'command', id: cmdB.id, cmd: 'pause', args: {}, from: 'remote' });
     assert.notEqual(cmdA.id.split(':')[0], cmdB.id.split(':')[0]);
 
     host.send({ type: 'ack', id: cmdB.id, ok: false, error: 'Nothing playing' });

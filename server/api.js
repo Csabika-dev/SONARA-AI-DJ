@@ -8,7 +8,7 @@ import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, mergeStoredA
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import { MAX_TASTE_BYTES } from './taste.js';
 import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
-import { MAX_STEM_CACHE_GB, MIN_STEM_CACHE_GB } from './remix/index.js';
+import { MAX_STEM_CACHE_GB, MIN_STEM_CACHE_GB, REMIX_AUTO_LEVELS } from './remix/index.js';
 import { JOB_ID_RE } from './remix/jobs.js';
 import {
   HttpError, bearerToken, clientIp, isLocalRequest, readJson, sendJson,
@@ -492,8 +492,40 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     const r = requireRemix(req, url);
     const body = await readJson(req, 4 * 1024);
     const result = await r.jobs.submit(body);
-    if (!result.ok) throw new HttpError(result.status, result.error);
+    if (!result.ok) {
+      // refusals carry their code (e.g. a mashup's scorer code) so the page can explain them
+      if (result.status === 409 && result.code) return sendJson(res, 409, { error: result.error, code: result.code });
+      throw new HttpError(result.status, result.error);
+    }
     sendJson(res, 202, { job: result.job });
+  }
+
+  /** ?name=<track id> (optional): a short id-shaped string, else 400. */
+  function queryId(url, name) {
+    const v = url.searchParams.get(name);
+    if (v === null || v === '') return null;
+    if (!TRACK_ID_RE.test(v)) throw new HttpError(404, 'Unknown track');
+    return v;
+  }
+
+  function remixMashupCandidates(req, res, url) {
+    const r = requireRemix(req, url);
+    const raw = url.searchParams.get('limit');
+    const limit = raw === null || raw === '' ? 10 : Number(raw);
+    if (!Number.isInteger(limit) || limit < 1) throw new HttpError(400, 'limit must be a whole number from 1');
+    const result = r.mashups.candidates({ vocal: queryId(url, 'vocal'), inst: queryId(url, 'inst'), limit });
+    if (!result.ok) throw new HttpError(result.status, result.error);
+    sendJson(res, 200, { candidates: result.candidates });
+  }
+
+  function remixMashupScore(req, res, url) {
+    const r = requireRemix(req, url);
+    const vocal = queryId(url, 'vocal');
+    const inst = queryId(url, 'inst');
+    if (!vocal || !inst) throw new HttpError(400, 'vocal and inst are required');
+    const result = r.mashups.score(vocal, inst);
+    if (!result.ok) throw new HttpError(result.status, result.error);
+    sendJson(res, 200, result.result);
   }
 
   function remixJobs(req, res, url) {
@@ -551,22 +583,27 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
 
   function remixSettingsGet(req, res, url) {
     const r = requireRemix(req, url);
-    const { enabled, stemCacheGB } = r.config;
-    sendJson(res, 200, { settings: { enabled, stemCacheGB } });
+    const { enabled, stemCacheGB, auto } = r.config;
+    sendJson(res, 200, { settings: { enabled, stemCacheGB, auto } });
   }
 
+  /** A partial update: { stemCacheGB?, auto? } (at least one). */
   async function remixSettingsSet(req, res, url) {
     const r = requireRemix(req, url);
     const body = await readJson(req, 1024);
-    const gb = body.stemCacheGB;
-    if (typeof gb !== 'number' || !Number.isFinite(gb) || gb < MIN_STEM_CACHE_GB || gb > MAX_STEM_CACHE_GB) {
+    const gb = body?.stemCacheGB;
+    const auto = body?.auto;
+    if (gb === undefined && auto === undefined) throw new HttpError(400, 'Nothing to change: send stemCacheGB or auto');
+    if (gb !== undefined && (typeof gb !== 'number' || !Number.isFinite(gb) || gb < MIN_STEM_CACHE_GB || gb > MAX_STEM_CACHE_GB)) {
       throw new HttpError(400, `stemCacheGB must be a number from ${MIN_STEM_CACHE_GB} to ${MAX_STEM_CACHE_GB}`);
     }
-    r.setStemCacheGB(gb);
-    const { enabled, stemCacheGB, runtimeDir } = r.config;
-    await saveConfig({ remix: { enabled, stemCacheGB, ...(runtimeDir ? { runtimeDir } : {}) } });
-    r.stems.prune().catch((err) => log('warn', `Stem cache cleanup failed: ${err.message}`));
-    sendJson(res, 200, { settings: { enabled, stemCacheGB } });
+    if (auto !== undefined && !REMIX_AUTO_LEVELS.includes(auto)) throw new HttpError(400, `auto must be one of ${REMIX_AUTO_LEVELS.join(', ')}`);
+    if (gb !== undefined) r.setStemCacheGB(gb);
+    if (auto !== undefined) r.setAuto(auto);
+    await saveConfig({ remix: r.savedConfig() });
+    if (gb !== undefined) r.stems.prune().catch((err) => log('warn', `Stem cache cleanup failed: ${err.message}`));
+    const { enabled, stemCacheGB, auto: level } = r.config;
+    sendJson(res, 200, { settings: { enabled, stemCacheGB, auto: level } });
   }
 
   // ---- routing ----
@@ -608,6 +645,8 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['POST', /^\/api\/remix\/jobs\/([^/]+)\/run-now$/, remixJobRunNow],
     ['GET', /^\/api\/remix\/assets$/, remixAssets],
     ['DELETE', /^\/api\/remix\/assets\/([^/]+)$/, remixAssetDelete],
+    ['GET', /^\/api\/remix\/mashup\/candidates$/, remixMashupCandidates],
+    ['GET', /^\/api\/remix\/mashup\/score$/, remixMashupScore],
     ['GET', /^\/api\/remix\/settings$/, remixSettingsGet],
     ['POST', /^\/api\/remix\/settings$/, remixSettingsSet],
   ];

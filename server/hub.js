@@ -165,7 +165,8 @@ export function createHub({ now = Date.now, log = () => {} } = {}) {
     prunePending();
     const hostId = `${clientSeq.get(conn)}:${id}`;
     pending.set(hostId, { client: conn, id, at: now() });
-    send(host, { type: 'command', id: hostId, cmd, args });
+    // The sender's role goes along: the host page keeps some commands (remix renders, the auto level) from guest phones.
+    send(host, { type: 'command', id: hostId, cmd, args, from: agents.has(conn) ? 'agent' : 'remote' });
   }
 
   function onClientClose(conn, set) {

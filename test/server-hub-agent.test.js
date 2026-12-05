@@ -59,7 +59,7 @@ describe('hub: agent role', () => {
     hub.attach(phone, 'remote');
     agent.receive({ type: 'command', id: 'a1', cmd: 'setJourney', args: { spec: { label: 'x' } } });
     const cmd = host.last('command');
-    assert.deepEqual(cmd, { type: 'command', id: cmd.id, cmd: 'setJourney', args: { spec: { label: 'x' } } });
+    assert.deepEqual(cmd, { type: 'command', id: cmd.id, cmd: 'setJourney', args: { spec: { label: 'x' } }, from: 'agent' });
     assert.match(cmd.id, /^[0-9a-z]+:a1$/);
     host.receive({ type: 'ack', id: cmd.id, ok: true, result: { label: 'x', segments: 2, started: true } });
     assert.deepEqual(agent.last('ack'), { type: 'ack', id: 'a1', ok: true, result: { label: 'x', segments: 2, started: true } });

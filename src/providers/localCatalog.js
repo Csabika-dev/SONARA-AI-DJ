@@ -109,6 +109,13 @@ export function createLocalCatalog({ api, analyzer, now = Date.now, rng = Math.r
     prepare,
     invalidate,
     library: async () => [...(await library()).values()],
+    /**
+     * Ready Remix Studio assets (Track-shaped, `remix.status === 'ready'`) for the remix director. They stay out of
+     * discover(): the director decides when one plays instead of its original.
+     */
+    async remixes() {
+      return [...(await library()).values()].filter((t) => t.remix && t.remix.status === 'ready' && !t.unplayable);
+    },
     /** Library tracks for specific ids (DJSession.enqueue); unknown ids are left out. */
     async lookup(refs) {
       const tracks = await library();

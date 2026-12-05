@@ -3,7 +3,10 @@
 // beat, effects, energy and length, and per-step bypass switches for the mix chain under Advanced), follow the job,
 // preview the result on the page's own <audio> element (never decks A/B; off while a set plays) and add it to the
 // running set. The server owns jobs and the setup; this view only starts, follows and cancels them, and re-attaches
-// after a reload.
+// after a reload. Mashup mode pairs the vocals of one track with the music of another (ranked suggestions with a
+// compatibility meter and plain-language reasons, or a manual pair scored live); Automatic mode sets remix.auto and lists
+// what the set prepared (DJ state `remix`). Finished remixes get an Original / Remix A/B toggle and, when they have
+// arrangement data, a coloured arrangement strip.
 
 import { h, setFlag, setText, toast } from './dom.js';
 import { L, Lx, t } from '../i18n/index.js';
@@ -11,6 +14,8 @@ import {
   DEFAULT_REBALANCE, DRUM_MODES, GAIN_MAX_DB, GAIN_MIN_DB, INTRO_BARS, LENGTH_IDS, MIX_BLOCKS, QUALITIES, REMIX_MODES, STEMS,
   STEM_EDIT_PRESETS, VOCAL_LEVEL_DB, VOCAL_REMIX_DEFAULTS, anyActive, buildRemixRequest, buildVocalRemixRequest, filterSources,
   gainLabel, jobView, percentLabel, remixLabel, remixSources, runtimeView, serverError, styleChoices, tempoHint,
+  AUTO_LEVELS, DEFAULT_AUTO, arrangementBlocks, assetDetails, autoLevelOf, autoRows, buildMashupRequest, engineDeviceLine,
+  formatSize, mashupView, originalOf, sideLabel,
 } from '../remixStudio.js';
 
 export const REMIX_POLL_MS = 1000;
@@ -19,7 +24,9 @@ const MAX_OPTIONS = 400;
 /**
  * createRemixView({ controller, services, pollMs }) → { el, update(state), attach(), stop() }
  * services: runtime(), setup(), cancelSetup(), jobs(), create(body), cancelJob(id), runNow(id), assets(),
- *           deleteAsset(id), library(), trackUrl(id), addToSet(id) → Promise<ack>, onReady()
+ *           deleteAsset(id), library(), trackUrl(id), addToSet(id) → Promise<ack>, onReady(),
+ *           mashupCandidates({ vocal, inst, limit }), mashupScore(vocal, inst), createMashup(body), getSettings(), saveSettings(patch)
+ *           (the last five are optional: without them the Mashup / Automatic modes say they are unavailable)
  */
 export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }) {
   let runtime = null;
@@ -38,6 +45,12 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const bypass = Object.fromEntries(MIX_BLOCKS.map((b) => [b, true])); // block → on
   let styleKey = ''; // the source + language the style options were built for
   let previewId = null;
+  let previewSide = 'remix'; // the A/B toggle: 'remix' | 'original'
+  const mashup = { vocalLevel: 0, effects: 0.3 };
+  let autoLevel = DEFAULT_AUTO;
+  let settingsLoaded = false;
+  let usageBytes = null;
+  let scoreToken = 0;
   const knownDone = new Set();
   let primed = false; // the first poll only learns which jobs were already done
 
@@ -50,13 +63,14 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const engineResult = h('p.free-ai-result', { role: 'status', 'aria-live': 'polite' });
   const engineNotice = h('p.hint.remix-notice');
   const cpuNote = h('p.hint', { hidden: true }, L('remix.engine.cpuNote'));
+  const engineDevice = h('p.remix-device', { hidden: true });
   const engineCard = h('section.card.remix-engine', { 'aria-labelledby': 'remix-engine-title' },
     h('h2#remix-engine-title.eyebrow', {}, L('remix.engine')),
     h('p.hint.remix-intro', {}, L('remix.engine.about')),
     engineNotice,
     h('p.hint.remix-notice', {}, L('remix.engine.license'), ' ', h('a', { href: 'https://github.com/adefossez/demucs', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/adefossez/demucs')),
     h('div.button-row', {}, engineBtn, engineCancel),
-    engineProgress, engineStage, engineResult, cpuNote);
+    engineProgress, engineStage, engineResult, engineDevice, cpuNote);
 
   // ---- create form
   const search = h('input.text-input', { type: 'search', id: 'remix-search', placeholder: L('remix.search'), 'aria-label': L('remix.search'), oninput: () => fillSources() });
@@ -84,7 +98,12 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const createBtn = h('button.btn-start.remix-create', { type: 'button', onclick: () => create() }, L('remix.createButton'));
   const createHint = h('p.hint', { role: 'status' });
   const modeButtons = Object.fromEntries(REMIX_MODES.map((id) => [id,
-    h('button.seg', { type: 'button', role: 'radio', onclick: () => { mode = id; renderForm(); } }, L(`remix.mode.${id}`))]));
+    h('button.seg', { type: 'button', role: 'radio', onclick: () => setMode(id) }, L(`remix.mode.${id}`))]));
+  function setMode(id) {
+    mode = id;
+    if (id === 'auto' && !settingsLoaded) loadSettings();
+    renderForm();
+  }
   const modeHint = h('p.hint');
   const editBox = h('div.remix-edit', {},
     h('div.field', {}, h('span.label', {}, L('remix.preset')),
@@ -94,13 +113,13 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   // ---- vocal remix
   const styleSelect = h('select.select-input', { id: 'remix-style', onchange: () => { vocal.style = styleSelect.value; renderForm(); } });
   const styleHint = h('p.hint');
-  const slider = (id, label, { min, max, step, key, format }) => {
+  const slider = (id, label, { min, max, step, key, format, target = vocal }) => {
     const out = h('output.value', { for: id });
     const input = h('input.slider', {
-      id, type: 'range', min, max, step, value: vocal[key],
-      oninput: () => { vocal[key] = +input.value; setText(out, format(vocal[key])); },
+      id, type: 'range', min, max, step, value: target[key],
+      oninput: () => { target[key] = +input.value; setText(out, format(target[key])); },
     });
-    setText(out, format(vocal[key]));
+    setText(out, format(target[key]));
     return h('div.field.remix-gain', {}, h('label', { for: id }, h('span', {}, L(label)), out), input);
   };
   const lengthButtons = Object.fromEntries(LENGTH_IDS.map((id) => [id,
@@ -128,14 +147,53 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
       h('div.field', {}, h('label', { for: 'remix-drums' }, L('remix.drums')), drumsSelect, h('p.hint', {}, L('remix.drumsHint'))),
       h('div.field', {}, h('span.label', {}, L('remix.mixBlocks')), h('div.remix-blocks', {}, ...blockSwitches))));
 
+  // ---- mashup: two pickers ('' = any track), live score for a manual pair, ranked suggestions
+  const picker = (id, labelKey, searchKey) => {
+    const q = h('input.text-input', { type: 'search', id: `${id}-search`, placeholder: L(searchKey), 'aria-label': L(searchKey), oninput: () => fillPicker(p) });
+    const sel = h('select.select-input', { id, onchange: () => { renderForm(); scoreManual(); } });
+    const p = { q, sel, field: h('div.field', {}, h('label', { for: id }, L(labelKey)), q, sel) };
+    return p;
+  };
+  const vocalPick = picker('remix-mashup-vocal', 'remix.mashup.vocal', 'remix.mashup.searchVocal');
+  const instPick = picker('remix-mashup-inst', 'remix.mashup.inst', 'remix.mashup.searchInst');
+  const scoreView = createPairView();
+  const scoreBox = h('div.remix-score', { hidden: true, role: 'status', 'aria-live': 'polite' }, scoreView.el);
+  const suggestBtn = h('button.btn-secondary', { type: 'button', onclick: () => suggest() }, L('remix.mashup.suggest'));
+  const suggestStatus = h('p.hint', { role: 'status', 'aria-live': 'polite' });
+  const pairList = h('ul.remix-pairs', { 'aria-label': L('remix.mashup.pairs') });
+  const mashupBox = h('div.remix-mashup', { hidden: true },
+    h('div.remix-pickers', {}, vocalPick.field, instPick.field),
+    scoreBox,
+    h('div.remix-gains', {},
+      slider('remix-mashup-level', 'remix.vocalLevel', { min: -12, max: 6, step: 0.5, key: 'vocalLevel', format: gainLabel, target: mashup }),
+      slider('remix-mashup-effects', 'remix.effects', { min: 0, max: 1, step: 0.05, key: 'effects', format: percentLabel, target: mashup })),
+    h('div.button-row.remix-suggest', {}, suggestBtn),
+    suggestStatus, pairList,
+    h('p.hint', {}, L('remix.mashup.honest')));
+
+  // ---- automatic mode: remix.auto level and what the set prepared
+  const autoButtons = Object.fromEntries(AUTO_LEVELS.map((id) => [id,
+    h('button.seg', { type: 'button', role: 'radio', onclick: () => saveAuto(id) }, L(`remix.auto.level.${id}`))]));
+  const autoHint = h('p.hint');
+  const autoStatus = h('p.hint', { role: 'status', 'aria-live': 'polite' });
+  const autoList = h('ul.deck-list.remix-auto-list');
+  const autoRowsCache = new Map();
+  const autoEmpty = h('p.hint', {}, L('remix.auto.empty'));
+  const autoBox = h('div.remix-auto', { hidden: true },
+    h('div.field', {}, h('span.label', {}, L('remix.auto.level')),
+      h('div.segmented', { role: 'radiogroup', 'aria-label': L('remix.auto.level') }, ...Object.values(autoButtons)), autoHint, autoStatus),
+    h('p.hint', {}, L('remix.auto.about')),
+    h('h3.eyebrow.remix-sub', {}, L('remix.auto.list')), autoList, autoEmpty);
+
+  const sourceField = h('div.field', {}, h('label', { for: 'remix-source' }, L('remix.source')), search, select, noSources);
+  const qualityField = h('div.field', {}, h('label', { for: 'remix-quality' }, L('remix.quality')), qualitySelect);
+
   const formCard = h('section.card.remix-form', { 'aria-labelledby': 'remix-form-title' },
     h('h2#remix-form-title.eyebrow', {}, L('remix.create')),
-    h('div.field', {}, h('label', { for: 'remix-source' }, L('remix.source')), search, select, noSources),
     h('div.field', {}, h('span.label', {}, L('remix.mode')),
-      h('div.segmented', { role: 'radiogroup', 'aria-label': L('remix.mode') }, ...Object.values(modeButtons)), modeHint),
-    editBox, vocalBox,
-    h('div.field', {}, h('label', { for: 'remix-quality' }, L('remix.quality')), qualitySelect),
-    createBtn, createHint);
+      h('div.segmented.segmented-wrap', { role: 'radiogroup', 'aria-label': L('remix.mode') }, ...Object.values(modeButtons)), modeHint),
+    sourceField, editBox, vocalBox, mashupBox, autoBox,
+    qualityField, createBtn, createHint);
 
   // ---- jobs and remixes
   // The lists are patched in place (keyed by id), never rebuilt: a focused button keeps its focus across polls.
@@ -148,10 +206,11 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   const jobsEmpty = h('p.hint', {}, L('remix.jobsEmpty'));
   const assetList = h('ul.deck-list.remix-assets');
   const assetsEmpty = h('p.hint', {}, L('remix.jobsEmpty'));
+  const usageLine = h('p.hint.remix-usage', { hidden: true });
   const audio = h('audio', { preload: 'none', hidden: true, onended: () => { previewId = null; renderAssets(); } });
   const listCard = h('section.card.remix-lists', { 'aria-labelledby': 'remix-jobs-title' },
     h('h2#remix-jobs-title.eyebrow', {}, L('remix.jobs')), jobList, jobsEmpty, jobAnnounce,
-    h('h2.eyebrow.remix-sub', {}, L('remix.library')), assetList, assetsEmpty, audio,
+    h('h2.eyebrow.remix-sub', {}, L('remix.library')), usageLine, assetList, assetsEmpty, audio,
     h('p.hint.remix-legal', {}, L('remix.legal')));
 
   const el = h('section.view.view-remix', { 'aria-labelledby': 'remix-title', hidden: true },
@@ -174,6 +233,48 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     setText(engineNotice, v.installed ? '' : v.notice);
     engineNotice.hidden = v.installed;
     cpuNote.hidden = !v.cpu;
+    const device = engineDeviceLine(runtime);
+    setText(engineDevice, device);
+    engineDevice.hidden = !device;
+  }
+
+  function fillPicker(p) {
+    const keep = p.sel.value;
+    const list = filterSources(sources.filter((x) => x.analysed), p.q.value).slice(0, MAX_OPTIONS);
+    p.sel.replaceChildren(h('option', { value: '' }, t('remix.mashup.any')), ...list.map((x) => h('option', { value: x.id }, x.label)));
+    p.sel.value = list.some((x) => x.id === keep) ? keep : '';
+  }
+
+  /** The meter + key + tempo + reasons block of one pair (a suggestion row or the manual score). */
+  function createPairView() {
+    const fill = h('div.remix-meter-fill');
+    const meter = h('div.remix-meter', { role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': L('remix.mashup.compatLabel') }, fill);
+    const label = h('span.remix-meter-label');
+    const key = h('span.remix-chip');
+    const tempo = h('span.remix-chip');
+    const refuse = h('p.remix-refuse', { hidden: true });
+    const reasons = h('ul.remix-reasons');
+    const el = h('div.remix-pairview', {}, h('div.remix-meter-row', {}, meter, label), h('div.remix-chips', {}, key, tempo), refuse, reasons);
+    let reasonKey = '';
+    function patch(c) {
+      const v = mashupView(c);
+      fill.style.transform = `scaleX(${v.percent / 100})`;
+      meter.setAttribute('aria-valuenow', String(v.percent));
+      meter.dataset.tone = !v.ok ? 'bad' : v.percent >= 75 ? 'good' : 'mid';
+      setText(label, v.meterLabel);
+      setText(key, v.key);
+      setText(tempo, v.tempo);
+      key.hidden = !v.ok;
+      tempo.hidden = !v.ok;
+      setText(refuse, v.refuse ? t('remix.mashup.refused', { reason: v.refuse }) : '');
+      refuse.hidden = !v.refuse;
+      const k = v.reasons.map((r) => `${r.tone}:${r.text}`).join('|');
+      if (k !== reasonKey) {
+        reasonKey = k;
+        reasons.replaceChildren(...v.reasons.map((r) => h('li', { dataset: { tone: r.tone } }, r.text)));
+      }
+    }
+    return { el, patch };
   }
 
   function fillSources() {
@@ -204,6 +305,15 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     setText(modeHint, t(`remix.modeHint.${mode}`));
     editBox.hidden = mode !== 'edit';
     vocalBox.hidden = mode !== 'vocal';
+    mashupBox.hidden = mode !== 'mashup';
+    autoBox.hidden = mode !== 'auto';
+    sourceField.hidden = mode === 'mashup' || mode === 'auto';
+    qualityField.hidden = mode === 'auto';
+    createBtn.hidden = mode === 'auto';
+    createHint.hidden = mode === 'auto';
+    setText(createBtn, mode === 'mashup' ? t('remix.mashup.createButton') : t('remix.createButton'));
+    if (mode === 'auto') { renderAuto(); return; }
+    if (mode === 'mashup') { renderMashupForm(); return; }
     for (const [id, btn] of Object.entries(presetButtons)) btn.setAttribute('aria-checked', String(id === preset));
     setText(presetHint, t(`remix.presetHint.${preset}`));
     gainBox.hidden = preset !== 'rebalance';
@@ -218,6 +328,148 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     else if (needsGrid && source && !source.analysed) hint = mode === 'vocal' ? t('remix.needsAnalysisVocal') : t('remix.needsAnalysis');
     setText(createHint, hint);
     createBtn.disabled = !runtime?.installed || !source || (needsGrid && !source.analysed) || (mode === 'vocal' && Boolean(style?.disabled));
+  }
+
+  function renderMashupForm() {
+    const v = vocalPick.sel.value;
+    const i = instPick.sel.value;
+    const can = typeof services.createMashup === 'function' || typeof services.create === 'function';
+    let hint = '';
+    if (!runtime?.installed) hint = t('remix.needsEngine');
+    else if (!v || !i) hint = t('remix.mashup.pickBoth');
+    setText(createHint, hint);
+    createBtn.disabled = !can || !runtime?.installed || !v || !i || v === i || scoreBox.dataset.refused === 'true';
+    suggestBtn.disabled = typeof services.mashupCandidates !== 'function' || (Boolean(v) && Boolean(i));
+  }
+
+  /** The live score of a manual pair (both pickers set); stale answers are dropped. */
+  async function scoreManual() {
+    const v = vocalPick.sel.value;
+    const i = instPick.sel.value;
+    const token = ++scoreToken;
+    if (!v || !i || typeof services.mashupScore !== 'function') {
+      scoreBox.hidden = true;
+      scoreBox.dataset.refused = 'false';
+      renderForm();
+      return;
+    }
+    if (v === i) {
+      scoreView.patch({ ok: false, refuse: 'same-track', reasons: [] });
+      scoreBox.hidden = false;
+      scoreBox.dataset.refused = 'true';
+      renderForm();
+      return;
+    }
+    scoreBox.dataset.refused = 'false';
+    let r;
+    try {
+      r = await services.mashupScore(v, i);
+    } catch (err) {
+      if (token !== scoreToken) return;
+      r = { ok: false, refuse: '', error: serverError(err), reasons: [] };
+    }
+    if (token !== scoreToken) return;
+    scoreView.patch(r);
+    scoreBox.hidden = false;
+    scoreBox.dataset.refused = String(r?.ok === false || Boolean(r?.refuse));
+    renderForm();
+  }
+
+  async function suggest() {
+    if (typeof services.mashupCandidates !== 'function') { setText(suggestStatus, t('remix.mashup.unavailable')); return; }
+    suggestBtn.disabled = true;
+    setText(suggestStatus, t('remix.mashup.suggesting'));
+    let list = [];
+    try {
+      const r = await services.mashupCandidates({ vocal: vocalPick.sel.value || undefined, inst: instPick.sel.value || undefined, limit: 8 });
+      list = Array.isArray(r?.candidates) ? r.candidates.filter((c) => c?.vocal?.id && c?.inst?.id) : [];
+      setText(suggestStatus, list.length ? '' : t('remix.mashup.noPairs'));
+    } catch (err) {
+      setText(suggestStatus, `${t('remix.mashup.unavailable')} ${serverError(err)}`);
+    }
+    pairList.replaceChildren(...list.map(pairRow));
+    renderForm();
+  }
+
+  function pairRow(c) {
+    const pv = createPairView();
+    pv.patch(c);
+    const title = t('remix.mashup.over', { vocal: sideLabel(c.vocal), inst: sideLabel(c.inst) });
+    const use = h('button.btn-ghost.small', { type: 'button', onclick: () => usePair(c) }, t('remix.mashup.use'));
+    const make = h('button.btn-secondary.small', { type: 'button', onclick: () => createMashup(c.vocal.id, c.inst.id), disabled: !runtime?.installed }, t('remix.mashup.createPair'));
+    use.setAttribute('aria-label', `${t('remix.mashup.use')}: ${title}`);
+    make.setAttribute('aria-label', `${t('remix.mashup.createPair')}: ${title}`);
+    return h('li.remix-pair', {}, h('p.remix-pair-title', {}, title), pv.el, h('div.remix-actions', {}, use, make));
+  }
+
+  function selectIn(p, id) {
+    if (![...p.sel.children].some((o) => o.value === id)) { p.q.value = ''; fillPicker(p); }
+    p.sel.value = id;
+  }
+
+  function usePair(c) {
+    selectIn(vocalPick, c.vocal.id);
+    selectIn(instPick, c.inst.id);
+    scoreManual();
+    vocalPick.sel.focus?.();
+  }
+
+  async function createMashup(vocalTrackId, instTrackId) {
+    const req = buildMashupRequest({ vocalTrackId, instTrackId, quality, ...mashup });
+    if (!req.ok) { toast(req.error, { error: true }); return; }
+    const send = services.createMashup || services.create;
+    try {
+      const r = await send(req.body);
+      if (r?.job) toast(t('remix.created', { title: r.job.title || '' }));
+    } catch (err) {
+      toast(serverError(err), { error: true });
+    }
+    await poll();
+    follow();
+  }
+
+  // ---- automatic mode
+  const titleOf = (id) => assets.find((a) => a.id === id)?.title || sources.find((x) => x.id === id)?.label || id;
+
+  function renderAuto() {
+    for (const [id, btn] of Object.entries(autoButtons)) {
+      btn.setAttribute('aria-checked', String(id === autoLevel));
+      btn.disabled = typeof services.saveSettings !== 'function';
+    }
+    setText(autoHint, t(`remix.auto.hint.${autoLevel}`));
+    const rows = autoRows(state?.remix, titleOf);
+    syncList(autoList, autoRowsCache, rows, () => row('wait'), (r, item) => {
+      r.li.dataset.tone = item.ready ? 'ok' : 'wait';
+      setText(r.name, item.title);
+      setText(r.status, item.status);
+    });
+    autoEmpty.hidden = rows.length > 0;
+  }
+
+  async function loadSettings() {
+    if (typeof services.getSettings !== 'function') return;
+    try {
+      autoLevel = autoLevelOf(await services.getSettings());
+      settingsLoaded = true;
+    } catch { /* keeps the default; retried when the mode opens again */ }
+    if (mode === 'auto') renderAuto();
+  }
+
+  async function saveAuto(level) {
+    if (!AUTO_LEVELS.includes(level) || typeof services.saveSettings !== 'function') return;
+    const was = autoLevel;
+    autoLevel = level;
+    renderAuto();
+    try {
+      const r = await services.saveSettings({ auto: level });
+      if (r && (r.auto || r.settings?.auto)) autoLevel = autoLevelOf(r);
+      setText(autoStatus, t('remix.auto.saved'));
+    } catch (err) {
+      autoLevel = was;
+      setText(autoStatus, '');
+      toast(serverError(err), { error: true });
+    }
+    renderAuto();
   }
 
   function row(tone) {
@@ -296,7 +548,29 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     r.add = h('button.btn-secondary.small', { type: 'button', onclick: () => addToSet(r.asset) }, L('remix.addToSet'));
     r.del = h('button.btn-ghost.small', { type: 'button', onclick: () => remove(r.asset) }, L('remix.delete'));
     r.actions.append(r.preview, r.add, r.del);
+    r.details = h('span.remix-details');
+    r.strip = h('div.remix-strip', { hidden: true, role: 'img' });
+    r.stripKey = '';
+    r.abOriginal = h('button.seg', { type: 'button', role: 'radio', onclick: () => switchSide('original') }, L('remix.ab.original'));
+    r.abRemix = h('button.seg', { type: 'button', role: 'radio', onclick: () => switchSide('remix') }, L('remix.ab.remix'));
+    r.ab = h('div.segmented.remix-ab', { role: 'radiogroup', 'aria-label': L('remix.ab.label'), hidden: true }, r.abOriginal, r.abRemix);
+    r.li.append(r.details, r.strip, r.ab);
     return r;
+  }
+
+  function patchStrip(r, a) {
+    const blocks = arrangementBlocks(a.arrangement);
+    const key = blocks.map((b) => `${b.section}@${b.left}+${b.width}`).join(',');
+    if (key === r.stripKey) return;
+    r.stripKey = key;
+    r.strip.hidden = blocks.length === 0;
+    r.strip.setAttribute('aria-label', blocks.length ? `${t('remix.arrangement')}: ${blocks.map((b) => t(`remix.section.${b.section}`)).join(', ')}` : t('remix.arrangement'));
+    r.strip.replaceChildren(...blocks.map((b) => {
+      const el = h('span.remix-sec', { dataset: { section: b.section }, title: t(`remix.section.${b.section}`) });
+      el.style.left = `${b.left}%`;
+      el.style.width = `${b.width}%`;
+      return el;
+    }));
   }
 
   function patchAssetRow(r, a) {
@@ -314,6 +588,15 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     // The set may be playing this remix (or have it queued): deleting its file would stop the deck mid-track.
     r.del.disabled = running;
     setTitle(r.del, running ? t('remix.deleteOff') : '');
+    setText(r.details, assetDetails(a, titleOf).line);
+    patchStrip(r, a);
+    // A/B: only for the remix being listened to, and only when its original is still a track of the library
+    const original = originalOf(a);
+    r.ab.hidden = !playing || !original;
+    r.abOriginal.disabled = running;
+    r.abRemix.disabled = running;
+    r.abOriginal.setAttribute('aria-checked', String(playing && previewSide === 'original'));
+    r.abRemix.setAttribute('aria-checked', String(!playing || previewSide === 'remix'));
   }
 
   function setTitle(el, text) {
@@ -323,6 +606,9 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   function renderAssets() {
     syncList(assetList, assetRows, assets.filter((a) => a && typeof a.id === 'string'), makeAssetRow, patchAssetRow);
     assetsEmpty.hidden = assets.length > 0;
+    const usage = Number.isFinite(usageBytes) && usageBytes > 0 ? t('remix.usage', { size: formatSize(usageBytes) }) : '';
+    setText(usageLine, usage);
+    usageLine.hidden = !usage;
   }
 
   function render() {
@@ -355,6 +641,8 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
   }
 
   async function create() {
+    if (mode === 'mashup') { createBtn.disabled = true; await createMashup(vocalPick.sel.value, instPick.sel.value); return; }
+    if (mode === 'auto') return;
     const req = mode === 'vocal'
       ? buildVocalRemixRequest({ trackId: select.value, ...vocal, quality, bypass })
       : buildRemixRequest({ trackId: select.value, preset, gains, introBars, quality });
@@ -400,7 +688,22 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     if (previewId === id) { stopPreview(); return; }
     if (state?.running) return; // the decks own the sound while a set plays
     previewId = id;
+    previewSide = 'remix';
     audio.src = services.trackUrl(id);
+    audio.play?.()?.catch?.(() => {});
+    renderAssets();
+  }
+
+  /** The A/B toggle: the same page <audio> element switches between the remix and its original, at the same position. */
+  function switchSide(side) {
+    if (!previewId || state?.running || side === previewSide) return;
+    const asset = assets.find((a) => a.id === previewId);
+    const id = side === 'original' ? originalOf(asset) : previewId;
+    if (!id) return;
+    const at = Number(audio.currentTime) || 0;
+    previewSide = side;
+    audio.src = services.trackUrl(id);
+    try { audio.currentTime = at; } catch { /* not seekable yet */ }
     audio.play?.()?.catch?.(() => {});
     renderAssets();
   }
@@ -419,6 +722,7 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
       runtime = rt?.runtime ?? runtime;
       jobs = Array.isArray(js?.jobs) ? js.jobs : jobs;
       assets = Array.isArray(as?.assets) ? as.assets : assets;
+      usageBytes = Number(as?.usage?.assetBytes);
     } catch {
       return; // a missed poll is retried
     }
@@ -454,6 +758,9 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
       sources = [];
     }
     fillSources();
+    fillPicker(vocalPick);
+    fillPicker(instPick);
+    loadSettings();
     await poll();
     if (anyActive(jobs) || runtime?.setup?.state === 'running') follow();
   }
@@ -469,8 +776,9 @@ export function createRemixView({ controller, services, pollMs = REMIX_POLL_MS }
     state = next || {};
     if (state.running && previewId) stopPreview();
     if (was !== Boolean(state.running)) renderAssets();
+    if (mode === 'auto') renderAuto();
   }
 
   render();
-  return { el, update, attach, stop, get jobs() { return jobs; }, get runtime() { return runtime; } };
+  return { el, update, attach, stop, get jobs() { return jobs; }, get runtime() { return runtime; }, get mode() { return mode; } };
 }

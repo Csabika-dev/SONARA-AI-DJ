@@ -188,9 +188,10 @@ export function pickStyleForJourney(target, track) {
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
-/** Ids of the originals a track is made from: its remix sources, or itself. */
+/** Ids of the originals a track is made from: its remix sources (plain ids or mashup { trackId, role }), or itself. */
 export function rootIds(track) {
-  const sources = Array.isArray(track?.remix?.sources) ? track.remix.sources.filter((s) => s != null).map(String) : [];
+  const sources = Array.isArray(track?.remix?.sources) ? track.remix.sources
+    .map((s) => (s && typeof s === 'object' ? s.trackId : s)).filter((s) => s != null).map(String) : [];
   if (sources.length) return sources;
   return track?.id != null ? [String(track.id)] : [];
 }

@@ -41,7 +41,8 @@ export const SEMITONE_PENALTY = 0.08;
 
 export const WEIGHTS = Object.freeze({ tempo: 0.25, harmonic: 0.3, vocals: 0.1, instrumental: 0.1, energy: 0.15, genre: 0.1 });
 
-const TEXT = {
+/** Plain-language text of every reason / refusal code (English; the page has msg.mashup.<code> for each, same text). */
+export const MASHUP_TEXT = Object.freeze({
   'same-track': 'Vocal and instrumental are the same track',
   'not-analysed': 'Both tracks need a full analysis (tempo and beat grid)',
   'tempo-unknown': 'Tempo unknown',
@@ -67,7 +68,9 @@ const TEXT = {
   'energy-far': 'Energy levels differ a lot',
   'genre-match': 'Genres fit together',
   'genre-far': 'Genres are far apart',
-};
+  'no-slot': 'The vocals find no place in the music track',
+});
+const TEXT = MASHUP_TEXT;
 
 const known = (x) => Number.isFinite(x);
 const clamp01 = (x) => Math.min(1, Math.max(0, x));

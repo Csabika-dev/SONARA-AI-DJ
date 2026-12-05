@@ -22,6 +22,15 @@ later phases is in
 4. Follow the progress in the list. **Listen** plays the remix on the page's own audio element (never on the DJ decks,
    and not while a set plays). **Add to set** queues it as the next track of the running set.
 
+5. **Remix type** has four modes: **Stem edit**, **Vocal remix** (§6), **Mashup** and **Automatic** (§7).
+6. The engine box shows where the engine runs (the graphics card's name, or the processor) and the speed measured by the
+   setup self-test. Nothing else is shown there: no estimated or made-up utilisation figures.
+7. **Your remixes** lists every remix with its kind, its sources, its length and its file size, and the total disk use.
+   While you listen to one, **Original / Remix** switches the page's audio element between the remix and its source
+   at the same position (a mashup's original is its vocal track). Vocal remixes show their arrangement as a strip of
+   coloured blocks (intro and outro dark, build violet, vocal part purple, drop light lilac, breakdown muted).
+   Delete asks first and is off while a set plays.
+
 Timing: with a recent NVIDIA card a 4-minute track separates in well under a minute. On the processor only it takes
 about 5 minutes, so while a set plays new remixes wait (the row says so) unless you press **Run now**.
 
@@ -92,8 +101,9 @@ jobs.js analyse stage ──► worker.py pcm (22.05 kHz mono float32) ──►
   `existing: true`). Each ready remix is registered as a *virtual* library entry: `/api/library`, `/api/track/:id`,
   `/api/analysis/:id` and `/api/artwork/:id` (the source's cover) serve it like a scanned file. The analysis is
   inherited from the source (the extended intro shifts the beat grid and the sections by whole bars). A remix whose
-  source changed is listed as `stale` (checked after every library scan). The auto-DJ never picks a remix on its own:
-  remixes play only when added to the set on purpose.
+  source changed is listed as `stale` (checked after every library scan). With Automatic remixes set to `auto`, the DJ may
+  play a ready remix or mashup instead of its original (never a queued track, never twice, cooldown and cap apply);
+  `off` and `suggest` never swap tracks, so there remixes play only when added to the set on purpose.
 
 ### Track.remix
 
@@ -263,3 +273,46 @@ boundaries, no cut vocals, roles, trimming, drum modes, stretch), `remix-vocal.t
 snapshots in `test/fixtures/remix/`; `UPDATE_REMIX_SNAPSHOTS=1 npm test` rewrites them), `server-remix-vocal.test.js`
 (the job with a fake worker, reuse, refusals, cancel, failure, the HTTP route) and `web-remix.test.js` (the mode, the
 style picker, EN/HU).
+
+## 7. Studio: Mashup and Automatic modes (phases 4–6, UI)
+
+### Mashup mode (`web/ui/remixView.js`)
+- Two pickers, **Vocals from** and **Music from**, list only your own analysed local tracks (search by words). Leaving
+  one at *Any track* lets SONARA choose that side.
+- **Suggest pairs** calls `GET /api/remix/mashup/candidates?vocal=&inst=&limit=8` (at most one side fixed) and lists
+  ranked pairs: a compatibility meter (the `scorePair` score as %), the key shift (±semitones) and the tempo change of
+  the vocal (rate as % and the target BPM), and the reasons by code in plain words (EN and HU, `msg.mashup.<code>`).
+  **Choose** puts a pair into the pickers; **Create this mashup** starts it at once.
+- A manual pair (both pickers set) is scored live with `GET /api/remix/mashup/score`. A refused pair shows the refusal
+  in plain words and **Create mashup** stays off. Vocal level (−12…+6 dB) and effects (0–100 %) are sent with
+  `POST /api/remix { kind: 'mashup', vocalTrackId, instTrackId, quality, vocalLevel?, effects? }`.
+- A server refusal (409) whose text is the scorer's reason text is shown translated.
+- The page says it honestly: even a well-scored pair can sound wrong, so listen before it goes into a set.
+
+### Automatic mode
+- **Off / Suggest / Automatic** (`remix.auto`, `GET/POST /api/remix/settings`, default *Suggest*), each with an
+  explanation under the selector. Automatic remixes are made only from your own files and never delay the next track:
+  if one is not ready in time, the original plays.
+- *Suggest* only lists what the advisor would remix next (DJ state `remix.suggestions`); nothing is made or played.
+  *Automatic* renders remixes (never mashups) of upcoming tracks, one at a time and only on a GPU engine (a CPU engine
+  holds jobs until the set stops), and may play a ready remix or mashup instead of its original. A job the user
+  cancels is not submitted again in the same set.
+- **Prepared for the set** lists DJ state `remix.pending` (with progress), `remix.prepared` (assets the DJ made this
+  set; `remix.ready` is every ready asset in the library) and the suggestions; the rows are patched in place on every
+  state update.
+- Guest phones cannot send `remix.create` or `remix.setAuto` (the hub tags each command with the sender's role); the
+  host page and MCP agents can.
+
+### Web services the view uses
+`mashupCandidates({ vocal, inst, limit })`, `mashupScore(vocal, inst)`, `createMashup(body)` (= `POST /api/remix`),
+`getSettings()`, `saveSettings(patch)`. Each is optional: without it the matching control is disabled or says the
+feature is unavailable.
+
+### Listening evaluation
+The repeatable protocol and `npm run remix:eval` are described in [remix-eval.md](remix-eval.md).
+
+### Tests
+`test/web-remix.test.js`: the mashup, automatic-mode, asset-manager, arrangement and engine-device helpers; the view
+in every mode in English and Hungarian on the fake DOM; suggestions with meter, key, tempo and reasons; a refused
+manual pair; the automatic selector and the DJ-state list patched in place; the A/B preview (off while a set plays);
+EN/HU key parity for the Remix Studio strings.

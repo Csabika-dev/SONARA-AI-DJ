@@ -49,10 +49,16 @@ export function createRemixAssets({ dataDir, library, log = () => {}, now = Date
       estimated: false,
       analyzed: false,
       structure: null,
-      remix: {
-        kind: a.kind, preset: a.settings?.preset ?? null, ...(a.kind === 'vocal-remix' ? { style: a.settings?.style ?? null } : {}),
-        sources: (a.sources || []).map((s) => s.trackId), status: a.status,
-      },
+      remix: a.kind === 'mashup'
+        ? {
+          // a mashup names the role of each source (its vocals over the other's instrumental)
+          kind: 'mashup', sources: (a.sources || []).map((s) => ({ trackId: s.trackId, role: s.role })), status: a.status,
+          score: Number.isFinite(a.score) ? a.score : null,
+        }
+        : {
+          kind: a.kind, preset: a.settings?.preset ?? null, ...(a.kind === 'vocal-remix' ? { style: a.settings?.style ?? null } : {}),
+          sources: (a.sources || []).map((s) => s.trackId), status: a.status,
+        },
     };
   }
 

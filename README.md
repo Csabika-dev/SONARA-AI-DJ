@@ -250,6 +250,11 @@ Advanced). Remixes stay on your computer, keep a beat grid (the source's, or the
 can add them to the running set.
 While making a remix, SONARA also finds where the vocals are (from the separated vocal stem) and stores these vocal
 regions with the source track's analysis.
+**Mashup** puts the vocals of one of your tracks over the music of another: **Suggest pairs** ranks pairs from your
+analysed library with a compatibility meter, the key shift and tempo change it needs, and the reasons in plain words
+(pairs that would clash are never offered). **Automatic** chooses whether SONARA prepares remixes during a set by
+itself: Off, Suggest (the default: prepares them, you add them) or Automatic. Finished remixes have an Original / Remix
+A/B toggle for listening and, for vocal remixes, a coloured arrangement strip.
 
 The first time, press **Set up remix engine**: SONARA installs a private Python with PyTorch and Demucs in your user
 folder (about 3.9 GB with an NVIDIA graphics card, about 1 GB on the processor only; the page shows the size first).
@@ -258,7 +263,8 @@ it is for personal use only and never bundled with SONARA. YouTube tracks can't 
 
 Details, routes and settings (`remix.enabled`, `remix.stemCacheGB`, `remix.runtimeDir` in `data/config.json`):
 [docs/REMIX.md](docs/REMIX.md). With the engine set up, `npm run remix:check` renders a short synthetic vocal remix
-with the real engine and checks its tempo, loudness and true peak.
+with the real engine and checks its tempo, loudness and true peak. `npm run remix:eval` renders a fixed listening-evaluation set of your own tracks
+and writes a blind rating sheet ([docs/remix-eval.md](docs/remix-eval.md)).
 
 ## Tests
 

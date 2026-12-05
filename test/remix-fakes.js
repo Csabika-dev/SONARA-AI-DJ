@@ -71,10 +71,14 @@ export function fakeRemixWorld({ device = 'cuda', ready = true, speed = 20 } = {
         if (cmd === 'separate') {
           await mkdir(args.outDir, { recursive: true });
           for (const s of ['vocals', 'drums', 'bass', 'other']) await writeFile(path.join(args.outDir, `${s}.flac`), Buffer.alloc(64, 2));
-          return { sampleRate: 44100, channels: 2, duration: 30, stems: ['vocals', 'drums', 'bass', 'other'], device: world.device, model: args.model };
+          return { sampleRate: 44100, channels: 2, duration: world.separateSeconds ?? 30, stems: ['vocals', 'drums', 'bass', 'other'], device: world.device, model: args.model };
         }
         if (cmd === 'render') {
           await writeFile(args.output, Buffer.alloc(256, 3));
+          if (args.plan?.kind === 'mashup') {
+            const p = args.plan;
+            return { duration: p.duration, sampleRate: 44100, gainDb: 1, peakDb: -1.2, truePeakDb: -1.02, loudnessDb: p.master.targetLufs, targetLufs: p.master.targetLufs, hits: 0 };
+          }
           if (args.plan?.kind === 'vocal-remix') {
             const p = args.plan;
             return { duration: p.duration, sampleRate: 44100, gainDb: 2, peakDb: -1.3, truePeakDb: -1.05, loudnessDb: p.master.targetLufs, targetLufs: p.master.targetLufs, hits: p.hits.length };

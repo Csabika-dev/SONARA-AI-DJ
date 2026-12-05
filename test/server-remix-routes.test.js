@@ -146,10 +146,18 @@ describe('remix routes', () => {
     assert.equal((await call('POST', '/api/remix/settings', { headers: host(), body: { stemCacheGB: 0 } })).status, 400);
     const r = await call('POST', '/api/remix/settings', { headers: host(), body: { stemCacheGB: 5 } });
     assert.equal(r.status, 200);
-    assert.deepEqual((await r.json()).settings, { enabled: true, stemCacheGB: 5 });
+    assert.deepEqual((await r.json()).settings, { enabled: true, stemCacheGB: 5, auto: 'suggest' });
     const cfg = JSON.parse(await readFile(path.join(music.dataDir, 'config.json'), 'utf8'));
     assert.equal(cfg.remix.stemCacheGB, 5);
     assert.equal(app.remix.stems.capBytes, 5 * 1024 ** 3);
+    // the automatic level (contract item 3)
+    assert.equal((await call('POST', '/api/remix/settings', { headers: host(), body: { auto: 'x' } })).status, 400);
+    const a = await call('POST', '/api/remix/settings', { headers: host(), body: { auto: 'auto' } });
+    assert.equal(a.status, 200);
+    assert.equal((await a.json()).settings.auto, 'auto');
+    const cfg2 = JSON.parse(await readFile(path.join(music.dataDir, 'config.json'), 'utf8'));
+    assert.equal(cfg2.remix.auto, 'auto');
+    assert.equal(cfg2.remix.stemCacheGB, 5);
   });
 });
 

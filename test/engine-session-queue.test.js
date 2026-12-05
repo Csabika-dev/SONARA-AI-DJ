@@ -69,12 +69,12 @@ class FakePerformer {
   onEnded() {}
 }
 
-function setup({ tracks = Array.from({ length: 12 }, (_, i) => makeTrack(`t${i + 1}`)), extra = [], planner = null, storage = null } = {}) {
+function setup({ tracks = Array.from({ length: 12 }, (_, i) => makeTrack(`t${i + 1}`)), extra = [], planner = null, storage = null, remix = null } = {}) {
   const catalog = new FakeCatalog(tracks, extra);
   const performer = new FakePerformer();
   let t = 1_000_000;
   const clock = { now: () => t, advance: (ms) => { t += ms; } };
-  const session = new DJSession({ catalog, performer, planner, clock, storage, rng: () => 0.5 });
+  const session = new DJSession({ catalog, performer, planner, clock, storage, rng: () => 0.5, remix });
   return { session, catalog, performer, clock };
 }
 
@@ -218,5 +218,85 @@ describe('session: enqueue', () => {
     assert.equal(env.session.getState().upcoming[0].title, 'Song x1');
     env.session.stop();
     assert.deepEqual(env.session.getState().queue, []);
+  });
+});
+
+// Remix Studio phase 5: a remix director (src/engine/remixDirector.js) decides per pick; the session never waits.
+class FakeDirector {
+  calls = { tick: 0, forced: 0, played: [], reset: 0, substitute: [] };
+  constructor(ready = () => true) { this.ready = ready; }
+  tick(snapshot, { force } = {}) {
+    this.calls.tick++;
+    if (force) this.calls.forced++;
+    this.lastSnapshot = typeof snapshot === 'function' ? snapshot() : snapshot;
+  }
+  substitute(track, { played }) {
+    this.calls.substitute.push(track.id);
+    if (!this.ready(track)) return null; // not ready: the original plays
+    if (played.some((p) => p.remix?.sources?.includes(track.id))) return null;
+    return { ...track, id: `rx-${track.id}`, title: `${track.title} (House Remix)`, remix: { kind: 'vocal-remix', status: 'ready', sources: [track.id] } };
+  }
+  notePlayed(track) { this.calls.played.push(track.id); }
+  reset() { this.calls.reset++; }
+  getState() { return { auto: 'auto', pending: [], ready: ['rx-any'] }; }
+}
+
+describe('session: remix director', () => {
+  test('a ready remix plays instead of the original, and the original never follows it', async () => {
+    const remix = new FakeDirector();
+    const env = setup({ remix });
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    assert.equal(remix.calls.reset, 1);
+    const playedIds = [];
+    for (let i = 0; i < 6; i++) {
+      const cur = ['A', 'B'].map((d) => env.performer.decks[d]).find((d) => d.playing).track;
+      playedIds.push(cur.id);
+      assert.ok(cur.id.startsWith('rx-'), `remix played: ${cur.id}`);
+      playTo(env, 240);
+      await flush();
+    }
+    const originals = playedIds.map((id) => id.slice(3));
+    assert.equal(new Set(originals).size, originals.length, 'no song twice, remix or not');
+    assert.deepEqual(remix.calls.played.slice(0, playedIds.length), playedIds);
+    assert.ok(remix.calls.forced >= 1, 'the lookahead runs after the next track was prepared');
+    assert.ok(Array.isArray(remix.lastSnapshot?.queue) && Number.isFinite(remix.lastSnapshot.remainingSec));
+    assert.deepEqual(env.session.getState().remix, { auto: 'auto', pending: [], ready: ['rx-any'] });
+  });
+
+  test('not ready, broken or throwing: the original is loaded in the same pick (zero gap)', async () => {
+    for (const mode of ['not-ready', 'broken', 'throws']) {
+      const remix = new FakeDirector(() => mode !== 'not-ready');
+      if (mode === 'throws') remix.substitute = () => { throw new Error('director bug'); };
+      const env = setup({ remix });
+      if (mode === 'broken') for (let i = 1; i <= 12; i++) env.catalog.failPrepare.add(`rx-t${i}`);
+      await env.session.start({ moodId: 'techno' });
+      await flush();
+      const st = env.session.getState();
+      assert.ok(st.track && st.track.title.startsWith('Song t') && !st.track.title.includes('Remix'), `${mode}: original plays`);
+      assert.ok(st.upcoming.length >= 1 && !st.upcoming[0].title.includes('Remix'), `${mode}: the next original is already cued`);
+      const before = st.track.title;
+      playTo(env, 240);
+      await flush();
+      assert.notEqual(env.session.getState().track.title, before, `${mode}: the transition happened on time`);
+    }
+  });
+
+  test('queued tracks are played as queued (never swapped for a remix)', async () => {
+    const remix = new FakeDirector();
+    const env = setup({ remix, extra: [makeTrack('x1')] });
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    await env.session.enqueue([{ id: 'x1' }]);
+    await flush();
+    playTo(env, 240);
+    await flush();
+    assert.equal(env.session.getState().track.title, 'Song x1');
+  });
+
+  test('without a director the state has remix: null', async () => {
+    const env = setup();
+    await env.session.start({ moodId: 'techno' });
+    assert.equal(env.session.getState().remix, null);
   });
 });

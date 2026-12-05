@@ -10,8 +10,10 @@ import hu from '../web/i18n/hu.js';
 import {
   anyActive, buildRemixRequest, buildVocalRemixRequest, filterSources, formatSize, gainLabel, jobStatusText, jobView,
   percentLabel, remixLabel, remixSources, runtimeView, serverError, styleChoices, tempoHint, JOB_ERRORS, MIX_BLOCKS, REMIX_MODES,
-  SETUP_ERRORS, SETUP_STAGES, STYLE_IDS,
+  SETUP_ERRORS, SETUP_STAGES, STYLE_IDS, AUTO_LEVELS, MASHUP_REASONS, ARRANGEMENT_SECTIONS, arrangementBlocks, assetDetails,
+  autoLevelOf, autoRows, buildMashupRequest, engineDeviceLine, mashupView, originalOf, reasonText, semitoneLabel, tempoChangeLabel,
 } from '../web/remixStudio.js';
+import { MASHUP_ERRORS, MASHUP_REFUSALS } from '../src/remix/mashupPlan.js';
 
 const LOCAL = 'aaaaaaaaaaaaaaaa';
 const LOCAL2 = 'bbbbbbbbbbbbbbbb';
@@ -130,7 +132,7 @@ describe('remixStudio helpers', () => {
   });
 
   test('vocal remix helpers: style choices per tempo, tempo hint, request, labels', () => {
-    assert.deepEqual(REMIX_MODES, ['edit', 'vocal']);
+    assert.deepEqual(REMIX_MODES, ['edit', 'vocal', 'mashup', 'auto']);
     const at124 = styleChoices({ id: LOCAL, bpm: 124 });
     assert.equal(at124.length, 9);
     assert.deepEqual(at124.filter((c) => c.disabled).map((c) => c.id), ['drum-and-bass', 'hip-hop']);
@@ -169,6 +171,89 @@ describe('remixStudio helpers', () => {
     assert.equal(serverError(new Error('HTTP 409 (No vocals were found in this track: a vocal remix needs a track with vocals)')), hu['msg.srv.remixNoVocals']);
     assert.equal(tempoHint({ bpm: 124 }, 'house'), 'A remix 124 BPM-es lesz, mint a szám.');
     assert.equal(styleChoices({ bpm: 124 }).find((c) => c.id === 'rnb').label, 'R&B – fél tempó');
+  });
+
+  test('mashup helpers: meter, key shift, tempo change, reasons, request', () => {
+    const c = { score: 0.734, rate: 1.04, semitones: -1, targetBpm: 126, reasons: [{ code: 'key-shift', text: 'x' }, { code: 'energy-far', text: 'y' }] };
+    const v = mashupView(c);
+    assert.equal(v.ok, true);
+    assert.equal(v.percent, 73);
+    assert.equal(v.meterLabel, 'Fit 73%');
+    assert.equal(v.key, 'Key: −1 semitone');
+    assert.equal(v.tempo, 'Tempo: +4 % → 126 BPM');
+    assert.deepEqual(v.reasons.map((r) => [r.text, r.tone]), [['Keys match after a pitch shift', 'good'], ['Energy levels differ a lot', 'bad']]);
+    const refused = mashupView({ ok: false, score: 0, refuse: 'key-clash', reasons: [{ code: 'key-clash' }] });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.percent, 0);
+    assert.match(refused.refuse, /Keys clash/);
+    assert.equal(semitoneLabel(0), 'Key: no change');
+    assert.equal(semitoneLabel(2), 'Key: +2 semitones');
+    assert.equal(tempoChangeLabel(1, 124), 'Tempo: no change (124 BPM)');
+    assert.equal(reasonText({ code: 'weird', text: 'Something new' }), 'Something new');
+    assert.deepEqual(buildMashupRequest({ vocalTrackId: LOCAL, instTrackId: LOCAL2, quality: 'high', vocalLevel: 3, effects: 0.4 }),
+      { ok: true, body: { kind: 'mashup', vocalTrackId: LOCAL, instTrackId: LOCAL2, quality: 'high', vocalLevel: 3, effects: 0.4 } });
+    assert.equal(buildMashupRequest({ vocalTrackId: LOCAL, instTrackId: LOCAL2, vocalLevel: -40 }).body.vocalLevel, -12);
+    assert.equal(buildMashupRequest({ vocalTrackId: LOCAL, instTrackId: '' }).ok, false);
+    assert.equal(buildMashupRequest({ vocalTrackId: LOCAL, instTrackId: LOCAL }).ok, false);
+    assert.equal(remixLabel({ kind: 'mashup' }), 'Mashup');
+  });
+
+  test('automatic mode, asset manager, arrangement strip and engine device helpers', () => {
+    assert.deepEqual(AUTO_LEVELS, ['off', 'suggest', 'auto']);
+    assert.equal(autoLevelOf({ auto: 'auto' }), 'auto');
+    assert.equal(autoLevelOf({ settings: { auto: 'off' } }), 'off');
+    assert.equal(autoLevelOf({}), 'suggest');
+    assert.equal(autoLevelOf({ auto: 'always' }), 'suggest');
+    const rows = autoRows({ pending: [{ trackId: LOCAL, action: 'mashup', status: 'running', percent: 42.4 }, { trackId: LOCAL2, action: 'vocal-remix', status: 'queued' }, null], ready: [RX] },
+      (id) => ({ [LOCAL]: 'Abba – First', [LOCAL2]: 'Zed – Last', [RX]: 'First (House remix)' })[id]);
+    assert.deepEqual(rows.map((r) => [r.title, r.status, r.ready]), [
+      ['Abba – First · Mashup', 'Being made… 42%', false], ['Zed – Last · Vocal remix', 'Waiting…', false], ['First (House remix)', 'Ready', true]]);
+    assert.deepEqual(autoRows({ pending: [], ready: [RX, 'rx-old'], prepared: [RX] }).map((r) => r.id), [`r:${RX}`], 'only what this set prepared');
+    const sug = autoRows({ pending: [], prepared: [], suggestions: [{ trackId: LOCAL, title: 'Song', action: 'vocal-remix', reasons: [] }] });
+    assert.equal(sug.length, 1);
+    assert.equal(sug[0].ready, false);
+    assert.match(sug[0].title, /^Song · /);
+    assert.equal(sug[0].status, en['remix.auto.suggested']);
+    assert.deepEqual(autoRows(undefined), []);
+    const d = assetDetails({ kind: 'mashup', duration: 245.3, bytes: 25e6, sources: [{ trackId: LOCAL, role: 'vocals' }, { trackId: LOCAL2, role: 'instrumental', title: 'Zed – Last' }] },
+      (id) => (id === LOCAL ? 'Abba – First' : ''));
+    assert.equal(d.line, 'Mashup · vocals: Abba – First + music: Zed – Last · 4:05 · 25 MB');
+    assert.equal(assetDetails({ kind: 'stem-edit' }).line, 'Stem edit');
+    const blocks = arrangementBlocks([{ section: 'intro', startBar: 0, bars: 16 }, { section: 'drop', startBar: 16, bars: 48 }, { section: 'bogus', startBar: 64, bars: 8 }]);
+    assert.deepEqual(blocks, [{ section: 'intro', left: 0, width: 25 }, { section: 'drop', left: 25, width: 75 }]);
+    assert.deepEqual(arrangementBlocks(null), []);
+    assert.equal(engineDeviceLine({ installed: true, device: 'cuda', gpu: 'NVIDIA GeForce RTX 5070 Ti', speed: 42.4 }), 'Runs on: NVIDIA GeForce RTX 5070 Ti · about 42× real time');
+    assert.equal(engineDeviceLine({ installed: true, device: 'cpu', speed: null }), 'Runs on: processor');
+    assert.equal(engineDeviceLine({ installed: false }), '');
+    assert.equal(originalOf({ sources: [{ trackId: LOCAL2, role: 'instrumental' }, { trackId: LOCAL, role: 'vocals' }] }), LOCAL);
+    assert.equal(originalOf({}), null);
+  });
+
+  test('every mashup reason, auto level and arrangement section has EN and HU text; Hungarian reasons and refusals', () => {
+    for (const code of MASHUP_REASONS) for (const d of [en, hu]) assert.ok(d[`msg.mashup.${code}`], code);
+    for (const l of AUTO_LEVELS) for (const d of [en, hu]) for (const k of [`remix.auto.level.${l}`, `remix.auto.hint.${l}`]) assert.ok(d[k], k);
+    for (const sec of ARRANGEMENT_SECTIONS) for (const d of [en, hu]) assert.ok(d[`remix.section.${sec}`], sec);
+    for (const m of REMIX_MODES) for (const d of [en, hu]) assert.ok(d[`remix.mode.${m}`] && d[`remix.modeHint.${m}`], m);
+    const keys = (d) => Object.keys(d).filter((k) => k.startsWith('remix.') || k.startsWith('msg.mashup.')).sort();
+    assert.deepEqual(keys(hu), keys(en), 'EN and HU Remix Studio keys in parity');
+    setLanguage('hu', { doc: null });
+    assert.equal(reasonText({ code: 'key-clash', text: 'Keys clash even after a pitch shift of up to 2 semitones' }), hu['msg.mashup.key-clash']);
+    assert.equal(semitoneLabel(-2), 'Hangnem: −2 félhang');
+    // a 409 refusal with the scorer's English text is shown in Hungarian
+    assert.equal(serverError(new Error('POST /api/remix failed: HTTP 409 (Tempos too far apart (more than 12 % stretch))')), hu['msg.mashup.tempo-too-far']);
+    assert.equal(serverError(new Error('POST /api/remix failed: HTTP 409 (' + MASHUP_ERRORS['key-clash'] + ')')), hu['msg.mashup.key-clash']);
+    // a mashup job that fails in the arrange stage with a scorer code is told in plain words, in both languages
+    for (const code of MASHUP_REFUSALS) {
+      assert.equal(MASHUP_ERRORS[code], en[`msg.mashup.${code}`], code);
+      const want = JOB_ERRORS.includes(code) ? hu[`remix.err.${code}`] : hu[`msg.mashup.${code}`];
+      assert.ok(jobView({ state: 'error', kind: 'mashup', error: { code, message: MASHUP_ERRORS[code] } }).status.includes(want), code);
+    }
+  });
+
+  test('arrangementBlocks also draws a mashup arrangement (seconds and roles)', () => {
+    const b = arrangementBlocks([{ start: 0, end: 10, role: 'intro', section: 'intro', phrases: 1 }, { start: 10, end: 30, role: 'vocal', section: 'verse', phrases: 2 },
+      { start: 30, end: 40, role: 'instrumental', section: 'chorus', phrases: 1 }]);
+    assert.deepEqual(b, [{ section: 'intro', left: 0, width: 25 }, { section: 'main', left: 25, width: 50 }, { section: 'breakdown', left: 75, width: 25 }]);
   });
 
   test('every setup stage, setup error and job error has EN and HU text', () => {
@@ -253,7 +338,8 @@ describe('Remix Studio view (fake DOM, fake services)', () => {
       assert.match(text, /Remix Studio/);
       assert.match(text, /graphics card, about 30× real time/);
       assert.match(text, /personal use only/);
-      const options = findAll(view.el, (n) => n.tagName?.toLowerCase() === 'option' && n.getAttribute('value') === LOCAL);
+      const sourceSelect = find(view.el, (n) => n.getAttribute?.('id') === 'remix-source');
+      const options = findAll(sourceSelect, (n) => n.tagName?.toLowerCase() === 'option' && n.getAttribute('value') === LOCAL);
       assert.equal(options.length, 1, 'only the local track is a source');
       const create = find(view.el, (n) => n.className?.includes?.('remix-create'));
       assert.ok(create);
@@ -460,6 +546,203 @@ describe('Remix Studio view (fake DOM, fake services)', () => {
         assert.ok(text.includes(s), s);
       }
       assert.doesNotMatch(text, /\b(Settings|Choose|Source|Library|Create remix|Add to set|Delete|Cancel|Listen|Your remixes|Quality)\b/);
+    } finally {
+      view.stop();
+    }
+  });
+  function mashupServices() {
+    const ctx = fakeServices();
+    const { calls, world, services } = ctx;
+    services.library = async () => ({ tracks: [
+      { id: LOCAL, provider: 'local', artist: 'Abba', title: 'First', bpm: 124, analyzed: true },
+      { id: LOCAL2, provider: 'local', artist: 'Zed', title: 'Last', bpm: 126, analyzed: true },
+      { id: 'dddddddddddddddd', provider: 'local', artist: 'New', title: 'Not analysed yet' },
+    ] });
+    world.score = { ok: true, score: 0.81, rate: 1.016, semitones: 1, targetBpm: 126, reasons: [{ code: 'key-shift', text: 'Keys match after a pitch shift' }, { code: 'vocals-ok', text: 'Plenty of vocals' }] };
+    world.settings = { auto: 'suggest' };
+    services.mashupCandidates = async (q) => {
+      calls.push(['candidates', q]);
+      return { candidates: [{
+        vocal: { id: LOCAL, title: 'First', artist: 'Abba', bpm: 124, key: '8A' }, inst: { id: LOCAL2, title: 'Last', artist: 'Zed', bpm: 126, key: '9A' },
+        score: 0.81, rate: 1.016, semitones: 1, targetBpm: 126, reasons: [{ code: 'tempo-close', text: 'Tempos match closely' }, { code: 'genre-far', text: 'Genres are far apart' }],
+      }] };
+    };
+    services.mashupScore = async (v, i) => { calls.push(['score', v, i]); return world.score; };
+    services.createMashup = async (body) => {
+      calls.push(['createMashup', body]);
+      const job = { id: 'job-000000000009', state: 'queued', title: 'Abba – First × Zed – Last', kind: 'mashup', spec: { kind: 'mashup' } };
+      world.jobs = [job];
+      return { job };
+    };
+    services.getSettings = async () => { calls.push(['getSettings']); return { ...world.settings }; };
+    services.saveSettings = async (patch) => { calls.push(['saveSettings', patch]); Object.assign(world.settings, patch); return { ...world.settings }; };
+    return ctx;
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const byClass = (el, cls) => find(el, (n) => n.className?.split?.(/\s+/).includes(cls));
+
+  for (const lang of ['en', 'hu']) {
+    test(`every mode renders in ${lang}: Edit, Vocal remix, Mashup, Automatic (only its own box shown)`, async () => {
+      setLanguage(lang, { doc: null });
+      const d = lang === 'hu' ? hu : en;
+      const { createRemixView } = await import('../web/ui/remixView.js');
+      const { services } = mashupServices();
+      const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+      try {
+        await view.attach();
+        const boxes = { edit: 'remix-edit', vocal: 'remix-vocal', mashup: 'remix-mashup', auto: 'remix-auto' };
+        for (const mode of REMIX_MODES) {
+          button(view.el, d[`remix.mode.${mode}`]).dispatchEvent(new Event('click'));
+          await tick();
+          assert.equal(view.mode, mode);
+          for (const [m, cls] of Object.entries(boxes)) assert.equal(byClass(view.el, cls).hidden, m !== mode, `${mode}: ${cls}`);
+          assert.ok(view.el.textContent.includes(d[`remix.modeHint.${mode}`]), `${mode} hint`);
+          assert.equal(byClass(view.el, 'remix-create').hidden, mode === 'auto');
+        }
+        if (lang === 'hu') {
+          for (const k of ['remix.mashup.suggest', 'remix.mashup.vocal', 'remix.mashup.inst', 'remix.auto.level.suggest', 'remix.auto.list']) assert.ok(view.el.textContent.includes(hu[k]), k);
+          assert.doesNotMatch(view.el.textContent, /\b(Suggest pairs|Vocals from|Music from|Automatic remixes|Prepared for the set)\b/);
+        }
+      } finally {
+        view.stop();
+      }
+    });
+  }
+
+  test('mashup: pickers list analysed own tracks; Suggest lists ranked pairs with meter, key, tempo and reasons; Choose scores the pair live; Create posts a mashup', async () => {
+    const { createRemixView } = await import('../web/ui/remixView.js');
+    const { calls, services } = mashupServices();
+    const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+    try {
+      await view.attach();
+      button(view.el, 'Mashup').dispatchEvent(new Event('click'));
+      const vocalSel = find(view.el, (n) => n.id === 'remix-mashup-vocal');
+      assert.deepEqual(vocalSel.children.map((o) => o.getAttribute('value')), ['', LOCAL, LOCAL2], 'any + analysed tracks only');
+      assert.equal(byClass(view.el, 'remix-create').disabled, true, 'no pair yet');
+      button(view.el, 'Suggest pairs').dispatchEvent(new Event('click'));
+      await tick();
+      assert.deepEqual(calls.find((c) => c[0] === 'candidates')[1], { vocal: undefined, inst: undefined, limit: 8 });
+      const pair = byClass(view.el, 'remix-pair');
+      assert.ok(pair);
+      assert.match(pair.textContent, /Abba – First over Zed – Last/);
+      assert.match(pair.textContent, /Fit 81%/);
+      assert.match(pair.textContent, /Key: \+1 semitone/);
+      assert.match(pair.textContent, /Tempo: \+1\.6 % → 126 BPM/);
+      assert.match(pair.textContent, /Tempos match closely/);
+      assert.match(pair.textContent, /Genres are far apart/);
+      const meter = find(pair, (n) => n.getAttribute?.('role') === 'meter');
+      assert.equal(meter.getAttribute('aria-valuenow'), '81');
+      // Choose: both pickers set, the pair scored live
+      button(pair, 'Choose').dispatchEvent(new Event('click'));
+      await tick();
+      assert.equal(vocalSel.value, LOCAL);
+      assert.equal(find(view.el, (n) => n.id === 'remix-mashup-inst').value, LOCAL2);
+      assert.deepEqual(calls.filter((c) => c[0] === 'score').at(-1), ['score', LOCAL, LOCAL2]);
+      const score = byClass(view.el, 'remix-score');
+      assert.equal(score.hidden, false);
+      assert.match(score.textContent, /Fit 81%/);
+      const create = byClass(view.el, 'remix-create');
+      assert.equal(create.disabled, false);
+      assert.equal(create.textContent, 'Create mashup');
+      create.dispatchEvent(new Event('click'));
+      await tick();
+      assert.deepEqual(calls.find((c) => c[0] === 'createMashup')[1], { kind: 'mashup', vocalTrackId: LOCAL, instTrackId: LOCAL2, quality: 'fast', effects: 0.3 });
+    } finally {
+      view.stop();
+    }
+  });
+
+  test('mashup: a refused manual pair shows the reason in plain words and Create stays off', async () => {
+    const { createRemixView } = await import('../web/ui/remixView.js');
+    const { world, services } = mashupServices();
+    world.score = { ok: false, score: 0, refuse: 'key-clash', rate: 1, semitones: 0, targetBpm: 126, reasons: [{ code: 'key-clash', text: 'Keys clash even after a pitch shift of up to 2 semitones' }] };
+    const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+    try {
+      await view.attach();
+      button(view.el, 'Mashup').dispatchEvent(new Event('click'));
+      const v = find(view.el, (n) => n.id === 'remix-mashup-vocal');
+      const i = find(view.el, (n) => n.id === 'remix-mashup-inst');
+      v.value = LOCAL; v.dispatchEvent(new Event('change'));
+      i.value = LOCAL2; i.dispatchEvent(new Event('change'));
+      await tick();
+      const score = byClass(view.el, 'remix-score');
+      assert.match(score.textContent, /This pair doesn’t work: Keys clash/);
+      assert.match(score.textContent, /Fit 0%/);
+      assert.equal(byClass(view.el, 'remix-create').disabled, true);
+    } finally {
+      view.stop();
+    }
+  });
+
+  test('automatic mode: the level is loaded and saved; pending and ready automatic remixes come from DJ state and patch in place', async () => {
+    const { createRemixView } = await import('../web/ui/remixView.js');
+    const { calls, world, services } = mashupServices();
+    world.assets = [{ id: RX, kind: 'vocal-remix', title: 'First (House remix)', status: 'ready', settings: { kind: 'vocal-remix', style: 'house' } }];
+    const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+    try {
+      await view.attach();
+      button(view.el, 'Automatic').dispatchEvent(new Event('click'));
+      await tick();
+      const box = byClass(view.el, 'remix-auto');
+      const radio = (label) => find(box, (n) => n.tagName?.toLowerCase() === 'button' && n.textContent === label);
+      assert.equal(radio('Suggest').getAttribute('aria-checked'), 'true', 'default suggest from the server');
+      assert.match(box.textContent, /Nothing is made or played until you make it/);
+      radio('Automatic').dispatchEvent(new Event('click'));
+      await tick();
+      assert.deepEqual(calls.find((c) => c[0] === 'saveSettings'), ['saveSettings', { auto: 'auto' }]);
+      assert.equal(radio('Automatic').getAttribute('aria-checked'), 'true');
+      assert.match(box.textContent, /If one is not ready in time, the original plays/);
+      assert.match(box.textContent, /Nothing prepared right now/);
+      view.update({ running: true, remix: { auto: 'auto', pending: [{ trackId: LOCAL2, action: 'mashup', status: 'running', percent: 30 }], ready: [RX] } });
+      const list = byClass(box, 'remix-auto-list');
+      assert.equal(list.children.length, 2);
+      assert.match(list.textContent, /Zed – Last · Mashup/);
+      assert.match(list.textContent, /Being made… 30%/);
+      assert.match(list.textContent, /First \(House remix\)/);
+      const first = list.children[0];
+      view.update({ running: true, remix: { auto: 'auto', pending: [{ trackId: LOCAL2, action: 'mashup', status: 'running', percent: 70 }], ready: [RX] } });
+      assert.equal(list.children[0], first, 'patched in place, not rebuilt');
+      assert.match(list.textContent, /Being made… 70%/);
+    } finally {
+      view.stop();
+    }
+  });
+
+  test('asset manager and preview: details, arrangement strip, Original/Remix A/B on the page audio; off while a set plays', async () => {
+    const { createRemixView } = await import('../web/ui/remixView.js');
+    const { world, services } = mashupServices();
+    world.runtime = { ...world.runtime, gpu: 'NVIDIA GeForce RTX 5070 Ti', speed: 42.4 };
+    world.assets = [{
+      id: RX, kind: 'vocal-remix', title: 'First (House remix)', status: 'ready', duration: 300, bytes: 3e7, settings: { kind: 'vocal-remix', style: 'house' },
+      sources: [{ trackId: LOCAL, role: 'full', title: 'Abba – First' }],
+      arrangement: [{ section: 'intro', startBar: 0, bars: 32 }, { section: 'build', startBar: 32, bars: 8 }, { section: 'main', startBar: 40, bars: 64 }, { section: 'drop', startBar: 104, bars: 16 }, { section: 'outro', startBar: 120, bars: 8 }],
+    }];
+    const view = createRemixView({ controller: controller(), services, pollMs: 60_000 });
+    try {
+      await view.attach();
+      assert.match(view.el.textContent, /Runs on: NVIDIA GeForce RTX 5070 Ti · about 42× real time/);
+      const row = byClass(view.el, 'remix-assets').children[0];
+      assert.match(row.textContent, /Vocal remix · Abba – First · 5:00 · 30 MB/);
+      const strip = byClass(row, 'remix-strip');
+      assert.equal(strip.hidden, false);
+      assert.deepEqual(strip.children.map((c) => c.dataset.section), ['intro', 'build', 'main', 'drop', 'outro']);
+      assert.equal(strip.children[0].style.width, '25%');
+      const ab = byClass(row, 'remix-ab');
+      assert.equal(ab.hidden, true, 'A/B only while listening');
+      const audio = find(view.el, (n) => n.tagName?.toLowerCase() === 'audio');
+      button(row, 'Listen').dispatchEvent(new Event('click'));
+      assert.equal(ab.hidden, false);
+      assert.match(audio.src, new RegExp(RX));
+      button(ab, 'Original').dispatchEvent(new Event('click'));
+      assert.match(audio.src, new RegExp(`/api/track/${LOCAL}`));
+      assert.equal(button(ab, 'Original').getAttribute('aria-checked'), 'true');
+      button(ab, 'Remix').dispatchEvent(new Event('click'));
+      assert.match(audio.src, new RegExp(RX));
+      // a set starts: preview stops, A/B hidden, Listen off
+      view.update({ running: true });
+      assert.equal(ab.hidden, true);
+      assert.equal(button(row, 'Listen').disabled, true);
+      assert.equal(button(ab, 'Original').disabled, true);
     } finally {
       view.stop();
     }

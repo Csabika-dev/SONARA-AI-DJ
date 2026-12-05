@@ -21,7 +21,19 @@ export const COMMANDS = Object.freeze([
   'setJourney', 'queueTracks',
   // Taste learning (ARCHITECTURE §4): rate the playing track (or trackId); dislike and ban also skip it.
   'like', 'dislike', 'ban',
+  // Remix Studio phase 5 (host page, phones and MCP): render a remix or mashup, queue a ready asset, set the auto level.
+  'remix.create', 'remix.enqueue', 'remix.setAuto',
 ]);
+/**
+ * Commands a paired phone (hub role 'remote') may not send: they start GPU renders or change a saved setting, like the
+ * host-only remix routes. The host page itself and MCP agents (host-paired) may. Unknown senders count as phones.
+ */
+export const HOST_ONLY_COMMANDS = Object.freeze(new Set(['remix.create', 'remix.setAuto']));
+export const HOST_ONLY_MESSAGE = 'Only the host computer can do this';
+export const REMIX_AUTO_LEVELS = Object.freeze(['off', 'suggest', 'auto']);
+export const REMIX_UNAVAILABLE_MESSAGE = 'Remix Studio is not available on this host';
+const REMIX_CREATE_KEYS = ['kind', 'trackId', 'preset', 'style', 'vocalTrackId', 'instTrackId', 'quality', 'gains', 'introBars',
+  'intensity', 'vocalLevel', 'beatIntensity', 'effects', 'energy', 'length', 'drums', 'seed', 'mix'];
 export const TASTE_UNAVAILABLE_MESSAGE = 'Taste learning isn\'t available on this host';
 
 export const STORAGE_KEYS = Object.freeze({ sound: 'sonara.sound', profiles: 'sonara.profiles', prefs: 'sonara.prefs' });
@@ -176,6 +188,26 @@ function normQueue(list) {
   return list.filter(isObj).slice(0, 50).map((t) => ({ title: str(t.title, 'Unknown title'), artist: str(t.artist, 'Unknown artist') }));
 }
 
+/** DJState.remix: { auto, pending: [{ trackId, action, status, percent }], ready: [assetIds], suggestions } */
+export function normRemix(r) {
+  const x = isObj(r) ? r : {};
+  const id = (v) => (typeof v === 'string' && v.length <= MAX_TRACK_ID ? v : null);
+  return {
+    auto: REMIX_AUTO_LEVELS.includes(x.auto) ? x.auto : 'off',
+    pending: (Array.isArray(x.pending) ? x.pending : []).filter(isObj).slice(0, 10).map((p) => ({
+      trackId: id(p.trackId), action: str(p.action, 'remix'), status: str(p.status, 'queued'),
+      percent: Math.max(0, Math.min(100, num(p.percent))),
+    })),
+    ready: (Array.isArray(x.ready) ? x.ready : []).map(id).filter(Boolean).slice(0, 200),
+    prepared: (Array.isArray(x.prepared) ? x.prepared : []).map(id).filter(Boolean).slice(0, 50),
+    suggestions: (Array.isArray(x.suggestions) ? x.suggestions : []).filter(isObj).slice(0, 10).map((g) => ({
+      trackId: id(g.trackId), title: typeof g.title === 'string' ? g.title : null, action: str(g.action, 'remix'),
+      ...(typeof g.style === 'string' ? { style: g.style } : {}), ...(typeof g.preset === 'string' ? { preset: g.preset } : {}),
+      reasons: (Array.isArray(g.reasons) ? g.reasons : []).filter((t) => typeof t === 'string').slice(0, 4),
+    })),
+  };
+}
+
 /** DJState.current: the playing track's id and the listener's explicit rating of it. */
 function normCurrent(c, track) {
   if (!track || !isObj(c)) return track ? { trackId: null, liked: null } : null;
@@ -242,10 +274,12 @@ function normMeters(m) {
  *              feeds DJState.next
  *  - taste:    taste store (src/engine/taste.js createTasteStore) or null; handed to every attached session
  *              (session.setTaste) so Like / Dislike / Ban and the selector's taste term work and persist
+ *  - remix:    Remix Studio hooks or null: { director (src/engine/remixDirector.js), create(body) (POST /api/remix),
+ *              invalidate() (re-read the library so a new asset can be queued) }; DJState.remix comes from the session
  */
 export function createController({
   session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null, analysis = null,
-  taste = null,
+  taste = null, remix = null,
   // Wrapped so browsers don't throw "Illegal invocation" (window timers must not be called with another `this`).
   clock = { now: () => Date.now() }, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
   throttleMs = DEFAULT_THROTTLE_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS,
@@ -445,7 +479,12 @@ export function createController({
       journey: running ? normJourney(s.journey) : null,
       queue: running ? normQueue(s.queue) : [],
       current: running ? normCurrent(s.current, track) : null,
+      remix: normRemix(isObj(s.remix) ? s.remix : readDirector()),
     };
+  }
+
+  function readDirector() {
+    try { return remix?.director?.getState?.() ?? null; } catch { return null; }
   }
 
   function readOutput() {
@@ -634,6 +673,37 @@ export function createController({
   }
 
   const handlers = {
+    /** Render a remix (vocal-remix / stem edit) or a mashup: the body goes to POST /api/remix as is (server-validated). */
+    async 'remix.create'(args) {
+      if (typeof remix?.create !== 'function') fail(REMIX_UNAVAILABLE_MESSAGE);
+      const body = {};
+      for (const k of REMIX_CREATE_KEYS) if (args[k] !== undefined) body[k] = args[k];
+      if (body.kind === 'mashup') {
+        if (typeof body.vocalTrackId !== 'string' || typeof body.instTrackId !== 'string') fail('A mashup needs vocalTrackId and instTrackId');
+      } else if (typeof body.trackId !== 'string' || !body.trackId) fail('trackId is required');
+      let out;
+      try { out = await remix.create(body); } catch (err) { fail(err?.message || String(err)); }
+      return isObj(out?.job) ? { job: { id: out.job.id, state: out.job.state, title: out.job.title, assetId: out.job.assetId ?? null } } : {};
+    },
+    /** Play a ready remix asset next (like queueTracks with one id). */
+    async 'remix.enqueue'(args) {
+      const id = typeof args.id === 'string' ? args.id : typeof args.assetId === 'string' ? args.assetId : null;
+      if (!id || id.length > MAX_TRACK_ID) fail('id (the remix asset id) is required');
+      const s = requireRunning();
+      if (typeof s.enqueue !== 'function') fail(QUEUE_UNSUPPORTED_MESSAGE);
+      try { await remix?.invalidate?.(); } catch { /* the cached library is used */ }
+      let out;
+      try { out = await s.enqueue([{ id }]); } catch (err) { fail(err?.message || String(err)); }
+      const skipped = Array.isArray(out?.skipped) ? out.skipped.slice(0, 1) : [];
+      return { queued: num(out?.queued), skipped };
+    },
+    /** off / suggest / auto: how far the DJ goes on its own with remixes (persisted with the remix settings). */
+    async 'remix.setAuto'(args) {
+      if (!REMIX_AUTO_LEVELS.includes(args.auto)) fail(`auto must be one of ${REMIX_AUTO_LEVELS.join(', ')}`);
+      if (typeof remix?.director?.setAuto !== 'function') fail(REMIX_UNAVAILABLE_MESSAGE);
+      try { await remix.director.setAuto(args.auto); } catch (err) { fail(err?.message || String(err)); }
+      return { auto: args.auto };
+    },
     like: (args) => rate('like', args),
     dislike: (args) => rate('dislike', args),
     ban: (args) => rate('ban', args),
@@ -807,7 +877,9 @@ export function createController({
   async function handleMessage(msg) {
     if (!isObj(msg)) return;
     if (msg.type === 'command') {
-      const result = await dispatch(msg.cmd, msg.args);
+      const result = HOST_ONLY_COMMANDS.has(msg.cmd) && msg.from !== 'agent'
+        ? { ok: false, error: HOST_ONLY_MESSAGE }
+        : await dispatch(msg.cmd, msg.args);
       const ack = { type: 'ack', id: msg.id, ok: result.ok };
       if (!result.ok) ack.error = result.error;
       else if (result.result) ack.result = result.result;

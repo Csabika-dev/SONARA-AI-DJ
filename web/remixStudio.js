@@ -10,8 +10,23 @@ import { DEFAULT_LANGUAGE, LANGUAGES, localizeMessage, lm, t } from './i18n/inde
 
 export { STEM_EDIT_PRESETS, STEMS, INTRO_BARS, QUALITIES, GAIN_MIN_DB, GAIN_MAX_DB, DEFAULT_REBALANCE };
 export { DRUM_MODES, LENGTH_IDS, MIX_BLOCKS, STYLE_IDS, VOCAL_LEVEL_DB, VOCAL_REMIX_DEFAULTS };
-/** The Studio's two kinds of remix: stem edits (phase 1) and vocal remixes (phase 3). */
-export const REMIX_MODES = Object.freeze(['edit', 'vocal']);
+/** The Studio's modes: stem edits (phase 1), vocal remixes (phase 3), mashups (phase 4) and automatic remixing (phase 5). */
+export const REMIX_MODES = Object.freeze(['edit', 'vocal', 'mashup', 'auto']);
+/** The remix.auto levels (src/engine/remixAdvisor.js REMIX_AUTO_LEVELS); 'suggest' is the default. */
+export const AUTO_LEVELS = Object.freeze(['off', 'suggest', 'auto']);
+export const DEFAULT_AUTO = 'suggest';
+/** Every reason code src/engine/mashup.js scorePair gives, plus the server's 'no-slot'; each has EN+HU text (msg.mashup.*). */
+export const MASHUP_REASONS = Object.freeze([
+  'same-track', 'not-analysed', 'tempo-unknown', 'tempo-too-far', 'tempo-folded', 'tempo-close', 'tempo-stretch', 'key-unknown',
+  'key-clash', 'key-match', 'key-shift', 'meter-mismatch', 'meter-uncertain', 'drift', 'vocals-unknown', 'too-few-vocals',
+  'vocals-ok', 'inst-vocals-unknown', 'inst-too-vocal', 'inst-stem', 'inst-ok', 'energy-close', 'energy-far', 'genre-match',
+  'genre-far', 'no-slot',
+]);
+/** Reasons that speak against a pair (shown with a warning tone). */
+const BAD_REASONS = new Set(['same-track', 'not-analysed', 'tempo-unknown', 'tempo-too-far', 'key-unknown', 'key-clash', 'meter-mismatch',
+  'meter-uncertain', 'drift', 'vocals-unknown', 'too-few-vocals', 'inst-vocals-unknown', 'inst-too-vocal', 'energy-far', 'genre-far', 'no-slot', 'tempo-stretch']);
+/** Arrangement sections (src/remix/arrange.js ROLES) with a colour each in the strip. */
+export const ARRANGEMENT_SECTIONS = Object.freeze(['intro', 'build', 'main', 'breakdown', 'drop', 'outro']);
 export const SETUP_STAGES = Object.freeze(['check', 'gpu', 'download-uv', 'python', 'venv', 'torch', 'packages', 'model', 'selftest']);
 export const SETUP_ERRORS = Object.freeze(['download', 'checksum', 'extract', 'python', 'venv', 'torch', 'packages', 'model', 'selftest', 'busy']);
 export const JOB_ERRORS = Object.freeze(['low-vram', 'low-memory', 'decode', 'cuda', 'worker-crashed', 'spawn', 'not-installed', 'source-missing', 'source-changed', 'needs-analysis', 'too-long', 'model', 'internal', 'drift', 'meter-uncertain', 'style-tempo', 'no-vocals', 'stretch']);
@@ -119,6 +134,7 @@ export const percentLabel = (v) => `${Math.round((Number(v) || 0) * 100)}%`;
 /** What a job or asset row says about the remix: the stem edit's preset, or the vocal remix's style and tempo. */
 export function remixLabel(item) {
   const s = item?.settings || item?.spec || {};
+  if (item?.kind === 'mashup' || s.kind === 'mashup') return t('remix.mode.mashup');
   if (item?.kind === 'vocal-remix' || s.kind === 'vocal-remix') {
     const style = STYLE_IDS.includes(s.style) ? t(`remix.style.${s.style}`) : t('remix.mode.vocal');
     const bpm = Number(item?.bpm ?? item?.summary?.bpm);
@@ -191,7 +207,9 @@ export function jobStatusText(job) {
   // generic line: the raw technical text stays in the server log.
   const code = job.error?.code;
   const msg = job.error?.message;
-  const why = JOB_ERRORS.includes(code) ? t(`remix.err.${code}`) : isKnownMessage(msg) ? lm(msg) : t('remix.err.internal');
+  const why = JOB_ERRORS.includes(code) ? t(`remix.err.${code}`)
+    : MASHUP_REASONS.includes(code) ? t(`msg.mashup.${code}`)
+    : isKnownMessage(msg) ? lm(msg) : t('remix.err.internal');
   return t('remix.job.error', { error: why });
 }
 
@@ -213,3 +231,178 @@ export function jobView(job) {
 
 /** True while any job still runs or waits (the page keeps polling). */
 export const anyActive = (jobs) => (Array.isArray(jobs) ? jobs : []).some((j) => ACTIVE.has(j?.state));
+
+// ---- mashups (phase 4) and automatic mode (phase 5)
+
+/** One scorePair reason in plain words, in the UI language (unknown codes: the server's text, translated if known). */
+export function reasonText(reason) {
+  const code = typeof reason === 'string' ? reason : reason?.code;
+  if (MASHUP_REASONS.includes(code)) return t(`msg.mashup.${code}`);
+  return lm(reason?.text || '') || '';
+}
+
+/** 'good' | 'bad' for a reason's tone. */
+export const reasonTone = (reason) => (BAD_REASONS.has(reason?.code ?? reason) ? 'bad' : 'good');
+
+/** '+1 semitone', '−2 semitones', 'no key change'. */
+export function semitoneLabel(n) {
+  const v = Math.round(Number(n) || 0);
+  if (!v) return t('remix.mashup.noShift');
+  return t('remix.mashup.shift', { sign: v > 0 ? '+' : '−', count: Math.abs(v) });
+}
+
+/** The vocal's tempo change: rate 1.04, target 126 → '+4 % → 126 BPM'; rate 1 → 'no tempo change'. */
+export function tempoChangeLabel(rate, targetBpm) {
+  const r = Number(rate);
+  const pct = Number.isFinite(r) && r > 0 ? Math.round((r - 1) * 1000) / 10 : 0;
+  const bpm = Number.isFinite(Number(targetBpm)) && targetBpm > 0 ? Math.round(targetBpm * 10) / 10 : null;
+  if (!pct) return bpm ? t('remix.mashup.noStretchAt', { bpm }) : t('remix.mashup.noStretch');
+  const change = `${pct > 0 ? '+' : '−'}${Math.abs(pct)} %`;
+  return bpm ? t('remix.mashup.stretchAt', { change, bpm }) : change;
+}
+
+/** 0.734 → 73 (the compatibility meter, 0..100). */
+export const scorePercent = (score) => Math.round(Math.min(1, Math.max(0, Number(score) || 0)) * 100);
+
+/**
+ * One row of the pair list or the manual score box. `c`: a candidate (or a /score answer).
+ * → { ok, percent, meterLabel, key, tempo, reasons: [{ code, text, tone }], refuse: text|'' }
+ */
+export function mashupView(c) {
+  const ok = c?.ok !== false && !c?.refuse;
+  const percent = ok ? scorePercent(c?.score) : 0;
+  const reasons = (Array.isArray(c?.reasons) ? c.reasons : [])
+    .filter((r) => r && typeof r.code === 'string')
+    .map((r) => ({ code: r.code, text: reasonText(r), tone: reasonTone(r) }));
+  return {
+    ok,
+    percent,
+    meterLabel: t('remix.mashup.compat', { percent }),
+    key: semitoneLabel(c?.semitones),
+    tempo: tempoChangeLabel(c?.rate, c?.targetBpm),
+    reasons,
+    refuse: ok ? '' : reasonText({ code: c?.refuse, text: c?.error }),
+  };
+}
+
+/** 'Artist – Title' of a candidate side ({ id, title, artist }). */
+export const sideLabel = (side) => `${side?.artist || t('live.unknownArtist')} – ${side?.title || t('live.unknownTitle')}`;
+
+/**
+ * The POST /api/remix body for a mashup (docs/REMIX.md). → { ok: true, body } | { ok: false, error }
+ * vocalLevel: dB, −12..+6; effects: 0..1.
+ */
+export function buildMashupRequest({ vocalTrackId, instTrackId, quality = 'fast', vocalLevel = 0, effects } = {}) {
+  if (typeof vocalTrackId !== 'string' || !vocalTrackId || typeof instTrackId !== 'string' || !instTrackId) return { ok: false, error: t('remix.mashup.pickBoth') };
+  if (vocalTrackId === instTrackId) return { ok: false, error: t('msg.mashup.same-track') };
+  const body = { kind: 'mashup', vocalTrackId, instTrackId, quality: QUALITIES.includes(quality) ? quality : 'fast' };
+  const level = Number(vocalLevel);
+  if (Number.isFinite(level) && level !== 0) body.vocalLevel = Math.min(6, Math.max(-12, level));
+  const fx = Number(effects);
+  if (Number.isFinite(fx)) body.effects = Math.min(1, Math.max(0, fx));
+  return { ok: true, body };
+}
+
+/** The remix.auto level from a GET/POST /api/remix/settings answer ({ auto } or { settings: { auto } }). */
+export function autoLevelOf(answer) {
+  const v = answer?.settings?.auto ?? answer?.auto;
+  return AUTO_LEVELS.includes(v) ? v : DEFAULT_AUTO;
+}
+
+/**
+ * The automatic-remix list from DJ state `remix` ({ auto, pending:[{trackId, action, status, percent}], ready:[assetIds] }).
+ * `titleOf(id)`: a display title for a track or asset id. → [{ id, title, status, percent|null, ready }]
+ */
+export function autoRows(remix, titleOf = (id) => id) {
+  const pending = Array.isArray(remix?.pending) ? remix.pending : [];
+  // Only what the DJ prepared during this set (DJState.remix.prepared), not every remix in the library (remix.ready).
+  const ready = (Array.isArray(remix?.prepared) ? remix.prepared : Array.isArray(remix?.ready) ? remix.ready : []).slice(0, 20);
+  const rows = [];
+  for (const p of pending) {
+    if (!p || typeof p.trackId !== 'string') continue;
+    const action = typeof p.action === 'string' ? p.action : '';
+    const what = action === 'mashup' ? t('remix.mode.mashup') : action === 'vocal-remix' || action === 'vocal' ? t('remix.mode.vocal') : action ? t('remix.mode.edit') : '';
+    const pct = Number.isFinite(p.percent) ? Math.round(p.percent) : null;
+    const status = p.status === 'running' ? t('remix.auto.making', { percent: pct ?? 0 }) : p.status === 'error' ? t('remix.auto.failed') : t('remix.job.queued');
+    rows.push({ id: `p:${p.trackId}:${action}`, title: `${titleOf(p.trackId)}${what ? ` · ${what}` : ''}`, status, percent: p.status === 'running' ? pct : null, ready: false });
+  }
+  for (const id of ready) {
+    if (typeof id !== 'string') continue;
+    rows.push({ id: `r:${id}`, title: titleOf(id), status: t('remix.job.done'), percent: null, ready: true });
+  }
+  // What the advisor would remix next (the 'suggest' level's output): listed, never made without the user.
+  const busy = new Set(pending.map((p) => p?.trackId));
+  const suggestions = Array.isArray(remix?.suggestions) ? remix.suggestions : [];
+  for (const g of suggestions.slice(0, 5)) {
+    if (!g || typeof g.trackId !== 'string' || busy.has(g.trackId)) continue;
+    const what = g.action === 'mashup' ? t('remix.mode.mashup') : g.action === 'vocal-remix' ? t('remix.mode.vocal') : t('remix.mode.edit');
+    const name = titleOf(g.trackId) !== g.trackId ? titleOf(g.trackId) : (typeof g.title === 'string' && g.title) || g.trackId;
+    rows.push({ id: `s:${g.trackId}:${g.action}`, title: `${name} · ${what}`, status: t('remix.auto.suggested'), percent: null, ready: false });
+  }
+  return rows;
+}
+
+/** 245.3 → '4:05'. */
+export function durationLabel(sec) {
+  const s = Number(sec);
+  if (!Number.isFinite(s) || s <= 0) return '';
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+}
+
+/**
+ * The asset manager line: kind, sources, duration, size (only what the asset has).
+ * `titleOf(trackId)`: the source's title. → { kind, sources, duration, size, line }
+ */
+export function assetDetails(a, titleOf = () => '') {
+  const kind = a?.kind === 'mashup' ? t('remix.mode.mashup') : a?.kind === 'vocal-remix' ? t('remix.mode.vocal') : t('remix.mode.edit');
+  const sources = (Array.isArray(a?.sources) ? a.sources : [])
+    .map((s) => {
+      const name = s?.title || titleOf(s?.trackId) || '';
+      if (!name) return '';
+      return s?.role === 'vocals' ? t('remix.asset.vocalsFrom', { title: name }) : s?.role === 'instrumental' ? t('remix.asset.instFrom', { title: name }) : name;
+    })
+    .filter(Boolean).join(' + ');
+  const duration = durationLabel(a?.duration);
+  const size = Number(a?.bytes) > 0 ? formatSize(a.bytes) : '';
+  return { kind, sources, duration, size, line: [kind, sources, duration, size].filter(Boolean).join(' · ') };
+}
+
+/** Mashup arrangement roles (src/engine/mashup.js alignVocals) → strip sections. */
+const MASHUP_ROLE_SECTIONS = Object.freeze({ intro: 'intro', build: 'build', vocal: 'main', instrumental: 'breakdown', outro: 'outro' });
+
+/**
+ * The arrangement strip: [{ section, left, width }] in percent, or [] without usable data. Takes vocal-remix
+ * sections ({ section, startBar, bars }) or mashup phrases ({ start, end (seconds), role }).
+ */
+export function arrangementBlocks(arrangement) {
+  const all = Array.isArray(arrangement) ? arrangement : [];
+  const r = (x) => Math.round(x * 100) / 100;
+  const list = all.filter((x) => x && ARRANGEMENT_SECTIONS.includes(x.section) && Number.isFinite(x.startBar) && Number(x.bars) > 0);
+  if (list.length) {
+    const total = Math.max(...list.map((x) => x.startBar + x.bars));
+    if (!(total > 0)) return [];
+    return list.map((x) => ({ section: x.section, left: r((x.startBar / total) * 100), width: r((x.bars / total) * 100) }));
+  }
+  const timed = all.filter((x) => x && Object.hasOwn(MASHUP_ROLE_SECTIONS, x.role) && Number.isFinite(x.start) && Number.isFinite(x.end) && x.end > x.start);
+  if (!timed.length) return [];
+  const total = Math.max(...timed.map((x) => x.end));
+  if (!(total > 0)) return [];
+  return timed.map((x) => ({ section: MASHUP_ROLE_SECTIONS[x.role], left: r((x.start / total) * 100), width: r(((x.end - x.start) / total) * 100) }));
+}
+
+/** The engine card's device line: the GPU's name (or processor) and the measured speed. Only real data; '' when unknown. */
+export function engineDeviceLine(runtime) {
+  if (!runtime?.installed) return '';
+  const gpu = runtime.device === 'cuda' || runtime.device === 'mps';
+  const device = gpu ? (typeof runtime.gpu === 'string' && runtime.gpu ? runtime.gpu : t('remix.engine.deviceGpu')) : t('remix.engine.deviceCpu');
+  const speed = Number.isFinite(runtime.speed) && runtime.speed > 0 ? (runtime.speed >= 10 ? Math.round(runtime.speed) : runtime.speed.toFixed(1)) : null;
+  return speed ? t('remix.engine.deviceSpeed', { device, speed }) : t('remix.engine.deviceOnly', { device });
+}
+
+/** The source track of an asset for the Original side of the A/B preview: the vocal (mashup) or the only source. */
+export function originalOf(asset) {
+  const src = Array.isArray(asset?.sources) ? asset.sources : [];
+  const pick = src.find((s) => s?.role === 'vocals') || src[0];
+  return typeof pick?.trackId === 'string' ? pick.trackId : null;
+}

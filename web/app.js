@@ -190,10 +190,27 @@ async function boot() {
     recentErrors.set(message, now);
     toast(message, { error: true });
   };
+  // Remix Studio phase 5: one director for every session. It prepares remixes of upcoming tracks (auto level) and
+  // lets the session play READY ones instead of the original; it never delays a deck load. Host-only routes.
+  const remixServices = {
+    getSettings: () => api.get('/api/remix/settings'),
+    saveSettings: (patch) => api.post('/api/remix/settings', patch),
+    runtime: () => api.get('/api/remix/runtime'),
+    jobs: () => api.get('/api/remix/jobs'),
+    createRemix: (body) => api.post('/api/remix', body),
+    readyAssets: () => sources.local.catalog.remixes?.() ?? [],
+    invalidate: () => sources.local.catalog.invalidate?.(),
+  };
+  let remixDirector = null;
+  try {
+    remixDirector = mods.createRemixDirector({ services: remixServices, advisor: mods.remixAdvisor, log });
+  } catch (err) {
+    console.warn('[sonara] remix director', err);
+  }
   const createSession = (id) => {
     const { catalog, performer } = ensureSource(id);
     // The session's prepare() calls are observed for the Up-next "listening ahead" indicator (DJState.next).
-    const session = new mods.DJSession({ catalog: analysisTracker.wrapCatalog(catalog), performer, planner, storage, rng: Math.random, log });
+    const session = new mods.DJSession({ catalog: analysisTracker.wrapCatalog(catalog), performer, planner, storage, rng: Math.random, log, remix: remixDirector });
     session.on('log', (e) => { if (e?.level === 'error') errorToast(e.message); }); // console logging via `log`
     return session;
   };
@@ -234,6 +251,8 @@ async function boot() {
     onError: (message) => errorToast(message),
     // Phones can press START too: refuse with the same plain reason the Start view shows.
     startGuard: () => (source === CAPTURE ? captureBlock() : null),
+    // Remix Studio commands (remix.create / remix.enqueue / remix.setAuto) and DJState.remix.
+    remix: { director: remixDirector, create: remixServices.createRemix, invalidate: remixServices.invalidate },
   });
 
   async function setSource(next) {
@@ -332,6 +351,24 @@ async function boot() {
       cancelSetup: () => api.post('/api/remix/runtime/cancel', {}),
       jobs: () => api.get('/api/remix/jobs'),
       create: (body) => api.post('/api/remix', body),
+      // Mashups and automatic mode (contract item 4).
+      mashupCandidates: ({ vocal, inst, limit } = {}) => {
+        const q = new URLSearchParams();
+        if (vocal) q.set('vocal', vocal);
+        if (inst) q.set('inst', inst);
+        if (limit) q.set('limit', String(limit));
+        const qs = q.toString();
+        return api.get(`/api/remix/mashup/candidates${qs ? `?${qs}` : ''}`);
+      },
+      mashupScore: (vocal, inst) => api.get(`/api/remix/mashup/score?vocal=${encodeURIComponent(vocal)}&inst=${encodeURIComponent(inst)}`),
+      createMashup: (body) => api.post('/api/remix', { ...body, kind: 'mashup' }),
+      getSettings: () => remixServices.getSettings(),
+      saveSettings: async (patch) => {
+        const out = await remixServices.saveSettings(patch);
+        // Keep the director in step with a level changed in the Studio (it also re-reads the settings every 15 s).
+        if (patch && typeof patch.auto === 'string') remixDirector?.refresh?.({ force: true }).catch(() => {});
+        return out;
+      },
       cancelJob: (id) => api.post(`/api/remix/jobs/${encodeURIComponent(id)}/cancel`, {}),
       runNow: (id) => api.post(`/api/remix/jobs/${encodeURIComponent(id)}/run-now`, {}),
       assets: () => api.get('/api/remix/assets'),
@@ -498,12 +535,13 @@ async function boot() {
 
 /** Loads every module the host needs; a failure is reported on the boot screen. */
 async function loadModules() {
-  const [session, engineMod, api, localCatalog, analyzer, ytCatalog, localPerformer, ytPerformer, profiles, moods, journey, common] = await Promise.all([
+  const [session, engineMod, api, localCatalog, analyzer, ytCatalog, localPerformer, ytPerformer, profiles, moods, journey, common, remixAdvisor, remixDirector] = await Promise.all([
     import('../src/engine/session.js'), import('../src/audio/engine.js'), import('../src/providers/api.js'),
     import('../src/providers/localCatalog.js'), import('../src/providers/analyzerClient.js'),
     import('../src/providers/youtubeCatalog.js'), import('../src/providers/localPerformer.js'),
     import('../src/providers/youtubePerformer.js'), import('../src/audio/profiles.js'),
     import('../src/engine/moods.js'), import('../src/engine/journey.js'), import('../src/providers/common.js'),
+    import('../src/engine/remixAdvisor.js'), import('../src/engine/remixDirector.js'),
   ]);
   return {
     DJSession: session.DJSession, createAudioEngine: engineMod.createAudioEngine, createApi: api.createApi,
@@ -511,6 +549,7 @@ async function loadModules() {
     createYouTubeCatalog: ytCatalog.createYouTubeCatalog, createLocalPerformer: localPerformer.createLocalPerformer,
     createYouTubePerformer: ytPerformer.createYouTubePerformer, profiles, MOODS: moods.MOODS, getMood: moods.getMood, journey,
     isAnalysed: common.isAnalysed,
+    remixAdvisor, createRemixDirector: remixDirector.createRemixDirector,
     capture: await loadCaptureModules(),
   };
 }

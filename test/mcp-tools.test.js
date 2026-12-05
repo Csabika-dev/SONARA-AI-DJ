@@ -53,7 +53,7 @@ describe('tool table', () => {
   test('exactly the 15 contract tools, each with a title, a description and a zod shape', () => {
     const list = createTools(fakeLink());
     assert.deepEqual(list.map((t) => t.name), TOOL_NAMES);
-    assert.equal(TOOL_NAMES.length, 15);
+    assert.equal(TOOL_NAMES.length, 17);
     for (const t of list) {
       assert.ok(t.title && t.description.length > 20, t.name);
       assert.equal(typeof t.inputSchema, 'object');
@@ -85,6 +85,18 @@ describe('commands', () => {
       assert.deepEqual(res.structuredContent, { ok: true });
       assert.deepEqual(link.commands.at(-1), [cmd, {}]);
     }
+  });
+
+  test('set_auto_remix and play_remix forward to the remix commands; get_status shows remix', async () => {
+    const link = fakeLink({ acks: { 'remix.setAuto': { ok: true, result: { auto: 'auto' } }, 'remix.enqueue': { ok: true, result: { queued: 1, skipped: [] } } } });
+    assert.deepEqual((await call(link, 'set_auto_remix', { level: 'auto' })).structuredContent, { auto: 'auto' });
+    assert.deepEqual(link.commands.at(-1), ['remix.setAuto', { auto: 'auto' }]);
+    assert.ok((await call(link, 'set_auto_remix', { level: 'always' })).invalid);
+    assert.deepEqual((await call(link, 'play_remix', { id: 'rx-1' })).structuredContent, { queued: 1, skipped: [] });
+    assert.deepEqual(link.commands.at(-1), ['remix.enqueue', { id: 'rx-1' }]);
+    const st = toStatus({ server: true, host: true, state: { remix: { auto: 'suggest', pending: [{ trackId: 't', action: 'vocal-remix', status: 'running', percent: 5 }], ready: ['rx-1'], prepared: [], suggestions: [] } } });
+    assert.deepEqual(st.remix, { auto: 'suggest', pending: [{ trackId: 't', action: 'vocal-remix', status: 'running', percent: 5 }], ready: ['rx-1'], prepared: [] });
+    assert.equal(toStatus({ server: true, host: true, state: {} }).remix, null);
   });
 
   test('start_set passes mood and text; set_vibe needs one of them', async () => {

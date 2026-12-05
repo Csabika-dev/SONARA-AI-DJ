@@ -92,6 +92,15 @@ test('localCatalog: Remix Studio assets are never discovered on their own, only 
   assert.deepEqual(looked.map((t) => t.id), [rx.id], '"Add to set" still finds it');
 });
 
+test('localCatalog: remixes() lists only ready remix assets (for the remix director)', async () => {
+  const ready = { id: 'rx-00000000000000a1', title: 'A (House Remix)', artist: 'X', duration: 240, bpm: 124, key: '8A', energy: 0.7, estimated: false,
+    remix: { kind: 'vocal-remix', style: 'house', sources: ['a1'], status: 'ready' } };
+  const stale = { ...ready, id: 'rx-00000000000000a2', remix: { ...ready.remix, status: 'stale' } };
+  const cat = createLocalCatalog({ api: fakeApi({ tracks: [...libraryTracks(), ready, stale] }), analyzer: null });
+  assert.deepEqual((await cat.remixes()).map((t) => t.id), [ready.id]);
+  assert.ok(!(await cat.discover({}, { exclude: new Set(), limit: 40 })).some((t) => t.remix), 'still not discovered');
+});
+
 test('localCatalog: library is cached for 60 s, then refreshed; stale copy survives a failed refresh', async () => {
   let now = 0;
   const api = fakeApi();
