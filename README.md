@@ -221,8 +221,10 @@ microphone permission, which SONARA uses for nothing else (it stops the micropho
 ## Phone app
 
 The Android remote lives in [`mobile/`](mobile/README.md): build or install instructions, how to pair, and firewall
-notes. In short: phone and computer on the same Wi-Fi, enter the address shown in Settings (for example
-`192.168.1.20:4870`) and the pairing code. "Forget paired phones" in Settings revokes every phone.
+notes. In short: phone and computer on the same Wi-Fi, then scan the QR code in **Settings → Phone remote** with the
+phone camera (or in the app), or type the address shown there (for example `192.168.1.20:4870`) and the pairing code.
+The QR opens a small `/link` page that hands the code to SONARA Remote; the code stays in the URL fragment, so it never
+reaches a server log ([docs/QR-LINKING.md](docs/QR-LINKING.md)). "Forget paired phones" in Settings revokes every phone.
 
 The server is meant for your home network. For access from outside, use a VPN such as Tailscale; don't expose the
 port to the internet.

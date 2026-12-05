@@ -32,7 +32,7 @@ export const glow = {
   elevation: 12,
 };
 
-export const radius = { sm: 10, md: 16, lg: 24, pill: 999 };
+export const radius = { sm: 10, md: 16, lg: 24, xl: 32, pill: 999 };
 
 export const space = (n) => n * 4;
 
@@ -43,3 +43,39 @@ export const type = {
   label: { fontSize: 13, fontWeight: '600', color: colors.muted, letterSpacing: 0.8, textTransform: 'uppercase' },
   small: { fontSize: 13, color: colors.muted },
 };
+
+// ---- Liquid glass (docs/PHONE-GLASS.md §3.1) ----------------------------------------------------------------
+// Translucent layers over a slowly drifting purple aurora. White and violet only: no hue between 290 and 350.
+
+/** Fills, strokes and highlights for glass panels. */
+export const glass = Object.freeze({
+  fill: 'rgba(255,255,255,0.06)',
+  fillHi: 'rgba(255,255,255,0.10)',
+  fillClear: 'rgba(255,255,255,0.03)',
+  tint: 'rgba(139,92,246,0.10)',
+  tintStrong: 'rgba(139,92,246,0.18)',
+  stroke: 'rgba(255,255,255,0.14)',
+  strokeTop: 'rgba(255,255,255,0.35)',
+  strokeBottom: 'rgba(167,139,250,0.10)',
+  sheen: ['rgba(255,255,255,0.18)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0)'],
+  sheenLocations: [0, 0.35, 1],
+  specular: ['rgba(255,255,255,0)', 'rgba(255,255,255,0.55)', 'rgba(255,255,255,0)'],
+  caustic: 'rgba(196,181,253,0.18)',
+  shadow: 'rgba(0,0,0,0.6)',
+  innerGlow: 'rgba(124,58,237,0.25)',
+  textShadow: 'rgba(0,0,0,0.35)',
+});
+
+/** The animated backdrop behind every screen. */
+export const aurora = Object.freeze({
+  base: '#05030A',
+  orbs: ['#7C3AED', '#6D28D9', '#A855F7', '#4C1D95'],
+});
+
+/** Spring and timing constants shared by the glass components. */
+export const motion = Object.freeze({
+  press: { speed: 40, bounciness: 6 }, // Animated.spring, scale 0.96
+  grab: { friction: 7, tension: 120 }, // slider grab / release
+  fadeMs: 220,
+  drift: [9000, 11000, 12500, 14000], // orb loop durations
+});

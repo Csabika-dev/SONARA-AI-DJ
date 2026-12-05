@@ -50,3 +50,23 @@ export async function forgetToken(host) {
     }
   }
 }
+
+const MEDIA_KEY = 'sonara.remote.media.v1';
+
+/** Phone media-control settings as stored (raw object or null); normalize with mediaMap.normalizeMediaSettings. */
+export async function loadMediaSettings() {
+  try {
+    const raw = await AsyncStorage.getItem(MEDIA_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMediaSettings(settings) {
+  try {
+    await AsyncStorage.setItem(MEDIA_KEY, JSON.stringify(settings));
+  } catch {
+    /* storage is best effort */
+  }
+}

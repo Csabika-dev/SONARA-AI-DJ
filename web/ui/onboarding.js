@@ -5,6 +5,7 @@
 import { h, setText, toast } from './dom.js';
 import { L, formatNumber, lm, t } from '../i18n/index.js';
 import { createFreeAiSetup, createOllamaClient, freeAiReady } from './settingsPanel.js';
+import { createPairQr } from './pairQr.js';
 
 export const WELCOME_KEY = 'sonara.welcome';
 
@@ -215,13 +216,14 @@ export function createOnboarding({
   // ---- step 3: phone remote
   const lanLine = h('p.hint.onb-lan', {}, lanAddressText([], pairPort));
   const code = h('p.pair-code.onb-code', { 'aria-live': 'polite', 'aria-label': L('phone.code') }, '······');
+  const qr = createPairQr(); // scan to pair (docs/QR-LINKING.md); the typed address + code stay beside it
   const stepPhone = h('section.onb-step', { 'aria-labelledby': 'onb-title-2' },
     h('h2#onb-title-2.onb-title', { tabindex: '-1' }, L(STEPS[2].key)),
     h('ol.steps', {},
       h('li', {}, L('onb.phone1'), link(LINKS.apk, L('onb.apk')), '.'),
       h('li', {}, L('phone.step2')),
       h('li', {}, L('onb.phone3'))),
-    lanLine, code,
+    h('div.onb-pair', {}, qr.el, h('div.onb-pair-typed', {}, lanLine, code)),
     h('p.hint', {}, L('onb.codeInSettings')));
 
   const stepEls = [stepSource, stepAi, stepPhone];
@@ -365,8 +367,10 @@ export function createOnboarding({
       const info = await services.hostInfo();
       if (info?.pairingCode != null) setText(code, formatPairCode(info.pairingCode));
       setText(lanLine, lanAddressText(info?.lanUrls, pairPort));
+      qr.update({ lanUrls: info?.lanUrls ?? [], code: info?.pairingCode });
     } catch {
       setText(lanLine, lanAddressText([], pairPort));
+      qr.update({ lanUrls: [] });
     }
   }
 
@@ -445,7 +449,7 @@ export function createOnboarding({
     return true;
   }
 
-  function setPairingCode(value) { if (value != null) setText(code, formatPairCode(value)); }
+  function setPairingCode(value) { if (value != null) { setText(code, formatPairCode(value)); qr.setCode(value); } }
 
   render();
   return { el, open, close, maybeShow, setPairingCode, isOpen: () => Boolean(el.open), get step() { return step; } };

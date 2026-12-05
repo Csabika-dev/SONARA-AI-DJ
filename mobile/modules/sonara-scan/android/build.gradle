@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.sonara.remote'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.sonarascan"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Google code scanner: Google Play services shows the scanner UI, so the app needs no camera permission.
+  implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'
+}

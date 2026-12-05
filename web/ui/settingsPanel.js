@@ -6,11 +6,12 @@
 
 import { h, prefersReducedMotion, setFlag, setText, toast } from './dom.js';
 import { analysisStatus } from './format.js';
+import { createPairQr } from './pairQr.js';
 import { L, getLanguage, lm, onLanguageChange, t } from '../i18n/index.js';
 
 /**
  * createSettingsPanel({ services }) where services (implemented in app.js against the real server) =
- *  { health() -> /api/health, hostInfo() -> { pairingCode }, setMusicDir(path), regeneratePairing() -> { pairingCode }?,
+ *  { health() -> /api/health, hostInfo() -> { pairingCode, lanUrls }, setMusicDir(path), regeneratePairing() -> { pairingCode }?,
  *    forgetPhones(), libraryProgress() -> { total, analysed },
  *    output: the output device manager (web/output.js) or null, setOutput(deviceId) -> Promise<{ ok, error? }>,
  *    aiStatus(refresh) -> GET /api/ai, setAiSettings(patch) -> POST /api/ai/settings, testAi(text) -> POST /api/ai/test,
@@ -82,6 +83,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
 
   const code = h('p.pair-code', { 'aria-live': 'polite' }, '······');
   const lanLine = h('p.hint.pair-lan');
+  const qr = createPairQr(); // the pairing QR (docs/QR-LINKING.md); the typed address + code stay below it
   const regenBtn = h('button.btn-secondary.small', { type: 'button', onclick: regenerate }, L('phone.newCode'));
   const forgetBtn = h('button.btn-danger.small', { type: 'button', onclick: forget }, L('phone.forget'));
 
@@ -120,6 +122,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     section('phone', L('settings.phone'), null,
       h('div.pair', {},
         h('div.pair-card', {},
+          qr.el,
           h('span.label', {}, L('phone.code')), code,
           h('div.button-row', {}, regenBtn, forgetBtn)),
         h('div.pair-how', {},
@@ -298,6 +301,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     if (host.status === 'fulfilled') setText(code, formatCode(host.value.pairingCode));
     lastHost = host.status === 'fulfilled' ? host.value : null;
     renderLan(lastHost);
+    qr.update({ lanUrls: lastHost?.lanUrls ?? [], code: lastHost?.pairingCode });
   }
 
   function renderHealth(health) {
@@ -536,7 +540,9 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   async function regenerate() {
     try {
       const res = await services.regeneratePairing();
-      setText(code, formatCode(res?.pairingCode ?? (await services.hostInfo()).pairingCode));
+      const next = res?.pairingCode ?? (await services.hostInfo()).pairingCode;
+      setText(code, formatCode(next));
+      qr.setCode(next);
       toast(t('phone.codeReady'));
     } catch (err) { toast(t('phone.codeFailed', { error: lm(err.message) }), { error: true }); }
   }
@@ -550,7 +556,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   }
 
   /** Shows a pairing code the server pushed (it rotates after failed attempts or when regenerated). */
-  function setPairingCode(value) { if (value != null) setText(code, formatCode(value)); }
+  function setPairingCode(value) { if (value != null) { setText(code, formatCode(value)); qr.setCode(value); } }
 
   return { el, open, refresh, setPairingCode };
 }

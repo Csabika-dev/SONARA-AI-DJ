@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08080b">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>SONARA Remote</title>
+  <!-- Served at /link (server/static.js serveLinkPage). The pairing code is only in the URL fragment (#c=...),
+       which browsers never send to a server; link.js reads it. See docs/QR-LINKING.md. -->
+  <link rel="stylesheet" href="/web/styles/tokens.css">
+  <link rel="stylesheet" href="/web/styles/base.css">
+  <link rel="stylesheet" href="/web/styles/components.css">
+  <link rel="stylesheet" href="/web/link/link.css">
+  <script type="module" src="/web/link/link.js"></script>
+</head>
+<body>
+  <main class="link-card">
+    <div class="link-mark" aria-hidden="true">SONARA</div>
+    <h1 id="link-title" class="link-title">SONARA Remote</h1>
+    <p id="link-lead" class="link-lead"></p>
+    <p id="link-error" class="link-error" role="alert" hidden></p>
+    <a id="link-open" class="btn btn-primary link-open" hidden></a>
+    <p id="link-android" class="link-note" hidden></p>
+    <a id="link-get" class="btn btn-secondary link-get" rel="noopener noreferrer"></a>
+    <section class="link-manual" aria-labelledby="link-manual">
+      <h2 id="link-manual" class="link-manual-title"></h2>
+      <dl class="link-facts">
+        <dt id="link-address-label"></dt>
+        <dd id="link-address" class="link-mono"></dd>
+        <dt id="link-code-label"></dt>
+        <dd id="link-code" class="link-mono link-code"></dd>
+      </dl>
+    </section>
+    <noscript><p class="link-note">Open SONARA Remote and type this computer's address and the pairing code. / Nyisd meg a SONARA Remote-ot, és gépeld be a gép címét és a párosítókódot.</p></noscript>
+  </main>
+</body>
+</html>

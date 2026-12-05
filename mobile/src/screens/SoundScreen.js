@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRemote } from '../remote';
-import { EqControls, FxControls } from '../components/Controls';
+import { EqControls, FxControls, VolumeControl } from '../components/Controls';
+import { PressableScale } from '../components/Glass';
+import { MediaSettings } from '../components/MediaSettings';
 import { capabilitiesOf, soundNote } from '../provider';
 import { Card, GhostButton, Note, SectionLabel } from '../components/ui';
-import { colors, radius, space, type } from '../theme';
+import { colors, glass, radius, space, type } from '../theme';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { useT } from '../i18n/react';
 import { profileLabel } from '../i18n/host';
@@ -41,18 +43,18 @@ function Profiles({ state, enabled }) {
       {profiles.map((p) => {
         const active = p.id === current;
         return (
-          <Pressable
+          <PressableScale
             key={p.id}
             disabled={!enabled}
             onPress={() => pick(p.id)}
             accessibilityRole="radio"
             accessibilityState={{ checked: active, disabled: !enabled }}
-            style={[styles.profile, active && styles.profileActive]}
+            contentStyle={[styles.profile, active && styles.profileActive]}
           >
-            <View style={[styles.radio, active && styles.radioOn]} />
+            <View style={[styles.radio, active && styles.radioOn]}>{active ? <View style={styles.radioDot} /> : null}</View>
             <Text style={styles.profileName}>{profileLabel(p)}</Text>
             {p.custom ? <Text style={styles.badge}>{t('sound.yours')}</Text> : null}
-          </Pressable>
+          </PressableScale>
         );
       })}
       <View style={styles.saveRow}>
@@ -95,6 +97,10 @@ export function SoundScreen() {
       <Text style={type.hero}>{t('sound.title')}</Text>
       <Text style={styles.sub}>{t('sound.sub')}</Text>
 
+      <Card variant="thick">
+        <VolumeControl state={s} />
+      </Card>
+
       {!anySound ? <Note style={styles.ytNote}>{soundNote(s, 'any')}</Note> : null}
 
       <Card>
@@ -114,6 +120,7 @@ export function SoundScreen() {
 
       <Card>
         <SectionLabel>{t('sound.settings')}</SectionLabel>
+        <MediaSettings />
         <View style={styles.settingRow}>
           <Text style={styles.settingLabel}>{t('language.label')}</Text>
           <LanguageSwitch />
@@ -124,25 +131,38 @@ export function SoundScreen() {
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: space(5), paddingBottom: space(10), paddingTop: space(2) },
-  sub: { color: colors.muted, fontSize: 15, marginTop: space(2), marginBottom: space(5) },
+  wrap: { paddingHorizontal: space(5), paddingBottom: space(8), paddingTop: space(2) },
+  sub: { color: colors.muted, fontSize: 15, lineHeight: 21, marginTop: space(2), marginBottom: space(5) },
   ytNote: { color: colors.warn, fontSize: 14, marginBottom: space(4) },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyText: { color: colors.muted, fontSize: 16 },
   emptyLang: { marginTop: space(6) },
-  settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 },
   settingLabel: { color: colors.text, fontSize: 16, fontWeight: '500' },
   profile: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 48,
     paddingVertical: space(3),
     paddingHorizontal: space(3),
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'transparent',
     marginBottom: space(1),
   },
-  profileActive: { backgroundColor: colors.surfaceHi },
-  radio: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: colors.faint, marginRight: space(3) },
-  radioOn: { borderColor: colors.primary, backgroundColor: colors.primary },
+  profileActive: { backgroundColor: glass.tintStrong, borderColor: glass.stroke, borderTopColor: glass.strokeTop },
+  radio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: colors.faint,
+    marginRight: space(3),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioOn: { borderColor: colors.accentLight },
+  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accentLight },
   profileName: { color: colors.text, fontSize: 16, flex: 1 },
   badge: { color: colors.accentLight, fontSize: 12, fontWeight: '700' },
   saveRow: { flexDirection: 'row', alignItems: 'center', marginTop: space(3) },
@@ -150,10 +170,11 @@ const styles = StyleSheet.create({
     flex: 1,
     color: colors.text,
     fontSize: 15,
-    backgroundColor: colors.bg,
-    borderRadius: radius.sm,
+    minHeight: 44,
+    backgroundColor: glass.fillClear,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: glass.stroke,
     paddingHorizontal: space(3),
     paddingVertical: space(3),
     marginRight: space(3),

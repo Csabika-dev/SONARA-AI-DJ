@@ -25,11 +25,23 @@ export default Object.freeze({
   'connect.code': 'Párosítási kód',
   'connect.codeA11y': 'Hatjegyű párosítási kód',
   'connect.submit': 'Csatlakozás',
+  'connect.pairing': 'A párosítás már folyamatban van.',
   'connect.failed': 'Nem sikerült csatlakozni.',
   'connect.helpTitle': 'Hol találom ezeket?',
   'connect.helpWhere':
     'Nyisd meg a gépeden a SONARA alkalmazást. Ott látod a címet és egy hatjegyű párosítási kódot a telefonodhoz.',
   'connect.helpWifi': 'A telefonodnak és a gépednek ugyanazon a Wi-Fi-hálózaton kell lennie.',
+
+  // QR-kódos és mélylinkes párosítás (ConnectScreen szkenner, sonara:// linkek)
+  'scan.button': 'QR-kód beolvasása',
+  'scan.hint': 'Nyisd meg a SONARA-t a gépeden: a Beállítások > Telefonos távirányító mutatja a QR-kódot.',
+  'scan.or': 'vagy írd be',
+  'scan.unavailable': 'Az alkalmazás ezen verziója nem tud beolvasni. Olvasd be a QR-kódot a telefonod kamerájával, vagy írd be lent a címet és a kódot.',
+  'scan.failed': 'A szkenner nem indult el ezen a telefonon. Olvasd be a QR-kódot a telefonod kamerájával, vagy írd be lent a címet és a kódot.',
+  'link.notSonara': 'Ez a QR-kód nem SONARA-link.',
+  'link.alreadyPaired': 'Már párosítva vagy ezzel a géppel.',
+  'link.switching': 'Csatlakozás ide: {host}…',
+  'link.switched': 'Csatlakozva ide: {host}.',
 
   // Header
   'header.forget': 'Elfelejtés',
@@ -179,6 +191,21 @@ export default Object.freeze({
 
   // Controls
   'ctl.volume': 'Hangerő',
+  // glass. / vol. — liquid glass UI (PHONE-GLASS A)
+  'vol.title': 'Hangerő',
+  'vol.percent': '{pct}%',
+  'vol.up': 'Hangosítás',
+  'vol.down': 'Halkítás',
+  'vol.mute': 'Némítás',
+  'vol.unmute': 'Hang vissza',
+  'vol.muted': 'Némítva',
+  'vol.level.low': 'Halk',
+  'vol.level.mid': 'Közepes',
+  'vol.level.high': 'Hangos',
+  'vol.a11yHint': 'Húzd fel vagy le a számítógép hangerejének állításához',
+  'vol.offline': 'A hangerő akkor állítható, ha a SONARA csatlakozik',
+  'glass.nowPlaying': 'Most szól',
+  'glass.tabsA11y': 'Részek',
   'ctl.intensity': 'DJ-intenzitás',
   'ctl.gentle': 'Visszafogott',
   'ctl.balanced': 'Kiegyensúlyozott',
@@ -302,4 +329,21 @@ export default Object.freeze({
   'msg.badToken': 'Hiányzó vagy érvénytelen token',
   'msg.hostDisconnected': 'A DJ-gép kapcsolata megszakadt',
   'msg.hostNotConnected': 'A DJ-gép nincs csatlakozva',
+  // media. — phone media session and rear screen (PHONE-GLASS B)
+  'media.section': 'Telefonos vezérlés',
+  'media.volumeKeys': 'A telefon hangerőgombjai a SONARA-t állítják',
+  'media.lockScreen': 'Megjelenítés a zárolási és a hátsó kijelzőn',
+  'media.showRear': 'Megnyitás a hátsó kijelzőn',
+  'media.rearFailed': 'A hátsó kijelző nem engedte megnyitni a SONARA-t',
+  'media.note': 'A hangerőgombok zenelejátszás közben működnek. Némítani az appban tudsz. Lehet, hogy a hátsó kijelző zenekártyája nem mutatja a SONARA-t.',
+  'media.unavailable': 'A telefonos vezérléshez a telepített SONARA app kell',
+  'media.channelName': 'Lejátszásvezérlés',
+  'media.channelDescription': 'SONARA lejátszás és hangerő a telefonodon',
+  'media.play': 'Lejátszás',
+  'media.pause': 'Szünet',
+  'media.next': 'Következő',
+  'media.stop': 'Leállítás',
+  'media.openApp': 'SONARA megnyitása',
+  'media.notifPermission': 'Engedélyezd az értesítéseket, hogy a SONARA vezérlői megjelenjenek a zárolási képernyőn',
+  'media.ok': 'OK',
 });

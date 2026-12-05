@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { formatTime, resolveArtwork } from '../client';
 import { moodLabel } from '../moods';
 import { capabilitiesOf, providerLabel } from '../provider';
 import { useCommand, useRemote } from '../remote';
-import { BassBoostControls, EqControls, IntensityControl, VolumeControl } from '../components/Controls';
+import { BassBoostControls, EqControls, IntensityControl } from '../components/Controls';
+import { HeroVolume } from '../components/HeroVolume';
+import { GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
 import { FeedbackButtons, ListeningAhead, PlannerTag } from '../components/LiveExtras';
 import { Card, GhostButton, SectionLabel } from '../components/ui';
-import { colors, glow, gradient, radius, space } from '../theme';
+import { colors, glass, glow, gradient, radius, space } from '../theme';
 import { useT } from '../i18n/react';
 import { hostText } from '../i18n/host';
 
@@ -17,7 +19,7 @@ function Artwork({ uri, size }) {
   if (!uri || failedUri === uri) {
     return (
       <LinearGradient
-        colors={[colors.surfaceHi, colors.accentDeep + '66']}
+        colors={[glass.fillHi, colors.accentDeep + '66']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={{ width: size, height: size, borderRadius: size > 80 ? radius.md : radius.sm }}
@@ -36,22 +38,25 @@ function Artwork({ uri, size }) {
 function BigPlayButton({ running, onPress }) {
   const t = useT();
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={running ? t('play.stopA11y') : t('play.startA11y')}
-      style={({ pressed }) => [styles.bigWrap, { transform: [{ scale: pressed ? 0.97 : 1 }] }]}
+      style={styles.bigWrap}
+      contentStyle={styles.bigRing}
     >
       {running ? (
         <View style={[styles.big, styles.bigStop]}>
+          <GlassLayers specularInset={40} />
           <Text style={styles.bigText}>{t('play.stop')}</Text>
         </View>
       ) : (
         <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.big, glow]}>
+          <GlassLayers caustic={false} specularInset={40} />
           <Text style={styles.bigText}>{t('play.start')}</Text>
         </LinearGradient>
       )}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -110,11 +115,13 @@ export function PlayScreen({ onPickMood }) {
 
       {/* Now playing */}
       <Card>
-        <Pressable onPress={onPickMood} accessibilityRole="button" style={styles.moodChip}>
+        <PressableScale onPress={onPickMood} accessibilityRole="button" contentStyle={styles.moodChip}>
           <Text style={styles.moodChipLabel}>{t('play.moodTag')}</Text>
           <Text style={styles.moodChipText}>{mood || t('play.pickMood')}</Text>
-          <Text style={styles.moodChipChange}>{t('play.change')}</Text>
-        </Pressable>
+          <View style={styles.moodChipChangeWrap}>
+            <Text style={styles.moodChipChange}>{t('play.change')}</Text>
+          </View>
+        </PressableScale>
         {s.mood?.text ? <Text style={styles.moodText}>“{s.mood.text}”</Text> : null}
         <PlannerTag state={s} />
 
@@ -168,7 +175,9 @@ export function PlayScreen({ onPickMood }) {
         <GhostButton title={t('play.skip')} disabled={!running} onPress={() => send('skip')} style={{ flex: 1 }} />
       </View>
 
-      <View style={styles.stats}>
+      <HeroVolume state={s} />
+
+      <GlassSurface variant="clear" style={styles.statsWrap} contentStyle={styles.stats}>
         <Stat label={t('play.playingFor')} value={formatTime(s.session?.elapsed)} />
         <Stat label={t('play.energy')} value={energyPct} />
         <Stat
@@ -176,10 +185,9 @@ export function PlayScreen({ onPickMood }) {
           value={String(s.session?.tracksPlayed ?? 0)}
           a11y={t('play.songsA11y', { count: s.session?.tracksPlayed ?? 0 })}
         />
-      </View>
+      </GlassSurface>
 
       <Card>
-        <VolumeControl state={s} />
         <IntensityControl state={s} />
       </Card>
 
@@ -219,46 +227,64 @@ export function PlayScreen({ onPickMood }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: space(5), paddingBottom: space(10) },
+  wrap: { paddingHorizontal: space(5), paddingBottom: space(8) },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyText: { color: colors.muted, fontSize: 16 },
-  head: { flexDirection: 'row', alignItems: 'center', marginTop: space(2), marginBottom: space(3) },
-  headTitle: { color: colors.text, fontSize: 22, fontWeight: '800', flex: 1 },
+  head: { flexDirection: 'row', alignItems: 'center', marginTop: space(2), marginBottom: space(4) },
+  headTitle: { color: colors.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, flex: 1 },
   sourcePill: {
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 1,
     marginLeft: space(3),
-    paddingVertical: 5,
+    minHeight: 32,
     paddingHorizontal: space(3),
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceHi,
+    borderColor: glass.stroke,
+    borderTopColor: glass.strokeTop,
+    backgroundColor: glass.fill,
   },
   sourceDot: { width: 6, height: 6, borderRadius: 3, marginRight: 6, backgroundColor: colors.muted },
   sourceDotFull: { backgroundColor: colors.primary },
   sourceText: { color: colors.accentLight, fontSize: 12, fontWeight: '600', flexShrink: 1 },
-  moodChip: { flexDirection: 'row', alignItems: 'center', marginBottom: space(4) },
+  moodChip: { flexDirection: 'row', alignItems: 'center', minHeight: 44, marginBottom: space(3) },
   moodChipLabel: { color: colors.accentSoft, fontSize: 11, fontWeight: '800', letterSpacing: 1.5, marginRight: space(2) },
   moodChipText: { color: colors.text, fontSize: 18, fontWeight: '700', flex: 1 },
-  moodChipChange: { color: colors.muted, fontSize: 13 },
-  moodText: { color: colors.muted, fontSize: 14, fontStyle: 'italic', marginTop: -space(2), marginBottom: space(4) },
+  moodChipChangeWrap: {
+    paddingHorizontal: space(3),
+    paddingVertical: space(1.5),
+    borderRadius: radius.pill,
+    backgroundColor: glass.tint,
+    borderWidth: 1,
+    borderColor: glass.stroke,
+  },
+  moodChipChange: { color: colors.accentLight, fontSize: 13, fontWeight: '600' },
+  moodText: { color: colors.muted, fontSize: 14, fontStyle: 'italic', marginTop: -space(1), marginBottom: space(4) },
   nowRow: { flexDirection: 'row', alignItems: 'center' },
   nowText: { flex: 1, marginLeft: space(4) },
   title: { color: colors.text, fontSize: 22, fontWeight: '700', lineHeight: 27 },
   artist: { color: colors.muted, fontSize: 16, marginTop: 4 },
-  progressTrack: { height: 4, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden' },
+  progressTrack: { height: 4, borderRadius: 2, backgroundColor: glass.stroke, overflow: 'hidden' },
   progressFill: { height: 4 },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 },
-  time: { color: colors.faint, fontSize: 12, fontVariant: ['tabular-nums'] },
+  time: { color: colors.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   transition: { color: colors.text, fontSize: 14, marginTop: space(4), opacity: 0.85 },
-  bigWrap: { alignSelf: 'center', marginVertical: space(3) },
-  big: { width: 168, height: 168, borderRadius: 84, alignItems: 'center', justifyContent: 'center' },
-  bigStop: { backgroundColor: colors.surfaceHi, borderWidth: 2, borderColor: colors.primary },
+  bigWrap: { alignSelf: 'center', marginVertical: space(4) },
+  bigRing: {
+    padding: space(2),
+    borderRadius: 100,
+    backgroundColor: glass.fillClear,
+    borderWidth: 1,
+    borderColor: glass.stroke,
+    borderTopColor: glass.strokeTop,
+  },
+  big: { width: 168, height: 168, borderRadius: 84, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  bigStop: { backgroundColor: glass.tint, borderWidth: 2, borderColor: colors.primary },
   bigText: { color: colors.text, fontSize: 28, fontWeight: '800', letterSpacing: 3 },
-  transport: { flexDirection: 'row', marginVertical: space(4) },
-  stats: { flexDirection: 'row', marginBottom: space(4) },
+  transport: { flexDirection: 'row', marginBottom: space(4) },
+  statsWrap: { marginBottom: space(4) },
+  stats: { flexDirection: 'row', paddingVertical: space(4), paddingHorizontal: space(2) },
   stat: { flex: 1, alignItems: 'center' },
   statValue: { color: colors.text, fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
   statLabel: { color: colors.muted, fontSize: 12, marginTop: 2 },

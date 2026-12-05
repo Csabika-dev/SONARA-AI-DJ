@@ -62,11 +62,14 @@
 .onb-link:hover { color: var(--white); }
 .onb-lan { word-break: break-word; }
 .onb-code { margin: var(--space-1) 0 var(--space-2); }
+.onb-pair { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-5); align-items: center; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--surface-accent); box-shadow: var(--highlight); }
+.onb-pair .pair-qr-wrap { margin: 0; }
+.onb-pair-typed { min-width: 0; }
 .onb-foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6) var(--space-5); border-top: 1px solid var(--line-1); }
 .onb-nav { display: flex; gap: var(--space-2); }
 .onb-settings-block .btn-secondary { margin-top: var(--space-2); }
 
-@media (max-width: 34rem) { .onb-choices { grid-template-columns: 1fr; } }
+@media (max-width: 34rem) { .onb-choices, .onb-pair { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) {
   .onboarding[open], .onb-step { animation: none; }
   .onb-dots li { transition: none; }

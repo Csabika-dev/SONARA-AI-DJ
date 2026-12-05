@@ -134,7 +134,11 @@ to your computer work in Expo Go.
 
 ## Using the app
 
-- **Connect:** enter the address and the 6-digit code. The app remembers the computer, reconnects by itself
+- **Connect:** tap **Scan QR code** and scan the QR in SONARA on your computer (**Settings → Phone remote**), or
+  scan it with the phone camera: the link opens the app and pairs it. You can also paste the link into the address
+  field, or enter the address and the 6-digit code by hand. The scan button appears only in builds that include
+  the scanner module; see `../docs/QR-LINKING.md`.
+  Either way, the app remembers the computer, reconnects by itself
   (waiting a little longer after each failed try), and retries at once when you reopen the app. If the computer
   goes to sleep without closing the connection, the app notices within about 25 seconds and reconnects. If the
   computer no longer accepts this phone (for example after "Forget paired phones"), the app asks for a new code.
@@ -174,7 +178,8 @@ cd mobile && npx expo export --platform android
 | Path | What it does |
 |---|---|
 | `src/client.js` | Pure JS protocol client (no React Native imports): pairing, WebSocket connect, reconnect with backoff, commands with ack timeout, state snapshots, throttle, artwork URL resolution. WebSocket/fetch/timers are injected so it runs in Node tests. |
-| `src/remote.js` | React glue: shared client, context, `useCommand`, `useControl` (optimistic, throttled controls). |
+| `src/remote.js` | React glue: shared client, context, `useCommand`, `useControl` (optimistic, throttled controls), `sonara://` deep links (`Linking`). |
+| `src/pairLink.js`, `src/pairFlow.js` | Pure QR/deep-link parsing and the pairing decision (ignore same computer, re-pair to another, scan results, pasted links). Tested in `test/pairLink.test.js` and `test/pairFlow.test.js`. |
 | `src/live.js` | Pure JS readers for optional DJState fields: liked state, "listening ahead" (`next.analysis`), planner label, "unknown command" detection. Tested in `test/live.test.js`. |
 | `src/storage.js` | Saves address + token (and the chosen language) with AsyncStorage. |
 | `src/i18n/*` | Strings: `en.js` (default and fallback), `hu.js`, `index.js` (pure `t(key, vars)` with `{var}` interpolation and plural forms, locale resolution), `react.js` (`useT` hook, device language from React Native's `I18nManager`/`Intl` with no extra native module, remembered choice). `test/i18n.test.js` checks that every English key exists in Hungarian with the same placeholders. |

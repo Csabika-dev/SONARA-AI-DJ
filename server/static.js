@@ -3,7 +3,7 @@
 // inside the allowed folder; hidden files and directories are never served.
 
 import { createReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MIME_TYPES = {
@@ -101,6 +101,40 @@ export async function serveStatic(req, res, rootDir, pathname) {
   }
   createReadStream(real).on('error', () => res.destroy()).pipe(res);
   return true;
+}
+
+// ---- /link: the page a phone opens by scanning the pairing QR (docs/QR-LINKING.md)
+
+export const LINK_PATHS = Object.freeze(['/link', '/link/']);
+
+/** Strict headers for /link: own scripts/styles only, no framing, no referrer, never cached. */
+export const LINK_PAGE_HEADERS = Object.freeze({
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+    + "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+});
+
+/**
+ * Serves web/link/index.html at /link, unauthenticated. The file is static: the pairing code travels only in the
+ * URL fragment, which browsers never send, so nothing secret is (or could be) put in this answer.
+ */
+export async function serveLinkPage(req, res, rootDir) {
+  let body;
+  try {
+    body = await readFile(path.join(rootDir, 'web', 'link', 'index.html'));
+  } catch {
+    notFound(res);
+    return;
+  }
+  res.writeHead(200, { ...LINK_PAGE_HEADERS, 'Content-Length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 function notFound(res) {

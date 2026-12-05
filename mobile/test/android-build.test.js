@@ -188,6 +188,18 @@ describe('app.json for the APK', () => {
     assert.equal(app.android.versionCode, versionCodeFor(app.version));
   });
 
+  test('registers the sonara:// scheme the QR /link page opens (Expo adds the Android intent filter)', async () => {
+    assert.equal(app.scheme, 'sonara');
+    const { buildDeepLink } = await import('../src/pairLink.js');
+    const { appDeepLink, androidIntentUrl, APP_PACKAGE } = await import('../../web/ui/pairLink.js');
+    assert.ok(buildDeepLink('192.168.1.20:4870', '123456').startsWith(`${app.scheme}://`));
+    assert.ok(appDeepLink('192.168.1.20:4870', '123456').startsWith(`${app.scheme}://`));
+    const intent = androidIntentUrl('192.168.1.20:4870', '123456');
+    assert.ok(intent.includes(`;scheme=${app.scheme};`), intent);
+    assert.ok(intent.includes(`;package=${app.android.package};`), intent);
+    assert.equal(APP_PACKAGE, app.android.package);
+  });
+
   test('allows cleartext ws:// and http:// to the computer on the LAN', () => {
     const plugin = app.plugins.find((p) => (Array.isArray(p) ? p[0] : p) === 'expo-build-properties');
     assert.ok(plugin, 'expo-build-properties plugin configured');

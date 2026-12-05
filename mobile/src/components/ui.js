@@ -1,16 +1,21 @@
-// Small shared building blocks.
+// Small shared building blocks, drawn in liquid glass (src/components/Glass.js). Export names and props are a
+// contract with the rest of the app and with MediaSettings (docs/PHONE-GLASS.md §3.5).
 import React from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
-import { colors, gradient, radius, space, type } from '../theme';
+import { colors, glass, radius, space, type } from '../theme';
+import { GlassButton, GlassSurface } from './Glass';
 
-export function Card({ children, style }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+export function Card({ children, style, variant = 'regular' }) {
+  return (
+    <GlassSurface variant={variant} style={[styles.card, style]}>
+      {children}
+    </GlassSurface>
+  );
 }
 
 export function SectionLabel({ children, style }) {
-  return <Text style={[type.label, { marginBottom: space(3) }, style]}>{children}</Text>;
+  return <Text style={[type.label, styles.sectionLabel, style]}>{children}</Text>;
 }
 
 export function Note({ children, style }) {
@@ -19,30 +24,29 @@ export function Note({ children, style }) {
 
 export function GradientButton({ title, onPress, disabled, style, textStyle, busy }) {
   return (
-    <Pressable
+    <GlassButton
+      variant="primary"
+      title={title}
       onPress={onPress}
-      disabled={disabled || busy}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!(disabled || busy), busy: !!busy }}
-      style={({ pressed }) => [{ opacity: disabled ? 0.4 : pressed ? 0.85 : 1 }, style]}
-    >
-      <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.gradBtn}>
-        <Text style={[styles.gradBtnText, textStyle]}>{busy ? '…' : title}</Text>
-      </LinearGradient>
-    </Pressable>
+      disabled={disabled}
+      busy={busy}
+      style={style}
+      textStyle={textStyle}
+    />
   );
 }
 
 export function GhostButton({ title, onPress, disabled, style, danger }) {
   return (
-    <Pressable
+    <GlassButton
+      variant="secondary"
+      compact
+      title={title}
       onPress={onPress}
       disabled={disabled}
-      accessibilityRole="button"
-      style={({ pressed }) => [styles.ghost, { opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }, style]}
-    >
-      <Text style={[styles.ghostText, danger && { color: colors.danger }]}>{title}</Text>
-    </Pressable>
+      danger={danger}
+      style={style}
+    />
   );
 }
 
@@ -66,7 +70,7 @@ export function LabeledSlider({ label, value, onChange, onCommit, min = 0, max =
         onValueChange={onChange}
         onSlidingComplete={onCommit}
         minimumTrackTintColor={colors.primary}
-        maximumTrackTintColor={colors.border}
+        maximumTrackTintColor={glass.stroke}
         thumbTintColor={disabled ? colors.faint : colors.text}
         accessibilityLabel={label}
       />
@@ -85,7 +89,7 @@ export function ToggleRow({ label, value, onChange, disabled, hint }) {
         value={!!value}
         onValueChange={onChange}
         disabled={disabled}
-        trackColor={{ false: colors.border, true: colors.accentDeep }}
+        trackColor={{ false: glass.stroke, true: colors.accentDeep }}
         thumbColor={value ? colors.accentLight : colors.muted}
         accessibilityLabel={label}
       />
@@ -96,54 +100,35 @@ export function ToggleRow({ label, value, onChange, disabled, hint }) {
 export function Banner({ text, tone = 'warn', action }) {
   const c = tone === 'error' ? colors.danger : tone === 'ok' ? colors.ok : colors.warn;
   return (
-    <View style={[styles.banner, { borderColor: c + '55', backgroundColor: c + '14' }]}>
+    <GlassSurface
+      variant="clear"
+      rounded={radius.md}
+      tint={c + '1A'}
+      style={styles.bannerWrap}
+      contentStyle={styles.banner}
+    >
       <View style={[styles.dot, { backgroundColor: c }]} />
       <Text style={styles.bannerText}>{text}</Text>
       {action || null}
-    </View>
+    </GlassSurface>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: space(5),
-    marginBottom: space(4),
-  },
+  card: { marginBottom: space(4) },
+  sectionLabel: { marginBottom: space(3) },
   note: { ...type.small, lineHeight: 19, marginBottom: space(3) },
-  gradBtn: { borderRadius: radius.pill, paddingVertical: space(4), paddingHorizontal: space(6), alignItems: 'center' },
-  gradBtnText: { color: colors.text, fontSize: 17, fontWeight: '700', letterSpacing: 0.5 },
-  ghost: {
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: space(3),
-    paddingHorizontal: space(5),
-    alignItems: 'center',
-    backgroundColor: colors.surfaceHi,
-  },
-  ghostText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   sliderRow: { marginBottom: space(3) },
   // Wraps: a long value (e.g. Hungarian 'Kiegyensúlyozott · 50%' at a large font size) moves under the label instead of
   // running past the card edge.
   sliderHead: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline' },
   sliderHeadLabel: { flexShrink: 1, marginRight: space(2) },
   sliderLabel: { color: colors.text, fontSize: 16, fontWeight: '500' },
-  sliderValue: { color: colors.muted, fontSize: 14, fontVariant: ['tabular-nums'], flexShrink: 0, marginLeft: 'auto' },
-  slider: { width: '100%', height: 40 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: space(2), marginBottom: space(1) },
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingVertical: space(3),
-    paddingHorizontal: space(4),
-    marginBottom: space(4),
-  },
+  sliderValue: { color: colors.accentLight, fontSize: 14, fontVariant: ['tabular-nums'], flexShrink: 0, marginLeft: 'auto' },
+  slider: { width: '100%', height: 44 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: space(2), marginBottom: space(1) },
+  bannerWrap: { marginBottom: space(4) },
+  banner: { flexDirection: 'row', alignItems: 'center', paddingVertical: space(3), paddingHorizontal: space(4) },
   bannerText: { color: colors.text, fontSize: 14, flex: 1, lineHeight: 19 },
   dot: { width: 8, height: 8, borderRadius: 4, marginRight: space(3) },
 });

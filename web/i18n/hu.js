@@ -500,7 +500,7 @@ export default {
   // ---- Telefonos távirányító
   'phone.step1': 'Telepítsd a SONARA Remote alkalmazást az Android telefonodra.',
   'phone.step2': 'Csatlakoztasd a telefont ugyanarra a Wi-Fi-re, amin ez a gép van.',
-  'phone.step3': 'Az alkalmazásban add meg ennek a gépnek a címét és az itt látható párosítókódot.',
+  'phone.step3': 'Olvasd be a QR-kódot a telefon kamerájával vagy az alkalmazásban. Vagy az alkalmazásban add meg ennek a gépnek a címét és az itt látható párosítókódot.',
   'phone.code': 'Párosítókód',
   'phone.newCode': 'Új kód',
   'phone.forget': 'Párosított telefonok elfelejtése',
@@ -513,6 +513,22 @@ export default {
   'phone.or': '  vagy  ',
   'phone.addressUnknown': 'Cím: ennek a gépnek a hálózati címe, amit a terminál kiír ott, ahol az npm startot futtattad (például http://192.168.1.20:{port}).',
   'phone.addressUnknownLan': 'Cím: ennek a gépnek a helyi hálózati (LAN) címe, amit a terminál kiír ott, ahol az npm startot futtattad (például http://192.168.1.20:{port}).',
+  'phone.qrCaption': 'Olvasd be a telefon kamerájával vagy a SONARA Remote-ban',
+  'phone.qrAlt': 'QR-kód, amely ehhez a géphez kapcsolja a SONARA Remote-ot',
+  'phone.qrPick': 'A QR-kódban lévő cím',
+  'phone.qrNoLan': 'Nem található hálózati cím a QR-kódhoz. Csatlakoztasd ezt a gépet a Wi-Fi-hez, majd nyisd meg újra ezt a részt. A cím és a kód begépelése továbbra is működik.',
+  'phone.qrWaiting': 'A QR-kód megjelenik, amint kész a párosítókód.',
+
+  // ---- /link oldal (a párosító QR-kód beolvasásakor nyílik meg a telefonon; docs/QR-LINKING.md)
+  'link.title': 'Párosítsd ezt a telefont a SONARA-val',
+  'link.lead': 'Nyisd meg a SONARA Remote-ot, hogy ezt a telefont összekapcsold azzal a géppel, amely a QR-kódot mutatta.',
+  'link.open': 'Megnyitás a SONARA Remote-ban',
+  'link.get': 'Az alkalmazás letöltése (Android)',
+  'link.manual': 'Vagy gépeld be ezeket a SONARA Remote-ba:',
+  'link.address': 'Cím',
+  'link.code': 'Párosítókód',
+  'link.noCode': 'Ebben a linkben nincs párosítókód. Olvasd be újra a QR-kódot a SONARA-ban, vagy gépeld be az ott látható címet és kódot.',
+  'link.androidOnly': 'A SONARA Remote Android-alkalmazás.',
 
   // ---- Üdvözlő útmutató
   'onb.welcome': 'Üdv a SONARA-ban!',
@@ -556,7 +572,7 @@ export default {
   'onb.connectClaude': 'A Claude alkalmazás csatlakoztatása',
   'onb.phone1': 'Telepítsd a SONARA Remote alkalmazást az Android telefonodra: ',
   'onb.apk': 'töltsd le az APK-t',
-  'onb.phone3': 'Az alkalmazásban add meg ezt a címet és az alábbi párosítókódot.',
+  'onb.phone3': 'Olvasd be a QR-kódot a telefon kamerájával, vagy add meg az alkalmazásban ezt a címet és a párosítókódot.',
   'onb.codeInSettings': 'A kódot a Beállításokban is megtalálod, a Telefonos távirányító résznél.',
   'onb.serverUnreachable': 'Nem érjük el a SONARA szervert. Fut még az npm start?',
   'onb.scanned': 'Átnézve: {tracks} itt: {dir}. A SONARA a háttérben elemzi őket (tempó, hangnem, frázisok).',

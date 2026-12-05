@@ -1,19 +1,47 @@
 // Controls bound to DJState fields. Each one sends its documented command (docs/ARCHITECTURE.md §4).
 import React from 'react';
-import { View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useControl, useRemote } from '../remote';
 import { LabeledSlider, Note, ToggleRow } from './ui';
+import { GlassVolumeSlider } from './GlassVolumeSlider';
+import { SEND_INTERVAL_MS, clamp01, toPercent } from '../volume';
+import { colors, space } from '../theme';
 import { capabilitiesOf, soundNote } from '../provider';
 import { useT } from '../i18n/react';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const dbFormat = (v) => `${v > 0 ? '+' : ''}${Math.round(v)} dB`;
 
+/**
+ * Compact horizontal glass volume slider (Sound tab). Same server value and send path as the Play screen's hero
+ * control, so both follow each other through state.volume.
+ */
 export function VolumeControl({ state }) {
-  const { command } = useRemote();
+  const { command, snapshot } = useRemote();
   const t = useT();
-  const c = useControl(state?.volume ?? 0, (value) => command('setVolume', { value: clamp(value, 0, 1) }));
-  return <LabeledSlider label={t('ctl.volume')} value={c.value} onChange={c.change} onCommit={c.commit} />;
+  const c = useControl(state?.volume ?? 0, (v) => command('setVolume', { value: clamp01(v) }), {
+    interval: SEND_INTERVAL_MS,
+  });
+  const value = clamp01(c.value);
+  const disabled = !(snapshot.status === 'connected' && snapshot.hostConnected !== false);
+  return (
+    <View style={styles.volume}>
+      <View style={styles.volumeHead}>
+        <Text style={styles.volumeLabel}>{t('ctl.volume')}</Text>
+        <Text style={styles.volumeValue}>{t('vol.percent', { pct: toPercent(value) })}</Text>
+      </View>
+      <GlassVolumeSlider
+        orientation="horizontal"
+        thickness={44}
+        value={value}
+        onChange={c.change}
+        onCommit={c.commit}
+        disabled={disabled}
+        accessibilityLabel={t('vol.title')}
+        accessibilityHint={t('vol.a11yHint')}
+      />
+    </View>
+  );
 }
 
 export function IntensityControl({ state }) {
@@ -146,3 +174,10 @@ export function FxControls({ state, showNote = true }) {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  volume: { marginBottom: space(2) },
+  volumeHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: space(3) },
+  volumeLabel: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  volumeValue: { color: colors.accentLight, fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'] },
+});

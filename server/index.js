@@ -15,7 +15,7 @@ import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.j
 import { CLOSE_CODES, createHub } from './hub.js';
 import { createLibrary } from './library.js';
 import { createRemix } from './remix/index.js';
-import { serveStatic } from './static.js';
+import { LINK_PATHS, serveLinkPage, serveStatic } from './static.js';
 import { DEFAULT_MAX_PAYLOAD, acceptWebSocket, rejectUpgrade } from './ws.js';
 import { createYouTubeSearch } from './youtube.js';
 
@@ -173,6 +173,7 @@ export async function createServer({
     try {
       const url = new URL(req.url, 'http://localhost');
       if (await handleApi(req, res, url)) return;
+      if ((req.method === 'GET' || req.method === 'HEAD') && LINK_PATHS.includes(url.pathname)) return void (await serveLinkPage(req, res, rootDir));
       if ((req.method === 'GET' || req.method === 'HEAD') && (await serveStatic(req, res, rootDir, url.pathname))) return;
       throw new HttpError(404, 'Not found');
     } catch (err) {

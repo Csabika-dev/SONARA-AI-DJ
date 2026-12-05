@@ -499,7 +499,7 @@ export default {
   // ---- Phone remote
   'phone.step1': 'Install the SONARA Remote app on your Android phone.',
   'phone.step2': 'Connect the phone to the same Wi-Fi as this computer.',
-  'phone.step3': 'In the app, enter this computer\u2019s address and the pairing code shown here.',
+  'phone.step3': 'Scan the QR code with the phone camera or in the app. Or, in the app, enter this computer\u2019s address and the pairing code shown here.',
   'phone.code': 'Pairing code',
   'phone.newCode': 'New code',
   'phone.forget': 'Forget paired phones',
@@ -512,6 +512,22 @@ export default {
   'phone.or': '  or  ',
   'phone.addressUnknown': 'Address: this computer\u2019s network address, printed in the terminal where you ran npm start (for example http://192.168.1.20:{port}).',
   'phone.addressUnknownLan': 'Address: this computer\u2019s LAN URL, printed in the terminal where you ran npm start (for example http://192.168.1.20:{port}).',
+  'phone.qrCaption': 'Scan with your phone camera or in SONARA Remote',
+  'phone.qrAlt': 'QR code that links SONARA Remote to this computer',
+  'phone.qrPick': 'Address in the QR code',
+  'phone.qrNoLan': 'No network address found for a QR code. Connect this computer to the Wi-Fi, then open this again. Typing the address and code still works.',
+  'phone.qrWaiting': 'The QR code appears as soon as the pairing code is ready.',
+
+  // ---- /link page (opened by scanning the pairing QR on the phone; docs/QR-LINKING.md)
+  'link.title': 'Pair this phone with SONARA',
+  'link.lead': 'Open SONARA Remote to link this phone to the computer that showed the QR code.',
+  'link.open': 'Open in SONARA Remote',
+  'link.get': 'Get the app (Android)',
+  'link.manual': 'Or type these in SONARA Remote:',
+  'link.address': 'Address',
+  'link.code': 'Pairing code',
+  'link.noCode': 'This link has no pairing code. Scan the QR code in SONARA again, or type the address and the code shown there.',
+  'link.androidOnly': 'SONARA Remote is an Android app.',
 
   // ---- Welcome guide (onboarding)
   'onb.welcome': 'Welcome to SONARA',
@@ -555,7 +571,7 @@ export default {
   'onb.connectClaude': 'Connect the Claude app',
   'onb.phone1': 'Install the SONARA Remote app on your Android phone: ',
   'onb.apk': 'download the APK',
-  'onb.phone3': 'In the app, enter this address and the pairing code below.',
+  'onb.phone3': 'Scan the QR code with the phone camera, or enter this address and the pairing code in the app.',
   'onb.codeInSettings': 'The code is also in Settings, under Phone remote.',
   'onb.serverUnreachable': 'Couldn\u2019t reach the SONARA server. Is npm start still running?',
   'onb.scanned': 'Scanned: {tracks} in {dir}. SONARA analyses them in the background (tempo, key, phrases).',

@@ -1,0 +1,24 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Media session foreground service: lock-screen controls and hardware volume keys for SONARA. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <application>
+    <service
+      android:name="expo.modules.sonaramedia.SonaraMediaService"
+      android:exported="false"
+      android:foregroundServiceType="mediaPlayback" />
+    <!-- Rear-screen remote (Xiaomi 17/18 Pro). miui.rear.policy is undocumented Xiaomi behaviour: experimental. -->
+    <activity
+      android:name="expo.modules.sonaramedia.RearActivity"
+      android:exported="false"
+      android:resizeableActivity="true"
+      android:excludeFromRecents="true"
+      android:taskAffinity="com.sonara.remote.rear"
+      android:launchMode="singleTask"
+      android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden">
+      <meta-data android:name="miui.rear.policy" android:value="1" />
+    </activity>
+  </application>
+</manifest>

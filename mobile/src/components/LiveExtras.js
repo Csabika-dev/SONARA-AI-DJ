@@ -1,7 +1,7 @@
 // Newer Play-screen pieces: Like / Dislike, "listening ahead" and who planned the set.
 // All of them read optional DJState fields (src/live.js) and hide or disable themselves on older computers.
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   isUnknownCommandError,
@@ -14,7 +14,8 @@ import {
   tasteToast,
 } from '../live';
 import { useRemote } from '../remote';
-import { colors, gradient, radius, space } from '../theme';
+import { colors, glass, gradient, radius, space } from '../theme';
+import { GlassLayers, PressableScale } from './Glass';
 import { useT } from '../i18n/react';
 
 function Pill({ title, active, disabled, busy, onPress, label }) {
@@ -24,22 +25,26 @@ function Pill({ title, active, disabled, busy, onPress, label }) {
     </Text>
   );
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       disabled={disabled || busy}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: !!active, disabled: !!(disabled || busy), busy: !!busy }}
-      style={({ pressed }) => [styles.pillWrap, { opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }]}
+      style={[styles.pillWrap, busy ? styles.pillBusy : null]}
     >
       {active ? (
         <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.pill}>
+          <GlassLayers caustic={false} />
           {body}
         </LinearGradient>
       ) : (
-        <View style={[styles.pill, styles.pillIdle]}>{body}</View>
+        <View style={[styles.pill, styles.pillIdle]}>
+          <GlassLayers caustic={false} />
+          {body}
+        </View>
       )}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -170,8 +175,19 @@ export function PlannerTag({ state }) {
 const styles = StyleSheet.create({
   feedbackRow: { flexDirection: 'row', marginTop: space(4) },
   pillWrap: { flex: 1 },
-  pill: { borderRadius: radius.pill, paddingVertical: space(2.5), alignItems: 'center' },
-  pillIdle: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceHi },
+  pillBusy: { opacity: 1 },
+  pill: {
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+    paddingVertical: space(2.5),
+    alignItems: 'center',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    borderTopColor: glass.strokeTop,
+  },
+  pillIdle: { borderColor: glass.stroke, backgroundColor: glass.fill },
   pillText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   pillTextActive: { fontWeight: '800' },
   note: { color: colors.muted, fontSize: 12, marginTop: space(2) },
@@ -180,8 +196,9 @@ const styles = StyleSheet.create({
     padding: space(3),
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceHi,
+    borderColor: glass.stroke,
+    borderTopColor: glass.strokeTop,
+    backgroundColor: glass.fillClear,
   },
   aheadHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: space(1) },
   aheadLabel: { color: colors.accentSoft, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
@@ -189,7 +206,7 @@ const styles = StyleSheet.create({
   aheadArtist: { color: colors.muted, fontWeight: '400' },
   aheadStatus: { fontSize: 13, marginTop: 2 },
   aheadDetail: { color: colors.accentLight, fontVariant: ['tabular-nums'] },
-  aheadTrack: { height: 3, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden', marginTop: space(2) },
+  aheadTrack: { height: 3, borderRadius: 2, backgroundColor: glass.stroke, overflow: 'hidden', marginTop: space(2) },
   aheadFill: { height: 3 },
   planner: { color: colors.faint, fontSize: 12, marginTop: -space(2), marginBottom: space(4) },
   plannerName: { color: colors.accentLight, fontWeight: '600' },

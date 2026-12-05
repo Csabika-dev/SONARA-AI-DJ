@@ -1,0 +1,32 @@
+/* The /link page (web/link/index.html): one black + purple card, phone-first. Token-only (web/styles/tokens.css). */
+
+body { display: grid; place-items: center; min-height: 100%; padding: var(--space-5); }
+.link-card {
+  position: relative; z-index: 1;
+  width: min(100%, 26rem);
+  padding: var(--space-7) var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--surface-accent);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--highlight), var(--shadow-3);
+  display: flex; flex-direction: column; gap: var(--space-4);
+}
+.link-mark {
+  font-weight: var(--fw-heavy); letter-spacing: var(--tracking-wordmark); font-size: var(--fs-xs);
+  color: var(--accent-text);
+}
+.link-title { margin: 0; font-size: var(--fs-2xl); line-height: var(--lh-tight); letter-spacing: var(--tracking-tight); }
+.link-lead { margin: 0; color: var(--text-2); }
+.link-error { margin: 0; color: var(--warning); }
+.link-note { margin: 0; color: var(--text-3); font-size: var(--fs-sm); }
+.link-open, .link-get { display: flex; justify-content: center; text-decoration: none; text-align: center; }
+.link-open { min-height: 3.5rem; font-size: var(--fs-lg); font-weight: var(--fw-semibold); }
+.link-get { min-height: 2.75rem; }
+.link-open[hidden], .link-error[hidden], .link-note[hidden] { display: none; }
+.link-manual { border-top: 1px solid var(--line-1); padding-top: var(--space-4); }
+.link-manual-title { margin: 0 0 var(--space-3); font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-2); }
+.link-facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: var(--space-2) var(--space-4); align-items: baseline; }
+.link-facts dt { color: var(--text-3); font-size: var(--fs-sm); }
+.link-facts dd { margin: 0; overflow-wrap: anywhere; }
+.link-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.link-code { font-size: var(--fs-xl); font-weight: var(--fw-bold); letter-spacing: var(--tracking-caps); }
