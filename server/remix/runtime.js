@@ -499,8 +499,11 @@ export function createRemixRuntime({
   const stepError = (ctrl, code, message) => finishJob(ctrl, { state: 'error', error: { code, message: clip(message, 300) } });
 
   /** A uv / python step; false when it failed or the job was cancelled (the job is already finished then). */
-  async function step(ctrl, stage, bin, args, { timeoutMs, failMessage, envOverride } = {}) {
+  let lastStepFailure = null;
+  // quiet: report the failure through lastStepFailure instead of ending the setup (the caller decides).
+  async function step(ctrl, stage, bin, args, { timeoutMs, failMessage, envOverride, quiet = false } = {}) {
     enter(ctrl, stage);
+    lastStepFailure = null;
     const r = await runCommand(spawnImpl, bin, args, { env: envOverride || uvEnv(), signal: ctrl.signal, timeoutMs });
     if (ctrl.signal.aborted || jobCtrl !== ctrl) return false;
     if (r.code === 0) return true;
@@ -508,8 +511,26 @@ export function createRemixRuntime({
       : r.timedOut ? `it did not finish within ${Math.round(timeoutMs / 60_000)} minutes`
         : clip(scrubPaths(r.stderr.split(/\r?\n/).filter(Boolean).slice(-2).join(' ')), 240) || `exit code ${r.code}`;
     log('warn', `Remix engine setup (${stage}): ${clip(scrubPaths(r.stderr), 600)}`);
-    stepError(ctrl, stage, `${failMessage}: ${detail}`);
+    lastStepFailure = `${failMessage}: ${detail}`;
+    if (!quiet) stepError(ctrl, stage, lastStepFailure);
     return false;
+  }
+
+  /** Full path of a working managed interpreter in an exact-version folder (cpython-3.12.N-…), newest first. */
+  async function findManagedPython() {
+    let names;
+    try { names = await readdir(dirs.python); } catch { return null; }
+    const minor = String(PYTHON_VERSION).replace(/\./g, '\\.');
+    const re = new RegExp(`^cpython-${minor}\\.(\\d+)-`);
+    const found = names.map((n) => ({ n, m: re.exec(n) })).filter((x) => x.m)
+      .sort((a, b) => Number(b.m[1]) - Number(a.m[1]));
+    for (const { n } of found) {
+      const exe = platform === 'win32' ? p.join(dirs.python, n, 'python.exe') : p.join(dirs.python, n, 'bin', 'python3');
+      if (!(await isFile(exe))) continue;
+      const r = await runCommand(spawnImpl, exe, ['-I', '-c', 'print("ok")'], { env: uvEnv(), timeoutMs: STEP_TIMEOUT_MS.probe });
+      if (r.code === 0 && /ok/.test(r.stdout)) return exe;
+    }
+    return null;
   }
 
   async function probePython(code) {
@@ -615,8 +636,22 @@ export function createRemixRuntime({
     // cancelled reinstall leaves the engine "not installed" (the page offers Continue setup) instead of half-working.
     if (!(haveVenv && torchOk && pkgsOk)) await clearMarker();
     if (!haveVenv) {
-      if (!(await step(ctrl, 'python', uv, ['python', 'install', PYTHON_VERSION], { timeoutMs: STEP_TIMEOUT_MS.python, failMessage: 'Could not install Python' }))) return;
-      if (!(await step(ctrl, 'venv', uv, ['venv', '--python', PYTHON_VERSION, '--allow-existing', dirs.venv], { timeoutMs: STEP_TIMEOUT_MS.venv, failMessage: 'Could not create the Python environment' }))) return;
+      // uv links "cpython-3.12-…" to the exact version's folder. On some Windows machines that link (a junction)
+      // cannot be followed (security software, policies), and uv then fails although Python is installed. So when
+      // the install step fails, a working interpreter in the exact-version folder is used directly, and the venv is
+      // always created from the interpreter's full path instead of the version name.
+      const installed = await step(ctrl, 'python', uv, ['python', 'install', PYTHON_VERSION], {
+        timeoutMs: STEP_TIMEOUT_MS.python, failMessage: 'Could not install Python', quiet: true,
+      });
+      if (ctrl.signal.aborted || jobCtrl !== ctrl) return;
+      const interpreter = await findManagedPython();
+      if (!interpreter) {
+        if (!installed) stepError(ctrl, 'python', lastStepFailure || 'Could not install Python');
+        else stepError(ctrl, 'python', 'Could not install Python: the installed interpreter does not start');
+        return;
+      }
+      if (!installed) log('info', 'Remix engine: uv reported an error, but the installed Python works; continuing');
+      if (!(await step(ctrl, 'venv', uv, ['venv', '--python', interpreter, '--allow-existing', dirs.venv], { timeoutMs: STEP_TIMEOUT_MS.venv, failMessage: 'Could not create the Python environment' }))) return;
     }
     if (!torchOk) {
       const args = ['pip', 'install', '--python', venvPython, ...(tv.index ? ['--index-url', tv.index] : []), '--reinstall-package', 'torch', ...torchPackages(tv.variant)];

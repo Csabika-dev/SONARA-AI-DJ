@@ -137,6 +137,17 @@ function fakeComputer(root, { gpu = RTX, uvOnPath = false } = {}) {
       const c = fakeChild();
       const step = args[0] === 'python' ? 'python' : args[0] === 'venv' ? 'venv' : args.includes('demucs>=4.1,<5') ? 'packages' : 'torch';
       call.step = step;
+      const pythonDir = path.join(root, 'rt', 'python', 'cpython-3.12.14-windows-x86_64-none');
+      const putPython = () => mkdir(pythonDir, { recursive: true }).then(() => writeFile(path.join(pythonDir, 'python.exe'), 'py'));
+      if (step === 'python' && world.pythonInstalledDespiteError) {
+        // uv installs Python, then fails on the minor-version link (a junction Windows refuses to follow).
+        putPython().then(() => c.exit(2, '', 'error: Missing expected target directory for Python minor version link at C:\\Users\\someone\\x'));
+        return c;
+      }
+      if (step === 'python' && world.failStep !== 'python') {
+        putPython().then(() => c.exit(0));
+        return c;
+      }
       if (world.failStep === step) { c.exit(1, '', `error: something failed in C:\\Users\\someone\\AppData\nerror: ${step} broke`); return c; }
       if (world.holdStep === step) return c; // runs until killed
       const finish = async () => {
@@ -155,6 +166,7 @@ function fakeComputer(root, { gpu = RTX, uvOnPath = false } = {}) {
     if (name === 'python.exe') {
       if (args[0] === '-I' && args[1] === '-c') {
         const c = fakeChild();
+        if (args[2] === 'print("ok")') { if (world.brokenPython) c.exit(1, '', 'cannot start'); else c.exit(0, 'ok\n'); return c; }
         if (args[2].includes('import torch')) { if (world.torch) c.exit(0, world.torch); else c.exit(1, '', 'ModuleNotFoundError'); }
         else if (world.pkgs) c.exit(0, 'ok\n'); else c.exit(1, '', 'ModuleNotFoundError');
         return c;
@@ -260,6 +272,35 @@ describe('setup job', () => {
     const done = await finished(rt);
     assert.equal(done.state, 'done');
     assert.deepEqual(done.plan, ['check', 'gpu', 'packages', 'model', 'selftest'], 'uv found in the runtime folder, torch kept');
+    rt.stop();
+  });
+
+  test('uv fails on the Python version link but Python works: the venv is made from the interpreter path', async () => {
+    const root = await tmp();
+    const world = fakeComputer(root);
+    world.pythonInstalledDespiteError = true;
+    const rt = world.runtime();
+    rt.setup();
+    const done = await finished(rt);
+    assert.equal(done.state, 'done');
+    const venv = world.calls.find((c) => c.step === 'venv');
+    assert.match(venv.args[2], /cpython-3\.12\.14-windows-x86_64-none[\\/]python\.exe$/, 'venv uses the full interpreter path');
+    rt.stop();
+  });
+
+  test('uv fails and the installed Python does not start: a clear error, no venv attempt', async () => {
+    const root = await tmp();
+    const world = fakeComputer(root);
+    world.pythonInstalledDespiteError = true;
+    world.brokenPython = true;
+    const rt = world.runtime();
+    rt.setup();
+    const failed = await finished(rt);
+    assert.equal(failed.state, 'error');
+    assert.equal(failed.error.code, 'python');
+    assert.match(failed.error.message, /Could not install Python/);
+    assert.doesNotMatch(failed.error.message, /someone/);
+    assert.equal(world.calls.filter((c) => c.step === 'venv').length, 0);
     rt.stop();
   });
 
