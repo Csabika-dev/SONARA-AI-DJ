@@ -3,7 +3,7 @@
     "name": "SONARA Remote",
     "slug": "sonara-remote",
     "scheme": "sonara",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.sonara.remote",
-      "versionCode": 5000,
+      "versionCode": 6000,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
