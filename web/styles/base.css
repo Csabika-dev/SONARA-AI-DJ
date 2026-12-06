@@ -1,11 +1,12 @@
 /* SONARA base: reset, document typography, focus, scrollbars, selection, shared keyframes, reduced motion.
-   Token-only (web/styles/tokens.css). FROZEN after the design-system stage; see docs/DESIGN.md. */
+   Token-only (web/styles/tokens.css). FROZEN after the design-system stage; see docs/DESIGN.md.
+   The aurora background below is the liquid-glass content layer. */
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
-  background: var(--bg-0);
+  background: transparent; /* the page colour, grain and aurora are on html / body::before / ::after */
   color: var(--text-1);
   font-family: var(--font-sans);
   font-size: var(--fs-base);
@@ -16,17 +17,42 @@ body {
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
 }
-/* Ambient light: one faint, mood-tinted glow in the top-right corner. Static (never animated). */
-body::before {
+/* Aurora: the content layer the glass bends. Two soft fields of violet light (one follows the mood); only the
+   first drifts, slowly, by transform only on the compositor, plus a fine grain on the page against gradient banding.
+   Lite / Off / reduced motion: still. */
+html {
+  background-color: var(--bg-0);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.05'/%3E%3C/svg%3E");
+}
+body::before, body::after {
   content: "";
   position: fixed;
-  inset: -20vh -10vw auto auto;
-  width: 70vw;
-  height: 70vh;
-  background: radial-gradient(closest-side, rgb(var(--mood-rgb) / .10), transparent);
+  inset: -12vmax;
   pointer-events: none;
   z-index: 0;
 }
+body::before {
+  background:
+    radial-gradient(42vmax 36vmax at 16% 18%, rgb(var(--aurora-1-rgb) / .34), transparent 70%),
+    radial-gradient(36vmax 32vmax at 86% 26%, rgb(var(--mood-rgb) / .24), transparent 70%),
+    radial-gradient(48vmax 40vmax at 50% 96%, rgb(var(--aurora-3-rgb) / .5), transparent 72%);
+  animation: aurora-a 90s var(--ease-in-out) infinite alternate;
+}
+body::after {
+  background:
+    radial-gradient(30vmax 26vmax at 74% 78%, rgb(var(--aurora-2-rgb) / .2), transparent 70%),
+    radial-gradient(22vmax 20vmax at 30% 64%, rgb(var(--violet-300-rgb) / .07), transparent 70%);
+}
+@keyframes aurora-a { from { transform: translate3d(-4%, -3%, 0) scale(1); } to { transform: translate3d(5%, 4%, 0) scale(1.1); } }
+:root:is([data-glass="lite"], [data-glass="off"]) body::before, :root:is([data-glass="lite"], [data-glass="off"]) body::after { animation: none; }
+:root[data-glass="off"] body::after { opacity: 0; }
+/* Every blurred surface redraws while the light moves, so it holds still whenever that is wasted or costly:
+   during a set (the same machine is mixing), under an open sheet or drawer, and while the window is in the background
+   (web/ui/glass.js sets html.glass-still on blur / hidden). */
+:root.glass-still body::before,
+body.is-running::before,
+body:has(.drawer.open, dialog[open])::before { animation-play-state: paused; }
+@media (prefers-reduced-transparency: reduce) { body::after { opacity: 0; } }
 
 [hidden] { display: none !important; }
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
@@ -87,6 +113,7 @@ kbd {
 
 /* ---------------------------------------------------------------- reduced motion (global safety net) */
 @media (prefers-reduced-motion: reduce) {
+  body::before, body::after { animation: none !important; }
   *, *::before, *::after {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;

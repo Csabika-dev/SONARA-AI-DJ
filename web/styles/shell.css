@@ -8,7 +8,7 @@
   background: linear-gradient(90deg, var(--text-1), var(--violet-300)); -webkit-background-clip: text; background-clip: text; color: transparent;
   padding-left: var(--tracking-wordmark); /* optical centring of the tracked-out letters */
 }
-.boot { position: fixed; inset: 0; display: grid; place-items: center; z-index: var(--z-boot); background: var(--bg-0); }
+.boot { position: fixed; inset: 0; display: grid; place-items: center; z-index: var(--z-boot); background: rgb(var(--bg-0-rgb) / .72); }
 .boot-card { text-align: center; max-width: 34rem; padding: var(--space-7); }
 .boot-card .wordmark { font-size: var(--fs-2xl); margin-bottom: var(--space-5); }
 .boot-card h1 { font-size: var(--fs-xl); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
@@ -19,40 +19,59 @@
 .boot-line { animation: fade-in var(--dur-slower) var(--ease-out) both; }
 
 /* ---------------------------------------------------------------- top bar
-   [brand] [Moods | Live | Remix] [● status …………] [AI chip] [remote] [EN|HU] [Sound] [Settings] */
+   [brand] [Moods | Live | Remix] [● status …………] [AI chip] [remote] [EN|HU] [Sound] [Settings]
+   Liquid glass: no full-width slab. The view tabs and the actions are two floating glass capsules over a soft fade;
+   the selected tab is a lit capsule that glides between tabs (--glider-x / --glider-w from web/ui/glass.js). */
 
 .app { position: relative; z-index: var(--z-base); min-height: 100%; display: flex; flex-direction: column; }
 .topbar {
   position: sticky; top: 0; z-index: var(--z-sticky);
   display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "brand tabs status actions";
   align-items: center; column-gap: var(--space-6); row-gap: var(--space-2);
-  min-height: 3.5rem; padding: var(--space-2) var(--gutter);
-  background: linear-gradient(180deg, var(--bg-1), rgb(var(--bg-0-rgb) / .97));
-  box-shadow: inset 0 -1px 0 var(--line-1), var(--shadow-1);
+  min-height: 4rem; padding: var(--space-3) var(--gutter) var(--space-3);
+  /* Scroll-edge fade: content passing under the bar dims instead of colliding with the capsules. */
+  background: linear-gradient(180deg, rgb(var(--bg-0-rgb) / .9), rgb(var(--bg-0-rgb) / .7) 62%, rgb(var(--bg-0-rgb) / 0));
 }
 .brand { grid-area: brand; display: flex; align-items: center; gap: var(--space-2); }
-.brand-mark { position: relative; width: 1.125rem; height: 1.125rem; border-radius: 50%; background: var(--accent-gradient); box-shadow: 0 0 12px rgb(var(--accent-rgb) / .35); }
-.brand-mark::after { content: ""; position: absolute; inset: 30%; border-radius: 50%; background: var(--bg-1); }
+.brand-mark { position: relative; width: 1.25rem; height: 1.25rem; border-radius: 50%; background: linear-gradient(135deg, rgb(var(--aurora-2-rgb)), var(--violet-700)); box-shadow: 0 0 16px rgb(var(--aurora-2-rgb) / .55), inset 0 1px 0 rgb(var(--white-rgb) / .45); }
+.brand-mark::after { content: ""; position: absolute; inset: 30%; border-radius: 50%; background: var(--bg-0); box-shadow: inset 0 1px 2px rgb(var(--black-rgb) / .6); }
 
-/* Views: a quiet rail; the selected view gets a violet underline light, not a filled pill. */
-.tabs { grid-area: tabs; display: flex; gap: var(--space-1); }
-.tab {
-  position: relative; display: inline-flex; align-items: center; gap: var(--space-2);
-  border: 0; background: none; padding: 0 var(--space-3); min-height: 2.25rem; border-radius: var(--radius-sm);
-  color: var(--text-3); font-size: var(--fs-md); font-weight: var(--fw-semibold); white-space: nowrap;
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+/* Floating glass capsule (the nav and the action group). The pointer light follows the mouse (--glass-mx/-my). */
+.tabs, .topbar-actions {
+  border: 1px solid; border-color: var(--glass-rim); border-radius: var(--radius-pill);
+  background:
+    radial-gradient(120% 140% at var(--glass-mx) var(--glass-my), rgb(var(--white-rgb) / .1), rgb(var(--white-rgb) / 0) 60%),
+    var(--glass-sheen), var(--glass-tint-regular);
+  box-shadow: var(--glass-specular), var(--glass-lift);
+  -webkit-backdrop-filter: var(--glass-filter-m); backdrop-filter: var(--glass-filter-m);
 }
-.tab::after {
-  content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: calc(-1 * var(--space-2)); height: 2px;
-  border-radius: var(--radius-xs); background: var(--accent); box-shadow: 0 0 12px rgb(var(--accent-rgb) / .7);
-  transform: scaleX(0); opacity: 0; transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out);
+.tabs { -webkit-backdrop-filter: var(--glass-filter-lens); backdrop-filter: var(--glass-filter-lens); }
+
+/* Views: a glass capsule; the selected view is a lit inner capsule that glides between tabs (transform only). */
+.tabs { grid-area: tabs; position: relative; isolation: isolate; display: flex; gap: var(--space-0); padding: 4px; --glider-x: 0px; --glider-w: 0px; }
+.tabs::before {
+  content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: var(--glider-w); z-index: -1;
+  border-radius: var(--radius-pill); background: var(--glass-gloss), var(--glass-selected);
+  box-shadow: var(--glass-selected-edge), 0 6px 18px -8px rgb(var(--aurora-2-rgb) / .7);
+  transform: translateX(var(--glider-x)); opacity: 0;
+  transition: transform var(--dur-slow) var(--ease-spring), opacity var(--dur-fast) var(--ease-out);
+}
+.tabs[data-glider]::before { opacity: 1; }
+.tab {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  border: 0; background: none; padding: 0 var(--space-4); min-height: 2.5rem; border-radius: var(--radius-pill);
+  color: var(--text-2); font-size: var(--fs-md); font-weight: var(--fw-semibold); white-space: nowrap;
+  text-shadow: 0 1px 2px rgb(var(--black-rgb) / .35);
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-base) var(--ease-squish);
 }
 .tab-icon { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
 .tab:hover:not([aria-disabled="true"]):not([aria-selected="true"]) { color: var(--text-1); background: var(--fill-1); }
-.tab[aria-selected="true"] { color: var(--text-1); }
-.tab[aria-selected="true"] .tab-icon { color: var(--accent-text); opacity: 1; }
-.tab[aria-selected="true"]::after { transform: scaleX(1); opacity: 1; }
-.tab[aria-disabled="true"] { color: var(--text-4); cursor: not-allowed; }
+.tab:active:not([aria-disabled="true"]) { transform: scale(.94); transition-duration: var(--dur-instant); }
+.tab[aria-selected="true"] { color: var(--white); }
+.tab[aria-selected="true"] .tab-icon { color: var(--violet-200); opacity: 1; }
+/* Before web/ui/glass.js measures the tabs (or without JS) the selected tab carries the capsule itself. */
+.tabs:not([data-glider]) .tab[aria-selected="true"] { background: var(--glass-gloss), var(--glass-selected); box-shadow: var(--glass-selected-edge); }
+.tab[aria-disabled="true"] { color: var(--text-4); cursor: not-allowed; text-shadow: none; }
 /* On air: a small live light on the Live tab while a set plays (seen from any view). */
 .tab-onair { display: none; width: .375rem; height: .375rem; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px rgb(var(--live-rgb) / .8); }
 body.is-running .tab-onair { display: inline-block; }
@@ -61,16 +80,18 @@ body.is-running .tab-onair { display: inline-block; }
 .topbar-status { grid-area: status; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .status { margin: 0; min-width: 0; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.topbar-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; }
+.topbar-actions { grid-area: actions; justify-self: end; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); min-width: 0; padding: 4px; }
+.topbar-actions .lang-switch { background: rgb(var(--black-rgb) / .2); }
+.topbar-actions .link-state { padding: 0 var(--space-2); }
 
 /* AI planner chip: which planner shapes the set; opens AI settings. */
 .topbar-chip {
-  display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 16rem; min-height: 2rem;
-  padding: 0 var(--space-3); border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--fill-1);
+  display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 16rem; min-height: 2.25rem;
+  padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill); background: var(--fill-1);
   font-size: var(--fs-sm); color: var(--text-2);
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.topbar-chip:hover { background: var(--fill-2); border-color: var(--line-2); color: var(--text-1); }
+.topbar-chip:hover { background: var(--fill-3); color: var(--text-1); }
 .topbar-chip-label { font-size: var(--fs-2xs); font-weight: var(--fw-bold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-3); }
 .topbar-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); font-weight: var(--fw-medium); }
 .topbar-chip .dot[data-tone="ok"] { background: var(--accent); box-shadow: 0 0 8px rgb(var(--accent-rgb) / .7); }
@@ -82,12 +103,14 @@ body.is-running .tab-onair { display: inline-block; }
 
 .btn-pill {
   display: inline-flex; align-items: center; gap: var(--space-2);
-  border: 1px solid var(--line-2); background: var(--bg-2); padding: 0 var(--space-3); min-height: 2rem;
-  border-radius: var(--radius-md); font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-1); box-shadow: var(--highlight);
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  border: 0; background: transparent; padding: 0 var(--space-4); min-height: 2.25rem;
+  border-radius: var(--radius-pill); font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-1);
+  text-shadow: 0 1px 2px rgb(var(--black-rgb) / .35);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-base) var(--ease-squish);
 }
-.btn-pill:hover { background: var(--bg-3); border-color: var(--line-3); }
-.btn-pill[aria-expanded="true"] { border-color: var(--accent-edge); background: var(--accent-wash); }
+.btn-pill:hover { background: var(--fill-3); }
+.btn-pill:active { transform: scale(.94); transition-duration: var(--dur-instant); }
+.btn-pill[aria-expanded="true"] { background: var(--glass-gloss), var(--glass-selected); box-shadow: var(--glass-selected-edge); }
 .btn-pill-icon { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; color: var(--text-2); }
 .btn-pill-icon .knob { stroke-width: 2.4; color: var(--text-1); }
 .btn-pill[aria-expanded="true"] .btn-pill-icon { color: var(--accent-text); }
@@ -123,8 +146,8 @@ body.is-running .tab-onair { display: inline-block; }
   left: var(--space-4); right: auto; top: auto; bottom: var(--space-4); z-index: var(--z-floating);
   width: auto; height: auto; overflow: visible;
   display: flex; align-items: stretch; gap: var(--space-2); padding: var(--space-2);
-  border-radius: var(--radius-lg); background: var(--surface-panel); border: 1px solid var(--line-2);
-  box-shadow: var(--highlight), var(--shadow-2);
+  border-radius: var(--radius-lg); background: var(--glass-sheen), var(--glass-tint-thick); border: 1px solid; border-color: var(--glass-rim);
+  box-shadow: var(--glass-specular), var(--glass-lift);
 }
 .yt-dock[data-on][data-corner="right"] { left: auto; right: var(--space-4); }
 
@@ -133,7 +156,7 @@ body.is-running .tab-onair { display: inline-block; }
 .yt-dock[data-on][data-corner="right"] .yt-dock-rail { order: 0; }
 .yt-dock-btn {
   display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0;
-  border: 0; border-radius: var(--radius-sm); background: var(--fill-1); color: var(--text-2);
+  border: 0; border-radius: 50%; background: var(--fill-1); color: var(--text-2);
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .yt-dock-btn:hover { background: var(--fill-3); color: var(--text-1); }
@@ -147,7 +170,7 @@ body.is-running .tab-onair { display: inline-block; }
 
 .yt-dock[data-on] .yt-players { display: flex; gap: var(--space-2); order: 1; }
 .yt-dock[data-on] .yt-players iframe {
-  display: block; border: 0; border-radius: var(--radius-sm); background: var(--black);
+  display: block; border: 0; border-radius: var(--radius-md); background: var(--black);
   /* Full size shrinks with a narrow window but never under YouTube's 200 px minimum. */
   width: max(200px, min(var(--yt-player-w), calc((100vw - 8.5rem) / 2))); height: max(200px, var(--yt-player-h));
 }
@@ -201,8 +224,7 @@ body.yt-dock-on .app { scroll-padding-top: 5.5rem; /* the top bar is up to ~4.6r
 /* Laptop: the status line moves under the bar, so tabs and actions keep their room. */
 @media (max-width: 1240px) {
   .topbar { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "brand tabs actions" "status status status"; padding-bottom: var(--space-1); }
-  .topbar-status { padding-bottom: var(--space-1); }
-  .tab::after { bottom: calc(-1 * var(--space-1)); }
+  .topbar-status { padding-bottom: var(--space-1); padding-left: var(--space-2); }
 }
 @media (max-width: 900px) {
   .link-state { display: none; }
@@ -210,22 +232,52 @@ body.yt-dock-on .app { scroll-padding-top: 5.5rem; /* the top bar is up to ~4.6r
 }
 /* Tablet / narrow window: icon-only Sound and Settings (their names stay as the accessible name). */
 @media (max-width: 760px) {
-  .btn-pill { width: 2.25rem; min-height: 2.25rem; padding: 0; justify-content: center; }
+  .btn-pill { width: 2.5rem; min-height: 2.5rem; padding: 0; justify-content: center; }
   .btn-pill-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .topbar-chip { max-width: 11rem; }
   .topbar-chip-label { display: none; }
 }
-/* Phone: brand + actions on top, the view tabs as a full-width rail, then the status line. The EN | HU switch
-   stays in Settings → Language. Everything fits at 390 px in both languages. */
+/* Phone: brand + actions on top, then the status line; the view tabs float at the bottom as a glass tab bar (icon
+   over label) that shrinks while you scroll down (body.nav-compact, web/ui/glass.js) and grows back on the way up.
+   While the YouTube dock is in the page the tabs stay in the top bar: nothing may float over the players.
+   The EN | HU switch stays in Settings → Language. Everything fits at 390 px in both languages. */
 @media (max-width: 600px) {
   .topbar {
     grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "brand actions" "tabs tabs" "status status";
-    column-gap: var(--space-3); row-gap: var(--space-1); padding-top: var(--space-2);
+    column-gap: var(--space-3); row-gap: var(--space-2); padding-top: var(--space-2);
   }
   .topbar-actions .lang-switch { display: none; }
   .tab { flex: 1 1 0; justify-content: center; padding: 0 var(--space-2); min-width: 0; }
-  .tab::after { left: var(--space-2); right: var(--space-2); bottom: 0; }
   .tab-icon { display: none; }
   .topbar-chip { max-width: 9.5rem; }
   .status { font-size: var(--fs-xs); }
+
+  body:not(.yt-dock-on) .topbar {
+    grid-template-areas: "brand actions" "status status"; padding-bottom: var(--space-5);
+    background: linear-gradient(180deg, rgb(var(--bg-0-rgb) / .96), rgb(var(--bg-0-rgb) / .9) 78%, rgb(var(--bg-0-rgb) / 0));
+  }
+  /* Scroll edge, like an iOS bar: content passing under the brand and status line is blurred as well as dimmed, the
+     blur fading out towards the bottom. On a pseudo-element: a backdrop-filter on .topbar itself would capture the
+     fixed tab bar inside it. */
+  body:not(.yt-dock-on) .topbar::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    -webkit-backdrop-filter: var(--glass-filter-s); backdrop-filter: var(--glass-filter-s);
+    -webkit-mask-image: linear-gradient(180deg, var(--black) 72%, transparent); mask-image: linear-gradient(180deg, var(--black) 72%, transparent);
+  }
+  body:not(.yt-dock-on) .tabs {
+    position: fixed; z-index: var(--z-floating); left: var(--space-4); right: var(--space-4);
+    bottom: max(var(--space-4), env(safe-area-inset-bottom));
+    padding: 5px; transform-origin: 50% 100%;
+    transition: transform var(--dur-slow) var(--ease-spring);
+  }
+  body:not(.yt-dock-on) .tabs::before { top: 5px; bottom: 5px; }
+  body:not(.yt-dock-on) .tab { flex-direction: column; gap: 2px; min-height: 3.25rem; font-size: var(--fs-xs); }
+  body:not(.yt-dock-on) .tab-icon { display: block; width: 1.25rem; height: 1.25rem; transition: transform var(--dur-slow) var(--ease-spring); }
+  body:not(.yt-dock-on) .tab > [data-i18n] { transition: opacity var(--dur-base) var(--ease-out); }
+  body:not(.yt-dock-on) .tab-onair { position: absolute; top: var(--space-2); right: calc(50% - 1.1rem); }
+  body.nav-compact:not(.yt-dock-on) .tabs { transform: translateY(6px) scale(.9); }
+  body.nav-compact:not(.yt-dock-on) .tab > [data-i18n] { opacity: 0; }
+  body.nav-compact:not(.yt-dock-on) .tab-icon { transform: translateY(8px); }
+  body:not(.yt-dock-on) .views { padding-bottom: calc(var(--space-10) + var(--space-8) + env(safe-area-inset-bottom)); }
+  body:not(.yt-dock-on) .toasts { bottom: calc(var(--space-10) + var(--space-7) + env(safe-area-inset-bottom)); }
 }

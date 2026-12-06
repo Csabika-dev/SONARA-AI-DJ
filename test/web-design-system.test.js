@@ -85,8 +85,29 @@ describe('design system: token hygiene', () => {
     }
   });
 
-  test('no glassmorphism: backdrop-filter is not used', () => {
-    for (const [f, text] of Object.entries(css)) assert.doesNotMatch(stripComments(text), /backdrop-filter/, f);
+  test('liquid glass: backdrop-filter only through the --glass-filter-* tokens, always with its -webkit- twin', () => {
+    for (const [f, text] of Object.entries(css)) {
+      const decls = declarations(text.replace(/@supports[^{]*/g, '')).filter(({ prop }) => /^(?:-webkit-)?backdrop-filter$/.test(prop));
+      for (const { prop, value } of decls) {
+        assert.match(value.trim(), /^(?:var\(--glass-filter-(?:s|m|l|lens)\)|none)$/, `${f}: ${prop}: ${value}`);
+      }
+      const plain = decls.filter((d) => d.prop === 'backdrop-filter').length;
+      assert.equal(decls.length - plain, plain, `${f}: every backdrop-filter has a -webkit-backdrop-filter twin`);
+    }
+  });
+
+  test('liquid glass: Lite / Off, reduced transparency and no-support fallbacks live in tokens.css', () => {
+    const tokens = stripComments(css['tokens.css']);
+    for (const name of ['s', 'm', 'l', 'lens']) assert.match(tokens, new RegExp(`--glass-filter-${name}:`), name);
+    assert.match(tokens, /:root\[data-glass="lite"\]\s*{[^}]*--glass-filter-m:/);
+    assert.match(tokens, /:root\[data-glass="off"\]\s*{[^}]*--glass-filter-m:\s*none/);
+    assert.match(tokens, /prefers-reduced-transparency: reduce\)\s*{\s*:root, :root\[data-glass\]\s*{[^}]*--glass-filter-m:\s*none/);
+    // The system settings beat a picked Lite / Full (:root[data-glass] outranks a bare :root).
+    assert.match(tokens, /prefers-contrast: more\)\s*{\s*:root, :root\[data-glass\]\s*{[^}]*--glass-rim:/);
+    assert.match(tokens, /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/);
+    // The glass tints stay inside the violet family (hue well below the pink range).
+    const tint = tokens.match(/--glass-tint-rgb:\s*(\d+) (\d+) (\d+)/).slice(1).map(Number);
+    assert.ok(tint[2] > tint[0] && tint[0] > tint[1], 'violet-black tint');
   });
 
   test('radii come from the radius tokens (or 50% for circles)', () => {
@@ -94,7 +115,7 @@ describe('design system: token hygiene', () => {
       if (f === 'tokens.css') continue;
       for (const { prop, value } of declarations(text)) {
         if (!/radius/.test(prop)) continue;
-        const rest = value.replace(/var\(--radius-(?:xs|sm|md|lg|pill)\)/g, '').replace(/\b0\b|50%/g, '').trim();
+        const rest = value.replace(/var\(--radius-(?:xs|sm|md|lg|xl|pill)\)/g, '').replace(/\b0\b|50%/g, '').trim();
         assert.equal(rest, '', `${f}: ${prop}: ${value}`);
       }
     }

@@ -24,6 +24,7 @@ import { createOnboarding, mountWelcomeButton } from './ui/onboarding.js'; // on
 import { L, applyDocumentLabels, initLanguage, lm, onLanguageChange, t, tFor } from './i18n/index.js'; // i18n
 import { createLanguageSwitch } from './ui/languageSwitch.js'; // i18n
 import { createYouTubeDock } from './ui/ytDock.js';
+import { createGlassSwitch, initGlass } from './ui/glass.js'; // liquid glass: Full / Lite / Off, nav glider, lens
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -58,6 +59,8 @@ const fetchHostInfo = () => fetchJson('/api/host-token', { cache: 'no-store' });
 // i18n: the remembered language, else the browser's (hu* -> Hungarian). Runs before anything is shown.
 initLanguage({ storage, document });
 applyDocumentLabels(document);
+// Liquid glass (web/ui/glass.js): the remembered Full / Lite / Off, set before the page shows.
+const glass = initGlass({ doc: document, win: window, storage });
 
 function showBootError(title, detail) {
   const boot = document.getElementById('boot');
@@ -339,6 +342,7 @@ async function boot() {
   let remixOff = false; // Remix Studio switched off in the config: /api/remix answers 404 (set below)
   const settings = createSettingsPanel({
     languageSwitch: createLanguageSwitch({ storage }).el, // i18n
+    appearanceSwitch: createGlassSwitch(glass).el, // liquid glass
     services: {
       openSound: () => { if (!sound.isOpen()) sound.open(); syncSoundExpanded(); },
       openRemix: () => { if (remixOff) return; showView('remix'); tabRemix?.focus?.(); },
@@ -596,6 +600,7 @@ async function boot() {
   document.getElementById('boot').hidden = true;
   document.getElementById('app').hidden = false;
   render(controller.getState());
+  glass.refresh(); // the views exist now: place the tab capsule and register the Live transport's lens
   setInterval(() => controller.tick(), TICK_MS);
   socket.connect();
   if (source === 'local') library.start();

@@ -206,6 +206,8 @@ export default Object.freeze({
   'vol.offline': 'A hangerő akkor állítható, ha a SONARA csatlakozik',
   'glass.nowPlaying': 'Most szól',
   'glass.tabsA11y': 'Részek',
+  'glass.solid': 'Tömör felületek',
+  'glass.solidHint': 'Átlátszó üveg helyett telt panelek. Könnyebben olvasható.',
   'ctl.intensity': 'DJ-intenzitás',
   'ctl.gentle': 'Visszafogott',
   'ctl.balanced': 'Kiegyensúlyozott',

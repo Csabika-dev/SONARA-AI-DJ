@@ -4,8 +4,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { MOODS } from '../moods';
 import { useRemote } from '../remote';
 import { GradientButton } from '../components/ui';
-import { GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
-import { colors, glass, gradient, radius, space, type } from '../theme';
+import { GLASS_SHADOW, GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
+import { useChromeScroll } from '../components/Chrome';
+import { colors, glass, gradient, ink, radius, space, type } from '../theme';
 import { useT } from '../i18n/react';
 
 export function MoodScreen({ onDone }) {
@@ -16,6 +17,7 @@ export function MoodScreen({ onDone }) {
   const current = s?.mood?.id;
   const [custom, setCustom] = useState(current === 'custom' ? s?.mood?.text || '' : '');
   const [busy, setBusy] = useState(null);
+  const { contentPad, scrollProps } = useChromeScroll(space(8));
 
   const choose = async (mood, text) => {
     const args = text ? { mood, text } : { mood };
@@ -36,7 +38,7 @@ export function MoodScreen({ onDone }) {
   const presets = MOODS.filter((m) => m.id !== 'custom');
 
   return (
-    <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={[styles.wrap, contentPad]} keyboardShouldPersistTaps="handled" {...scrollProps}>
       <Text style={type.hero}>{running ? t('mood.changeTitle') : t('mood.pickTitle')}</Text>
       <Text style={styles.sub}>
         {running ? t('mood.changeSub') : t('mood.pickSub')}
@@ -53,16 +55,17 @@ export function MoodScreen({ onDone }) {
               accessibilityRole="button"
               accessibilityState={{ selected: active, busy: busy === m.id }}
               style={[styles.tileWrap, busy === m.id ? styles.tileBusy : null]}
+              contentStyle={[styles.tileShadow, active && GLASS_SHADOW.float ? { boxShadow: GLASS_SHADOW.float } : null]}
             >
               {active ? (
                 <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.tile, styles.tileOn]}>
-                  <GlassLayers caustic={false} />
+                  <GlassLayers caustic={false} rounded={radius.lg} />
                   <Text style={styles.tileTitle}>{m.label}</Text>
                   <Text style={[styles.tileHint, { color: colors.text + 'CC' }]}>{m.hint}</Text>
                 </LinearGradient>
               ) : (
                 <View style={[styles.tile, styles.tileIdle]}>
-                  <GlassLayers />
+                  <GlassLayers body="regular" rounded={radius.lg} lite />
                   <Text style={styles.tileTitle}>{m.label}</Text>
                   <Text style={styles.tileHint}>{m.hint}</Text>
                 </View>
@@ -98,7 +101,7 @@ export function MoodScreen({ onDone }) {
 
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: space(5), paddingBottom: space(8), paddingTop: space(2) },
-  sub: { color: colors.muted, fontSize: 15, lineHeight: 21, marginTop: space(2), marginBottom: space(5) },
+  sub: { color: ink.secondary, fontSize: 15, lineHeight: 21, marginTop: space(2), marginBottom: space(5) },
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -space(1.5) },
   tileWrap: { width: '50%', padding: space(1.5) },
   tileBusy: { opacity: 1 },
@@ -113,10 +116,11 @@ const styles = StyleSheet.create({
     borderTopColor: glass.strokeTop,
     borderBottomColor: glass.strokeBottom,
   },
-  tileOn: { borderColor: 'rgba(255,255,255,0.22)' },
+  tileShadow: { borderRadius: radius.lg },
+  tileOn: { borderColor: 'rgba(255,255,255,0.22)', borderTopColor: 'rgba(255,255,255,0.5)' },
   tileIdle: { backgroundColor: glass.fill },
   tileTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
-  tileHint: { color: colors.muted, fontSize: 12, marginTop: 3, lineHeight: 16 },
+  tileHint: { color: ink.secondary, fontSize: 12, marginTop: 3, lineHeight: 16 },
   customBox: { marginTop: space(5) },
   customTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
   input: {

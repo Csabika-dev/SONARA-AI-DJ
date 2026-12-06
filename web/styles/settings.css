@@ -28,7 +28,7 @@
   content: ""; position: absolute; left: var(--space-3); right: var(--space-3); top: 0; height: 2px;
   border-radius: var(--radius-xs); background: var(--accent); opacity: 0; transition: opacity var(--dur-base) var(--ease-out);
 }
-.setup-step[data-state="current"] { background: var(--bg-2); }
+.setup-step[data-state="current"] { background: rgb(var(--white-rgb) / .07); }
 .setup-step[data-state="current"]::before { opacity: 1; }
 /* Upcoming steps stay readable (AA): only the step number ring and the (disabled) actions are dimmed, never the text. */
 .setup-step[data-state="todo"] .step-title { color: var(--text-2); }
@@ -63,16 +63,18 @@
 
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--z-drawer); width: min(32rem, 100vw);
-  background: var(--bg-1); border-left: 1px solid var(--line-2); box-shadow: -24px 0 64px rgb(var(--black-rgb) / .55);
+  background: var(--glass-sheen), var(--glass-tint-thick);
+  -webkit-backdrop-filter: var(--glass-filter-l); backdrop-filter: var(--glass-filter-l);
+  border-left: 1px solid; border-color: var(--glass-rim); box-shadow: var(--glass-specular), -24px 0 64px rgb(var(--black-rgb) / .5);
   overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-6) var(--space-7);
-  transform: translateX(100%); transition: transform var(--dur-slow) var(--ease-out);
+  transform: translateX(105%); transition: transform var(--dur-slow) var(--ease-out); /* no overshoot: a spring would show page past the edge */
 }
 .drawer.open { transform: none; }
 .drawer > .drawer-head { padding-top: var(--space-5); margin-bottom: var(--space-3); }
 
 /* The scrim behind the panel (soundDrawer.js adds it next to the panel). Light: the set keeps playing. */
 .drawer-scrim {
-  position: fixed; inset: 0; z-index: var(--z-drawer); background: rgb(var(--black-rgb) / .5);
+  position: fixed; inset: 0; z-index: var(--z-drawer); background: var(--scrim);
   opacity: 0; transition: opacity var(--dur-slow) var(--ease-out);
 }
 .drawer-scrim.open { opacity: 1; }
@@ -91,7 +93,7 @@
 .sound-master {
   position: sticky; top: 0; z-index: 1; margin: 0 calc(-1 * var(--space-6)) var(--space-3);
   padding: var(--space-3) var(--space-6); display: grid; gap: var(--space-2);
-  background: var(--bg-1); border-bottom: 1px solid var(--line-1);
+  background: rgb(var(--glass-tint-rgb) / .82); border-bottom: 1px solid var(--line-1);
 }
 .sound-master-row { display: grid; grid-template-columns: 4.75rem minmax(0, 1fr) 7.5rem; align-items: center; gap: var(--space-3); }
 .sound-master-row .label { margin: 0; }
@@ -173,26 +175,25 @@
 
 .settings {
   width: min(58rem, 94vw); height: min(46rem, 90vh); max-height: 90vh; padding: 0; overflow: hidden;
-  border-radius: var(--radius-lg); border: 1px solid var(--line-2); background: var(--bg-1); color: var(--text-1);
-  box-shadow: var(--highlight), var(--shadow-3);
+  border-radius: var(--radius-xl); border: 1px solid; border-color: var(--glass-rim); color: var(--text-1);
+  background: var(--glass-sheen), var(--glass-tint-thick);
+  -webkit-backdrop-filter: var(--glass-filter-l); backdrop-filter: var(--glass-filter-l);
+  box-shadow: var(--glass-specular), var(--shadow-3);
 }
-.settings[open] { display: flex; flex-direction: column; animation: rise var(--dur-slow) var(--ease-out) both; }
+.settings[open] { display: flex; flex-direction: column; animation: sheet-in var(--dur-slow) var(--ease-spring) both; }
 .settings::backdrop { background: var(--scrim); }
 .settings-head { flex: none; margin: 0; padding: var(--space-4) var(--space-5) var(--space-4) var(--space-6); border-bottom: 1px solid var(--line-1); }
 .settings-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 13rem minmax(0, 1fr); }
 
-.settings-nav { min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-3); background: var(--bg-0); border-right: 1px solid var(--line-1); }
+.settings-nav { min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-3); background: rgb(var(--black-rgb) / .16); border-right: 1px solid var(--line-1); }
 .settings-nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-0); }
 .settings-nav-item {
-  position: relative; display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  position: relative; display: block; padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill);
   color: var(--text-2); text-decoration: none; font-size: var(--fs-md); font-weight: var(--fw-medium); line-height: var(--lh-snug);
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .settings-nav-item:hover { background: var(--fill-1); color: var(--text-1); }
-.settings-nav-item[aria-current="true"] { background: var(--accent-wash); color: var(--text-1); }
-.settings-nav-item[aria-current="true"]::before {
-  content: ""; position: absolute; left: 0; top: var(--space-2); bottom: var(--space-2); width: 2px; border-radius: var(--radius-xs); background: var(--accent);
-}
+.settings-nav-item[aria-current="true"] { background: var(--glass-gloss), var(--glass-selected); box-shadow: var(--glass-selected-edge); color: var(--white); }
 
 .settings-body { position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-7) var(--space-8) var(--space-6); }
 .settings-body > .settings-block { padding: var(--space-6) 0; }
@@ -225,7 +226,7 @@
 .settings-lib .progress.thin { margin-top: var(--space-2); }
 
 /* A row that links to another place (Sound panel, Remix Studio). */
-.settings-link { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--bg-2); }
+.settings-link { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-4); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--glass-recess); box-shadow: var(--glass-well); }
 .settings-link .hint { margin: 0; }
 .settings-link .btn-secondary { flex: none; }
 .settings-sec-title + .settings-link { margin-top: var(--space-3); }
@@ -239,7 +240,7 @@
 
 /* Phone remote: the code on a lit panel, the how-to beside it. */
 .pair { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; margin-top: var(--space-3); }
-.pair-card { padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-accent); box-shadow: var(--highlight); }
+.pair-card { padding: var(--space-4); border-radius: var(--radius-lg); background: var(--surface-accent); border: 1px solid; border-color: var(--glass-rim-accent); box-shadow: var(--glass-specular); }
 .pair-card .label { margin: 0; }
 .pair-code {
   font-family: var(--font-mono); font-size: var(--fs-3xl); font-weight: var(--fw-bold); letter-spacing: var(--tracking-caps); line-height: 1.1;
@@ -253,7 +254,7 @@
 .pair-qr-wrap { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-4); }
 .pair-qr { margin: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); }
 .pair-qr-tile {
-  width: 100%; max-width: 15rem; aspect-ratio: 1; padding: var(--space-1); border-radius: var(--radius-md);
+  width: 100%; max-width: 15rem; aspect-ratio: 1; padding: var(--space-1); border-radius: var(--radius-sm);
   background: var(--white); box-shadow: 0 0 0 1px var(--accent-edge), var(--shadow-2);
 }
 .pair-qr-img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
@@ -268,7 +269,7 @@
 .ai-status { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-3) 0 0; }
 .ai-status .dot { margin-top: .45em; }
 .ai-active { margin: 0; color: var(--text-1); font-size: var(--fs-md); }
-.ai-local { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0 0; padding: var(--space-4); border-radius: var(--radius-md); background: var(--bg-2); }
+.ai-local { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0 0; padding: var(--space-4); border-radius: var(--radius-md); background: var(--glass-recess); box-shadow: var(--glass-well); }
 .ai-local-title { margin: 0 0 var(--space-1); }
 .ai-local > .label { margin-top: var(--space-2); }
 .ai-local .inline-form { margin-top: 0; align-items: center; }
@@ -293,8 +294,8 @@
 
 /* "Set up free AI": one button, one bar (Settings and the welcome guide). The button is .free-ai-btn (= primary). */
 .free-ai { margin: var(--space-4) 0 0; }
-.settings .free-ai { padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-accent); box-shadow: var(--highlight); }
-.settings .free-ai.is-done { padding: 0; background: none; box-shadow: none; }
+.settings .free-ai { padding: var(--space-4); border-radius: var(--radius-lg); background: var(--surface-accent); border: 1px solid; border-color: var(--glass-rim-accent); box-shadow: var(--glass-specular); }
+.settings .free-ai.is-done { padding: 0; background: none; border: 0; box-shadow: none; }
 .free-ai-lead { margin: 0 0 var(--space-3); }
 .free-ai-progress { margin-top: var(--space-3); height: 6px; }
 .free-ai-stage:not(:empty) { margin-top: var(--space-1); font-variant-numeric: tabular-nums; }
@@ -305,6 +306,10 @@
 .free-ai-result.is-manual { color: var(--text-1); }
 .free-ai-manual { margin: var(--space-1) 0 0; font-size: var(--fs-md); }
 .free-ai-manual code { user-select: all; }
+
+/* Appearance: Glass Full | Lite | Off (web/ui/glass.js), sized to its labels like the language switch. */
+.glass-switch { display: inline-flex; width: max-content; max-width: 100%; }
+.glass-switch .seg { flex: 0 0 auto; min-width: 5.5rem; }
 
 /* ---------------------------------------------------------------- Save set dialog (saveSetDialog.js) and its buttons */
 
@@ -330,13 +335,28 @@
 }
 
 @media (max-width: 760px) {
-  .settings { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
-  .settings-head { padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); }
+  /* Phone: a bottom sheet with a grabber, rounded on top, under a sliver of the page. */
+  .settings {
+    width: 100vw; max-width: 100vw; height: calc(100dvh - var(--space-6)); max-height: calc(100dvh - var(--space-6));
+    margin: auto 0 0; border-radius: var(--radius-xl) var(--radius-xl) 0 0; border-bottom: 0;
+  }
+  /* The header is the grabber: drag it down to close the sheet (settingsPanel.js). */
+  .settings { transition: translate var(--dur-base) var(--ease-out); }
+  .settings-head { position: relative; touch-action: none; cursor: grab; }
+  .settings-head::before {
+    content: ""; position: absolute; left: 50%; top: var(--space-1); width: 2.25rem; height: 5px; margin-left: -1.125rem;
+    border-radius: var(--radius-pill); background: rgb(var(--white-rgb) / .3);
+  }
+  .settings-head { padding: var(--space-4) var(--space-3) var(--space-3) var(--space-4); }
   .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-nav { overflow-x: auto; overflow-y: hidden; padding: var(--space-2) var(--space-3); border-right: 0; border-bottom: 1px solid var(--line-1); scrollbar-width: none; }
-  .settings-nav-list { flex-direction: row; gap: var(--space-1); width: max-content; }
+  .settings-nav-list { flex-direction: row; gap: var(--space-1); width: max-content; padding-right: var(--space-6); }
+  /* The row scrolls sideways: the side with more entries fades out, so a cut-off entry reads as "more this way".
+     settingsPanel.js sets .more-start / .more-end from the scroll position; at either end that side is crisp. */
+  .settings-nav { --fade-l: var(--black); --fade-r: var(--black); -webkit-mask-image: linear-gradient(90deg, var(--fade-l), var(--black) var(--space-7), var(--black) calc(100% - var(--space-8)), var(--fade-r)); mask-image: linear-gradient(90deg, var(--fade-l), var(--black) var(--space-7), var(--black) calc(100% - var(--space-8)), var(--fade-r)); }
+  .settings-nav.more-start { --fade-l: transparent; }
+  .settings-nav.more-end { --fade-r: transparent; }
   .settings-nav-item { padding: var(--space-1) var(--space-3); font-size: var(--fs-sm); white-space: nowrap; }
-  .settings-nav-item[aria-current="true"]::before { left: var(--space-3); right: var(--space-3); top: auto; bottom: 0; width: auto; height: 2px; }
   .settings-body { padding: 0 var(--space-4) var(--space-8); }
   .settings-body > .settings-block { padding: var(--space-5) 0; }
   .pair { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }

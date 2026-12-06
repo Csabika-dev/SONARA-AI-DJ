@@ -16,6 +16,14 @@ export default {
   'lang.title': 'Language',
   'lang.hint': 'English or Hungarian. Remembered on this computer.',
 
+  // ---- appearance (liquid glass, web/ui/glass.js)
+  'glass.title': 'Appearance',
+  'glass.hint': 'Liquid glass. Lite uses less graphics power and keeps the background still; Off shows solid surfaces.',
+  'glass.label': 'Glass effects',
+  'glass.full': 'Full',
+  'glass.lite': 'Lite',
+  'glass.off': 'Off',
+
   // ---- page frame (index.html, app.js)
   'app.skip': 'Skip to content',
   'app.views': 'Views',

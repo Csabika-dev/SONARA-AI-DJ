@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, Keyboard, StyleSheet, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { RemoteProvider, useRemote } from './src/remote';
@@ -11,62 +12,168 @@ import { SoundScreen } from './src/screens/SoundScreen';
 import { Header } from './src/components/Header';
 import { Toast } from './src/components/Toast';
 import { Banner } from './src/components/ui';
-import { GlassSurface, CAPS } from './src/components/Glass';
+import { GlassSurface, PressableScale } from './src/components/Glass';
+import { GlassPrefsProvider } from './src/components/GlassPrefs';
+import { ChromeContext } from './src/components/Chrome';
+import { MoodGlyph, PlayGlyph, SoundGlyph } from './src/components/Glyphs';
 import { LiquidBackdrop, useReduceMotion } from './src/components/LiquidBackdrop';
 import { MediaBridge } from './src/media';
-import { aurora, colors, glass, motion, radius, space } from './src/theme';
+import { aurora, chrome, colors, glass, ink, motion, radius, space } from './src/theme';
+import { scrollCompact } from './src/glass';
 import { clamp01 } from './src/volume';
 import { initLocale, useT } from './src/i18n/react';
 
 const TABS = ['play', 'mood', 'sound'];
+const TAB_GLYPHS = { play: PlayGlyph, mood: MoodGlyph, sound: SoundGlyph };
 
-/** Floating glass pill; a violet lens slides under the active tab. */
-function TabBar({ tab, onChange }) {
+/**
+ * Tiny store for the bar's compact flag. The screens' scroll handler writes it and only the tab bar listens, so
+ * shrinking or growing the bar never re-renders the screen underneath.
+ */
+function createCompactStore() {
+  let value = false;
+  const listeners = new Set();
+  return {
+    get: () => value,
+    set(next) {
+      if (next === value) return;
+      value = next;
+      listeners.forEach((fn) => fn(value));
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
+function useCompact(store) {
+  const [compact, setCompact] = useState(store.get());
+  useEffect(() => {
+    setCompact(store.get());
+    return store.subscribe(setCompact);
+  }, [store]);
+  return compact;
+}
+
+/** True while the on-screen keyboard is up. */
+function useKeyboardOpen() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return open;
+}
+
+/**
+ * Floating capsule tab bar (iOS 26 style). It hovers over the screens with a purple halo; a violet lens springs
+ * under the active tab and stretches in the direction of travel, like a drop of liquid. While you scroll down the
+ * bar shrinks and hides the labels; scrolling up brings them back.
+ */
+function TabBar({ tab, onChange, compactStore }) {
   const t = useT();
+  const reduceMotion = useReduceMotion();
+  const compact = useCompact(compactStore);
   const [rowWidth, setRowWidth] = useState(0);
   const index = TABS.indexOf(tab);
   const pos = useRef(new Animated.Value(index)).current;
+  const stretch = useRef(new Animated.Value(0)).current;
+  // +1 moving right, -1 moving left: the lens grows on its leading side only.
+  const dir = useRef(new Animated.Value(0)).current;
+  const lastIndex = useRef(index);
+  const shrink = useRef(new Animated.Value(compact ? 1 : 0)).current;
   const tabWidth = rowWidth / TABS.length;
 
   useEffect(() => {
-    Animated.spring(pos, { toValue: index, useNativeDriver: true, ...motion.grab }).start();
-  }, [index, pos]);
+    dir.setValue(Math.sign(index - lastIndex.current));
+    lastIndex.current = index;
+    if (reduceMotion) {
+      pos.setValue(index);
+      stretch.setValue(0);
+      return;
+    }
+    Animated.parallel([
+      Animated.spring(pos, { toValue: index, useNativeDriver: true, ...motion.morph }),
+      Animated.sequence([
+        Animated.timing(stretch, { toValue: 1, duration: 110, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+        Animated.spring(stretch, { toValue: 0, useNativeDriver: true, ...motion.release }),
+      ]),
+    ]).start();
+  }, [index, pos, stretch, dir, reduceMotion]);
 
-  const translateX = useMemo(
-    () => pos.interpolate({ inputRange: [0, TABS.length - 1], outputRange: [0, tabWidth * (TABS.length - 1)] }),
-    [pos, tabWidth]
+  useEffect(() => {
+    if (reduceMotion) shrink.setValue(compact ? 1 : 0);
+    else Animated.spring(shrink, { toValue: compact ? 1 : 0, useNativeDriver: true, ...motion.morph }).start();
+  }, [compact, shrink, reduceMotion]);
+
+  const anim = useMemo(
+    () => ({
+      // Slide, plus half the stretch towards the direction of travel so the trailing edge stays put.
+      translateX: Animated.add(
+        pos.interpolate({ inputRange: [0, TABS.length - 1], outputRange: [0, tabWidth * (TABS.length - 1)] }),
+        Animated.multiply(Animated.multiply(stretch, dir), (tabWidth * motion.stretch) / 2)
+      ),
+      lensX: stretch.interpolate({ inputRange: [0, 1], outputRange: [1, 1 + motion.stretch] }),
+      lensY: stretch.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] }),
+      barScale: shrink.interpolate({ inputRange: [0, 1], outputRange: [1, chrome.tabBarCompact] }),
+      barY: shrink.interpolate({ inputRange: [0, 1], outputRange: [0, 6] }),
+      labels: shrink.interpolate({ inputRange: [0, 0.6], outputRange: [1, 0], extrapolate: 'clamp' }),
+      iconY: shrink.interpolate({ inputRange: [0, 1], outputRange: [0, 8] }),
+    }),
+    [pos, stretch, dir, shrink, tabWidth]
   );
 
   return (
-    <GlassSurface variant="thick" rounded={radius.pill} style={styles.tabBar} contentStyle={styles.tabBarContent}>
-      <View
-        style={styles.tabRow}
-        accessibilityRole="tablist"
-        accessibilityLabel={t('glass.tabsA11y')}
-        onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
-      >
-        {rowWidth > 0 ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.tabLens, { width: tabWidth, transform: [{ translateX }] }]}
-          />
-        ) : null}
-        {TABS.map((id) => {
-          const active = id === tab;
-          return (
-            <Pressable
-              key={id}
-              onPress={() => onChange(id)}
-              style={styles.tab}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
+    <Animated.View style={[styles.tabBarWrap, { transform: [{ translateY: anim.barY }, { scale: anim.barScale }] }]}>
+      <GlassSurface variant="thick" rounded={radius.pill} shadow="float" contentStyle={styles.tabBarContent}>
+        <View
+          style={styles.tabRow}
+          accessibilityRole="tablist"
+          accessibilityLabel={t('glass.tabsA11y')}
+          onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+        >
+          {rowWidth > 0 ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.tabLens,
+                { width: tabWidth, transform: [{ translateX: anim.translateX }, { scaleX: anim.lensX }, { scaleY: anim.lensY }] },
+              ]}
             >
-              <Text style={[styles.tabText, active && styles.tabTextActive]}>{t(`tab.${id}`)}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </GlassSurface>
+              <View style={styles.tabLensShine} />
+            </Animated.View>
+          ) : null}
+          {TABS.map((id) => {
+            const active = id === tab;
+            const Glyph = TAB_GLYPHS[id];
+            const tint = active ? colors.text : ink.secondary;
+            return (
+              <PressableScale
+                key={id}
+                onPress={() => onChange(id)}
+                style={styles.tab}
+                contentStyle={styles.tabBody}
+                accessibilityRole="tab"
+                accessibilityLabel={t(`tab.${id}`)}
+                accessibilityState={{ selected: active }}
+              >
+                <Animated.View style={{ transform: [{ translateY: anim.iconY }] }}>
+                  <Glyph size={20} color={tint} />
+                </Animated.View>
+                <Animated.Text style={[styles.tabText, active && styles.tabTextActive, { opacity: anim.labels }]} numberOfLines={1}>
+                  {t(`tab.${id}`)}
+                </Animated.Text>
+              </PressableScale>
+            );
+          })}
+        </View>
+      </GlassSurface>
+    </Animated.View>
   );
 }
 
@@ -113,37 +220,93 @@ function ConnectionBanners() {
   return null;
 }
 
+// Room the screens leave under their content for the floating bar.
+const BAR_SPACE = chrome.tabBarHeight + chrome.tabBarGap + space(4);
+
+/**
+ * The bottom fade and the floating bar. Both step aside while the keyboard is up: the bar would otherwise ride up
+ * over the custom-mood box and its button.
+ */
+function BottomChrome({ tab, onChange, compactStore }) {
+  const keyboardOpen = useKeyboardOpen();
+  if (keyboardOpen) return null;
+  return (
+    <>
+      {/* Content dims as it slides under the floating bar, so the bar's labels stay readable. */}
+      <LinearGradient pointerEvents="none" colors={glass.edgeFade} locations={[0, 0.6, 1]} style={styles.bottomFade} />
+      <TabBar tab={tab} onChange={onChange} compactStore={compactStore} />
+    </>
+  );
+}
+
 function Main() {
   const [tab, setTab] = useState('play');
+  const compactStore = useMemo(createCompactStore, []);
+  const scrollState = useRef({ anchor: 0, compact: false });
+  const reduceMotion = useReduceMotion();
   const fade = useRef(new Animated.Value(1)).current;
+  // While the screen fades in it is drawn as one layer, so overlapping glass does not show through itself.
+  const [fading, setFading] = useState(false);
 
-  // Tab change: cross-fade in while rising 8 dp (native driver).
+  // Tab change: cross-fade in while rising 8 dp and settling from 98.5 % (native driver). The bar grows back.
   useEffect(() => {
+    scrollState.current = { anchor: 0, compact: false };
+    compactStore.set(false);
+    if (reduceMotion) {
+      fade.setValue(1);
+      return;
+    }
     fade.setValue(0);
+    setFading(true);
     Animated.timing(fade, {
       toValue: 1,
       duration: motion.fadeMs,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
-    }).start();
-  }, [tab, fade]);
+    }).start(() => setFading(false));
+  }, [tab, fade, reduceMotion, compactStore]);
 
+  const onScroll = useCallback(
+    (e) => {
+      const y = e.nativeEvent.contentOffset.y;
+      const prev = scrollState.current;
+      const next = scrollCompact(prev.anchor, y, prev.compact, chrome.scrollThreshold);
+      scrollState.current = next;
+      if (next.compact !== prev.compact) compactStore.set(next.compact);
+    },
+    [compactStore]
+  );
+  const toMood = useCallback(() => setTab('mood'), []);
+  const toPlay = useCallback(() => setTab('play'), []);
+
+  const chromeValue = useMemo(() => ({ bottomSpace: BAR_SPACE, onScroll }), [onScroll]);
   const rise = fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
+  const settle = fade.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] });
 
   return (
-    <View style={{ flex: 1 }}>
-      <MediaBridge />
-      <Header />
-      <View style={{ paddingHorizontal: space(5) }}>
-        <ConnectionBanners />
+    <ChromeContext.Provider value={chromeValue}>
+      <View style={{ flex: 1 }}>
+        <MediaBridge />
+        <Header />
+        <View style={{ paddingHorizontal: space(5) }}>
+          <ConnectionBanners />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Animated.View
+            needsOffscreenAlphaCompositing={fading}
+            renderToHardwareTextureAndroid={fading}
+            style={{ flex: 1, opacity: fade, transform: [{ translateY: rise }, { scale: settle }] }}
+          >
+            {tab === 'play' ? <PlayScreen onPickMood={toMood} /> : null}
+            {tab === 'mood' ? <MoodScreen onDone={toPlay} /> : null}
+            {tab === 'sound' ? <SoundScreen /> : null}
+          </Animated.View>
+          {/* Scroll-edge effect: content fades out under the header instead of being cut off. */}
+          <LinearGradient pointerEvents="none" colors={glass.edgeFadeTop} style={styles.topFade} />
+        </View>
+        <BottomChrome tab={tab} onChange={setTab} compactStore={compactStore} />
       </View>
-      <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: rise }] }}>
-        {tab === 'play' ? <PlayScreen onPickMood={() => setTab('mood')} /> : null}
-        {tab === 'mood' ? <MoodScreen onDone={() => setTab('play')} /> : null}
-        {tab === 'sound' ? <SoundScreen /> : null}
-      </Animated.View>
-      <TabBar tab={tab} onChange={setTab} />
-    </View>
+    </ChromeContext.Provider>
   );
 }
 
@@ -171,7 +334,7 @@ function Root() {
   return (
     <View style={{ flex: 1 }}>
       {paired ? <Main /> : <ConnectScreen />}
-      <Toast bottom={paired ? 92 : 24} />
+      <Toast bottom={paired ? BAR_SPACE : 24} />
     </View>
   );
 }
@@ -180,13 +343,15 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <RemoteProvider>
-        <View style={styles.root}>
-          <StatusBar style="light" />
-          <Backdrop />
-          <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
-            <Root />
-          </SafeAreaView>
-        </View>
+        <GlassPrefsProvider>
+          <View style={styles.root}>
+            <StatusBar style="light" />
+            <Backdrop />
+            <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
+              <Root />
+            </SafeAreaView>
+          </View>
+        </GlassPrefsProvider>
       </RemoteProvider>
     </SafeAreaProvider>
   );
@@ -196,7 +361,9 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: aurora.base },
   safe: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  tabBar: { marginHorizontal: space(5), marginTop: space(1), marginBottom: space(2) },
+  topFade: { position: 'absolute', left: 0, right: 0, top: 0, height: space(5) },
+  bottomFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: chrome.tabBarHeight + chrome.tabBarGap + space(10) },
+  tabBarWrap: { position: 'absolute', left: space(5), right: space(5), bottom: chrome.tabBarGap },
   tabBarContent: { padding: 6 },
   tabRow: { flexDirection: 'row' },
   tabLens: {
@@ -205,12 +372,23 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     borderRadius: radius.pill,
-    backgroundColor: glass.tintStrong,
+    backgroundColor: glass.selectFill,
     borderWidth: 1,
-    borderColor: 'rgba(196,181,253,0.45)',
-    boxShadow: CAPS.outerShadow ? [{ offsetX: 0, offsetY: 0, blurRadius: 18, color: glass.innerGlow }] : undefined,
+    borderColor: glass.selectStroke,
+    borderTopColor: colors.accentLight,
+    overflow: 'hidden',
   },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 48 },
-  tabText: { color: colors.muted, fontSize: 15, fontWeight: '600' },
+  tabLensShine: {
+    position: 'absolute',
+    top: 0,
+    left: '20%',
+    right: '20%',
+    height: 1,
+    backgroundColor: glass.strokeTop,
+  },
+  tab: { flex: 1 },
+  // Bar height = this + the 6 dp padding on both sides + the 1 dp border on both sides.
+  tabBody: { alignItems: 'center', justifyContent: 'center', minHeight: chrome.tabBarHeight - 14, paddingVertical: 4 },
+  tabText: { color: ink.secondary, fontSize: 11, fontWeight: '600', marginTop: 3, letterSpacing: 0.2 },
   tabTextActive: { color: colors.text, fontWeight: '700' },
 });

@@ -1,6 +1,15 @@
 /* SONARA design tokens — the only file that holds raw colour values (hex / rgb triplets).
    Every other stylesheet uses these custom properties. Documented in docs/DESIGN.md.
-   FROZEN: area owners add component classes in their own file; token changes go through the design system owner. */
+   FROZEN: area owners add component classes in their own file; token changes go through the design system owner.
+   Liquid glass: the --glass-* tokens below are the one material. Floating controls (nav, transport, sheets, toasts)
+   sample the page through --glass-filter-*; content cards are translucent with the same rim and sheen but no blur.
+   Glass: Full / Lite / Off (Settings -> Appearance, web/ui/glass.js) and prefers-reduced-transparency swap these
+   tokens at the bottom of this file, so no area file needs its own fallback. */
+
+/* The pointer light (web/ui/glass.js) is written on a handful of glass controls on every mouse move. Not inherited, so
+   their descendants never restyle for it; only the control's own background reads it. */
+@property --glass-mx { syntax: '<percentage>'; inherits: false; initial-value: 30%; }
+@property --glass-my { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 
 :root {
   color-scheme: dark;
@@ -51,9 +60,13 @@
   --violet-900: #3b2a5c;   /* muted, for large quiet areas (section strips) */
   --violet-950: #1d1433;
   --violet-muted: #4c3a75;
+  --violet-200-rgb: 221 214 254;
+  --violet-300-rgb: 196 181 253;
   --violet-400-rgb: 167 139 250;
   --violet-500-rgb: 139 92 246;
+  --violet-600-rgb: 124 58 237;
   --violet-700-rgb: 109 40 217;
+  --violet-950-rgb: 29 20 51;
 
   /* ---------------------------------------------------------------- semantic colour */
   --accent: var(--violet-500);                /* fills, borders, indicators (not small text) */
@@ -132,24 +145,56 @@
   --gutter: clamp(1rem, 3vw, 3rem);   /* page side padding */
   --content-max: 100rem;
 
-  /* ---------------------------------------------------------------- radii (small, restrained) */
+  /* ---------------------------------------------------------------- radii (concentric: inner = outer - padding) */
   --radius-xs: 3px;    /* bars, meters, LEDs */
-  --radius-sm: 6px;    /* chips, badges, segments, small buttons */
-  --radius-md: 8px;    /* buttons, inputs, list rows */
-  --radius-lg: 12px;   /* cards, panels, dialogs */
-  --radius-pill: 999px;/* only switches, sliders and status dots */
+  --radius-sm: 10px;   /* small wells, tooltips, artwork thumbnails */
+  --radius-md: 14px;   /* inputs, list rows, inner panels */
+  --radius-lg: 22px;   /* cards, panels, floating bars */
+  --radius-xl: 30px;   /* sheets and dialogs */
+  --radius-pill: 999px;/* controls: buttons, chips, segments, switches, sliders, the nav capsule */
 
-  /* ---------------------------------------------------------------- elevation & lighting (no glass) */
-  --highlight: inset 0 1px 0 rgb(var(--white-rgb) / .05);       /* top inner edge light */
-  --surface-panel: linear-gradient(180deg, rgb(var(--white-rgb) / .025), rgb(var(--white-rgb) / 0) 120px), var(--bg-1);
-  --surface-raised: linear-gradient(180deg, rgb(var(--white-rgb) / .04), rgb(var(--white-rgb) / .01)), var(--bg-2);
-  --surface-accent: linear-gradient(160deg, rgb(var(--accent-rgb) / .14), rgb(var(--accent-rgb) / .03) 70%), var(--bg-1);
+  /* ---------------------------------------------------------------- liquid glass
+     Two layers: content (cards, tiles, decks) is translucent glass without blur; floating controls (nav capsule,
+     transport, sheets, toasts) also bend the page behind them with --glass-filter-*. Never glass on glass. */
+  --glass-tint-rgb: 20 12 36;      /* #140c24: violet-black body tint */
+  --glass-solid: #140c24;          /* Glass: Off / reduced transparency: the same tint, opaque */
+  --aurora-1-rgb: 124 58 237;      /* #7c3aed  violet-600 */
+  --aurora-2-rgb: 168 85 247;      /* #a855f7  bright violet (hue 271) */
+  --aurora-3-rgb: 76 29 149;       /* #4c1d95  deep violet */
+  --glass-tint-clear: rgb(var(--glass-tint-rgb) / .24);
+  --glass-tint-regular: rgb(var(--glass-tint-rgb) / .46);
+  --glass-tint-thick: rgb(var(--glass-tint-rgb) / .66);
+  --glass-content: rgb(var(--bg-1-rgb) / .56);                    /* cards: no blur, the aurora shows through */
+  --glass-sheen: linear-gradient(180deg, rgb(var(--white-rgb) / .075), rgb(var(--white-rgb) / .015) 38%, rgb(var(--white-rgb) / 0) 62%);
+  --glass-gloss: linear-gradient(180deg, rgb(var(--white-rgb) / .24), rgb(var(--white-rgb) / .04) 48%, rgb(var(--white-rgb) / 0) 52%);
+  /* Specular rim as a border colour (top right bottom left): bright where the light comes from, dim opposite. */
+  --glass-rim: rgb(var(--white-rgb) / .22) rgb(var(--white-rgb) / .08) rgb(var(--white-rgb) / .045) rgb(var(--white-rgb) / .13);
+  --glass-rim-accent: rgb(var(--violet-300-rgb) / .55) rgb(var(--violet-300-rgb) / .28) rgb(var(--violet-300-rgb) / .18) rgb(var(--violet-300-rgb) / .4);
+  --glass-specular: inset 0 1px 0 rgb(var(--white-rgb) / .16), inset 0 -1px 0 rgb(var(--white-rgb) / .035), inset 0 0 28px rgb(var(--violet-500-rgb) / .07);
+  --glass-lift: 0 18px 44px -18px rgb(var(--black-rgb) / .75), 0 2px 8px rgb(var(--black-rgb) / .28);
+  --glass-glow: 0 0 44px -10px rgb(var(--aurora-2-rgb) / .55);
+  --glass-well: inset 0 1px 3px rgb(var(--black-rgb) / .35), inset 0 0 0 1px rgb(var(--white-rgb) / .06);
+  --glass-recess: rgb(var(--black-rgb) / .26);
+  --glass-selected: rgb(var(--violet-600-rgb) / .34);
+  --glass-selected-edge: inset 0 0 0 1px rgb(var(--violet-300-rgb) / .4), inset 0 1px 0 rgb(var(--white-rgb) / .22);
+  --glass-filter-s: blur(12px) saturate(160%);
+  --glass-filter-m: blur(22px) saturate(180%) brightness(1.06);
+  --glass-filter-l: blur(34px) saturate(180%) brightness(1.04);
+  --glass-filter-lens: blur(22px) saturate(190%) brightness(1.08);  /* Chromium, Full: web/ui/glass.js adds SVG refraction per capsule */
+  --glass-mx: 30%;                 /* pointer light position, set per element by web/ui/glass.js */
+  --glass-my: 0%;
+
+  /* ---------------------------------------------------------------- elevation & lighting */
+  --highlight: inset 0 1px 0 rgb(var(--white-rgb) / .12);       /* top inner edge light (specular) */
+  --surface-panel: var(--glass-sheen), var(--glass-content);
+  --surface-raised: linear-gradient(180deg, rgb(var(--white-rgb) / .07), rgb(var(--white-rgb) / .02)), rgb(var(--bg-2-rgb) / .62);
+  --surface-accent: linear-gradient(160deg, rgb(var(--accent-rgb) / .2), rgb(var(--accent-rgb) / .05) 70%), var(--glass-sheen), var(--glass-content);
   --shadow-1: 0 1px 2px rgb(var(--black-rgb) / .5);
   --shadow-2: 0 8px 24px rgb(var(--black-rgb) / .45);
   --shadow-3: 0 24px 64px rgb(var(--black-rgb) / .6);
   --glow-accent: 0 0 0 1px rgb(var(--accent-rgb) / .35), 0 8px 28px rgb(var(--accent-rgb) / .22);
   --glow-soft: 0 0 40px rgb(var(--accent-rgb) / .18);
-  --scrim: rgb(var(--black-rgb) / .62);
+  --scrim: rgb(var(--bg-0-rgb) / .5);
 
   /* ---------------------------------------------------------------- focus */
   --focus-color: var(--violet-300);
@@ -165,6 +210,9 @@
   --ease-out: cubic-bezier(.2, .7, .2, 1);
   --ease-in-out: cubic-bezier(.4, 0, .2, 1);
   --ease-linear: linear;
+  --ease-spring: linear(0, .006, .025 2.8%, .101 6.1%, .539 18.9%, .721 25.3%, .849 31.5%, .937 38.1%, .968 41.8%, .991 45.7%,
+    1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);  /* soft spring with a little overshoot */
+  --ease-squish: cubic-bezier(.34, 1.56, .64, 1);           /* press / release overshoot */
 
   /* z-index layers */
   --z-base: 1;
@@ -195,5 +243,57 @@
     --text-3: #b4b2c6;
     --line-1: rgb(var(--white-rgb) / .14);
     --line-2: rgb(var(--white-rgb) / .24);
+  }
+}
+
+/* ---------------------------------------------------------------- liquid glass fallbacks
+   Lite: less blur, no refraction, a still background (web/ui/glass.js sets data-glass on <html>).
+   Off and reduced transparency: solid, opaque surfaces with the same rims. No backdrop-filter support: opaque tints. */
+:root[data-glass="lite"] {
+  --glass-filter-s: blur(8px) saturate(140%);
+  --glass-filter-m: blur(12px) saturate(150%);
+  --glass-filter-l: blur(12px) saturate(150%);
+  --glass-filter-lens: blur(12px) saturate(150%);
+  --glass-tint-regular: rgb(var(--glass-tint-rgb) / .58);
+  --glass-tint-thick: rgb(var(--glass-tint-rgb) / .76);
+}
+:root[data-glass="off"] {
+  --glass-filter-s: none;
+  --glass-filter-m: none;
+  --glass-filter-l: none;
+  --glass-filter-lens: none;
+  --glass-tint-clear: var(--bg-2);
+  --glass-tint-regular: var(--glass-solid);
+  --glass-tint-thick: var(--glass-solid);
+  --glass-content: var(--bg-1);
+  --glass-recess: var(--bg-0);
+}
+@media (prefers-reduced-transparency: reduce) {
+  /* :root[data-glass] too, so a picked Lite / Full never beats the system setting. */
+  :root, :root[data-glass] {
+    --glass-filter-s: none;
+    --glass-filter-m: none;
+    --glass-filter-l: none;
+    --glass-filter-lens: none;
+    --glass-tint-clear: var(--bg-2);
+    --glass-tint-regular: var(--glass-solid);
+    --glass-tint-thick: var(--glass-solid);
+    --glass-content: var(--bg-1);
+    --glass-recess: var(--bg-0);
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-tint-clear: rgb(var(--glass-tint-rgb) / .86);
+    --glass-tint-regular: rgb(var(--glass-tint-rgb) / .92);
+    --glass-tint-thick: rgb(var(--glass-tint-rgb) / .96);
+  }
+}
+@media (prefers-contrast: more) {
+  :root, :root[data-glass] {
+    --glass-rim: rgb(var(--white-rgb) / .5);
+    --glass-content: rgb(var(--bg-1-rgb) / .9);
+    --glass-tint-regular: rgb(var(--glass-tint-rgb) / .9);
+    --glass-tint-thick: rgb(var(--glass-tint-rgb) / .94);
   }
 }

@@ -60,10 +60,53 @@ export const glass = Object.freeze({
   sheen: ['rgba(255,255,255,0.18)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0)'],
   sheenLocations: [0, 0.35, 1],
   specular: ['rgba(255,255,255,0)', 'rgba(255,255,255,0.55)', 'rgba(255,255,255,0)'],
+  // The same top light as an arc on circles (strong) and capsule ends (soft), and the left rim arc on circles.
+  specularArc: 'rgba(255,255,255,0.5)',
+  specularArcSoft: 'rgba(255,255,255,0.3)',
+  rimArc: 'rgba(255,255,255,0.22)',
   caustic: 'rgba(196,181,253,0.18)',
   shadow: 'rgba(0,0,0,0.6)',
   innerGlow: 'rgba(124,58,237,0.25)',
   textShadow: 'rgba(0,0,0,0.35)',
+  // ---- iOS 26-style material (docs/PHONE-GLASS.md §3.1, second pass) ----
+  // Body: a frosted, purple-tinted gradient (top-left lit, bottom-right deeper). It stands in for the backdrop blur
+  // Android cannot draw: the aurora shows through, but softened and darkened so labels stay readable.
+  bodyClear: ['rgba(46,30,82,0.22)', 'rgba(14,9,28,0.30)'],
+  bodyRegular: ['rgba(46,30,82,0.40)', 'rgba(14,9,28,0.56)'],
+  bodyThick: ['rgba(50,32,90,0.56)', 'rgba(12,8,26,0.74)'],
+  bodySolid: ['rgba(26,16,46,1)', 'rgba(20,12,36,1)'],
+  // Lens edge: a faint bright band just inside the rim (light concentrates at the edge of real glass).
+  lensEdge: 'rgba(196,181,253,0.07)',
+  // Second, inner hairline one dp inside the outer stroke.
+  edgeInner: 'rgba(255,255,255,0.07)',
+  // Edge light that wraps the top-left corner, and the fainter answer on the bottom-right edge.
+  rimLeft: ['rgba(255,255,255,0.38)', 'rgba(255,255,255,0)'],
+  rimBottom: ['rgba(196,181,253,0)', 'rgba(196,181,253,0.30)', 'rgba(196,181,253,0)'],
+  // Purple light bouncing up from the bottom of a panel.
+  bounce: ['rgba(124,58,237,0)', 'rgba(124,58,237,0.16)'],
+  // Glow that blooms under a finger.
+  pressGlow: ['rgba(255,255,255,0.16)', 'rgba(196,181,253,0.06)', 'rgba(255,255,255,0)'],
+  // Selected capsule (tab lens, chips, segments).
+  selectFill: 'rgba(139,92,246,0.24)',
+  selectStroke: 'rgba(196,181,253,0.45)',
+  // Track of sliders and switches.
+  track: 'rgba(255,255,255,0.10)',
+  trackInset: 'rgba(0,0,0,0.35)',
+  // Scroll-edge fade behind floating bars and the scrim behind sheets.
+  // Kept light: the floating bar must still have some aurora under it to read as glass, not a dark pill.
+  edgeFade: ['rgba(5,3,10,0)', 'rgba(5,3,10,0.4)', 'rgba(5,3,10,0.55)'],
+  edgeFadeTop: ['rgba(5,3,10,0.85)', 'rgba(5,3,10,0)'],
+  scrim: 'rgba(5,3,10,0.45)',
+  // Purple halo around floating controls (outer box-shadow, API 28+).
+  halo: 'rgba(124,58,237,0.38)',
+  divider: 'rgba(255,255,255,0.08)',
+});
+
+/** Text on glass (vibrancy): primary, secondary and tertiary white. */
+export const ink = Object.freeze({
+  primary: 'rgba(255,255,255,0.94)',
+  secondary: 'rgba(255,255,255,0.62)',
+  tertiary: 'rgba(255,255,255,0.38)',
 });
 
 /** The animated backdrop behind every screen. */
@@ -78,4 +121,17 @@ export const motion = Object.freeze({
   grab: { friction: 7, tension: 120 }, // slider grab / release
   fadeMs: 220,
   drift: [9000, 11000, 12500, 14000], // orb loop durations
+  release: { speed: 14, bounciness: 10 }, // press release: a small wobble back to 1
+  morph: { speed: 18, bounciness: 6 }, // tab lens / segmented selector
+  squishX: 0.985, // horizontal scale at full press (vertical follows PRESS_SCALE): glass flattens a little
+  stretch: 0.28, // how much the tab lens elongates mid-move
+  barMs: 260, // floating bar shrink / grow
+});
+
+/** Floating chrome: the capsule tab bar and the space content needs below it. */
+export const chrome = Object.freeze({
+  tabBarHeight: 66, // 52 dp tabs + 6 dp padding x2 + 1 dp border x2
+  tabBarCompact: 0.9, // scale while scrolled down
+  tabBarGap: 12, // distance from the bottom safe edge
+  scrollThreshold: 8, // dp of scroll before the bar reacts
 });

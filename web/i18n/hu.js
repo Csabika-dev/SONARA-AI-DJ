@@ -17,6 +17,14 @@ export default {
   'lang.title': 'Nyelv',
   'lang.hint': 'Angol vagy magyar. Ezen a gépen megjegyezzük.',
 
+  // ---- megjelenés (folyékony üveg, web/ui/glass.js)
+  'glass.title': 'Megjelenés',
+  'glass.hint': 'Folyékony üveg. A Könnyített kevesebb grafikus erőt használ, és áll a háttér; a Ki tömör felületeket mutat.',
+  'glass.label': 'Üveghatások',
+  'glass.full': 'Teljes',
+  'glass.lite': 'Könnyített',
+  'glass.off': 'Ki',
+
   // ---- keret
   'app.skip': 'Ugrás a tartalomra',
   'app.views': 'Nézetek',

@@ -50,6 +50,7 @@ function render(doc, model) {
   text('link-code-label', t('link.code'));
   text('link-address', model.host || '—');
   text('link-code', model.code ? `${model.code.slice(0, 3)} ${model.code.slice(3)}` : '—');
+  $('link-code')?.classList.toggle('is-empty', !model.code); // a quiet dash, not a big bold one
   const get = $('link-get');
   get.textContent = t('link.get');
   get.href = model.apkUrl;

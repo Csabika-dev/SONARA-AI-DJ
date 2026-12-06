@@ -201,6 +201,8 @@ export default Object.freeze({
   'vol.offline': 'Volume is available once SONARA is connected',
   'glass.nowPlaying': 'Now playing',
   'glass.tabsA11y': 'Sections',
+  'glass.solid': 'Solid surfaces',
+  'glass.solidHint': 'Opaque panels instead of see-through glass. Easier to read.',
   'ctl.intensity': 'DJ intensity',
   'ctl.gentle': 'Gentle',
   'ctl.balanced': 'Balanced',

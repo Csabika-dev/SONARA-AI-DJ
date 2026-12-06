@@ -17,7 +17,7 @@ import { L, getLanguage, lm, onLanguageChange, t } from '../i18n/index.js';
  *    aiStatus(refresh) -> GET /api/ai, setAiSettings(patch) -> POST /api/ai/settings, testAi(text) -> POST /api/ai/test,
  *    ollama? -> { info, start, pull, pullState, cancelPull } (optional; defaults to createOllamaClient(hostInfo)) }
  */
-export function createSettingsPanel({ services, languageSwitch = null }) {
+export function createSettingsPanel({ services, languageSwitch = null, appearanceSwitch = null }) {
   const output = services.output || null;
   const outputSelect = h('select.select-input', { id: 'output-device', onchange: () => chooseOutput(outputSelect.value) });
   const namesBtn = h('button.btn-ghost.small', { type: 'button', onclick: showNames, hidden: true }, L('settings.showNames'));
@@ -132,14 +132,52 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
             h('li', {}, L('phone.step3'))),
           lanLine))),
     remixSection,
-    languageSwitch ? section('language', L('lang.title'), L('lang.hint'), languageSwitch) : null);
+    languageSwitch ? section('language', L('lang.title'), L('lang.hint'), languageSwitch) : null,
+    appearanceSwitch ? section('appearance', L('glass.title'), L('glass.hint'), appearanceSwitch) : null);
+  const navBox = h('nav.settings-nav', { 'aria-label': L('settings.nav') }, nav);
+  // Phone: the entries scroll sideways in one row. A fade marks the side with more entries, and only that side, so the
+  // last entry is never left faded once the row reaches its end (.more-start / .more-end, settings.css).
+  function markNavEdges() {
+    const max = (navBox.scrollWidth || 0) - (navBox.clientWidth || 0);
+    const x = navBox.scrollLeft || 0;
+    navBox.classList?.toggle?.('more-start', max > 2 && x > 2);
+    navBox.classList?.toggle?.('more-end', max > 2 && x < max - 2);
+  }
+  navBox.addEventListener('scroll', markNavEdges, { passive: true });
+  const head = h('header.drawer-head.settings-head', {}, h('h2#settings-title', {}, L('settings.title')), closeBtn);
   const el = h('dialog.settings', { 'aria-labelledby': 'settings-title' },
-    h('header.drawer-head.settings-head', {}, h('h2#settings-title', {}, L('settings.title')), closeBtn),
+    head,
     h('div.settings-layout', {},
-      h('nav.settings-nav', { 'aria-label': L('settings.nav') }, nav),
+      navBox,
       body));
 
   el.addEventListener('click', (e) => { if (e.target === el) el.close(); }); // click on the backdrop closes
+  // Phone: the sheet's header (with its grabber) drags the sheet down; let go far or fast enough and it closes,
+  // otherwise it springs back. Uses `translate`, which stacks on the open animation's transform.
+  let drag = null;
+  const sheetMode = () => globalThis.matchMedia?.('(max-width: 760px)')?.matches === true;
+  head.addEventListener('pointerdown', (e) => {
+    if (!sheetMode() || e.button > 0 || e.target?.closest?.('button')) return;
+    drag = { id: e.pointerId, y0: e.clientY, t0: e.timeStamp, dy: 0 };
+    try { head.setPointerCapture?.(e.pointerId); } catch { /* not an active pointer */ }
+    el.style.transition = 'none';
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.dy = Math.max(0, e.clientY - drag.y0);
+    el.style.translate = `0 ${drag.dy}px`;
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { dy, t0 } = drag;
+    drag = null;
+    const fast = dy > 24 && dy / Math.max(1, e.timeStamp - t0) > 0.6; // a flick: px per ms
+    el.style.transition = '';
+    el.style.translate = '';
+    if (e.type === 'pointerup' && (dy > 120 || fast)) el.close();
+  };
+  head.addEventListener('pointerup', endDrag);
+  head.addEventListener('pointercancel', endDrag);
   let poll = null;
   el.addEventListener('close', () => { clearInterval(poll); poll = null; stopPullPolling(); freeAi.stop(); });
   // Language switch while the dialog is open: re-render the lines built from state.
@@ -165,6 +203,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     remixSection.hidden = !remixAvailable();
     if (!el.open) el.showModal();
     renderNav(); // sections added later (the welcome guide block) get their entry too
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(markNavEdges);
     await refresh();
     clearInterval(poll);
     poll = setInterval(renderLibrary, 2000);
@@ -193,12 +232,26 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
     });
     nav.replaceChildren(...navItems.map((a) => h('li', {}, a)));
     markNav(entries[0]?.id);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(markNavEdges);
   }
+
+  // A clicked entry stays current while its smooth scroll runs: the scroll spy would otherwise pick whatever the body
+  // stops on (a short last section can never reach the top, so its neighbour below would light up instead).
+  let pinned = null;
+  let pinTimer = null;
+  function pin(id, ms) {
+    pinned = id;
+    clearTimeout(pinTimer);
+    pinTimer = setTimeout(() => { pinned = null; }, ms);
+    pinTimer?.unref?.();
+  }
+  body.addEventListener('scrollend', () => { if (pinned) pin(pinned, 0); });
 
   function goTo(id) {
     const sec = body.querySelector(`#${id}`);
     if (!sec) return;
     const smooth = !prefersReducedMotion();
+    pin(id, 700);
     if (typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
     sec.querySelector('h3')?.focus?.({ preventScroll: true });
     markNav(id);
@@ -217,6 +270,7 @@ export function createSettingsPanel({ services, languageSwitch = null }) {
   // Scroll spy: the last section whose top passed the top of the body is current. One read per frame at most.
   let spyQueued = false;
   body.addEventListener('scroll', () => {
+    if (pinned) { pin(pinned, 160); return; } // still gliding to a clicked section: keep its entry lit
     if (spyQueued || typeof requestAnimationFrame !== 'function') return;
     spyQueued = true;
     requestAnimationFrame(() => {

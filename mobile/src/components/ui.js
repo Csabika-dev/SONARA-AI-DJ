@@ -1,10 +1,10 @@
 // Small shared building blocks, drawn in liquid glass (src/components/Glass.js). Export names and props are a
 // contract with the rest of the app and with MediaSettings (docs/PHONE-GLASS.md §3.5).
 import React from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
-import Slider from '@react-native-community/slider';
-import { colors, glass, radius, space, type } from '../theme';
+import { StyleSheet, Text, View } from 'react-native';
+import { colors, glass, ink, radius, space, type } from '../theme';
 import { GlassButton, GlassSurface } from './Glass';
+import { GlassSlider, GlassToggle } from './GlassSlider';
 
 export function Card({ children, style, variant = 'regular' }) {
   return (
@@ -60,19 +60,17 @@ export function LabeledSlider({ label, value, onChange, onCommit, min = 0, max =
           {format ? format(v) : `${Math.round(v * 100)}%`}
         </Text>
       </View>
-      <Slider
+      <GlassSlider
         style={styles.slider}
         value={v}
-        minimumValue={min}
-        maximumValue={max}
+        min={min}
+        max={max}
         step={step}
         disabled={disabled}
-        onValueChange={onChange}
-        onSlidingComplete={onCommit}
-        minimumTrackTintColor={colors.primary}
-        maximumTrackTintColor={glass.stroke}
-        thumbTintColor={disabled ? colors.faint : colors.text}
+        onChange={onChange}
+        onCommit={onCommit}
         accessibilityLabel={label}
+        accessibilityValueText={format ? format(v) : undefined}
       />
     </View>
   );
@@ -83,18 +81,16 @@ export function ToggleRow({ label, value, onChange, disabled, hint }) {
     <View style={[styles.toggleRow, disabled && { opacity: 0.4 }]}>
       <View style={{ flex: 1 }}>
         <Text style={styles.sliderLabel}>{label}</Text>
-        {hint ? <Text style={type.small}>{hint}</Text> : null}
+        {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
-      <Switch
-        value={!!value}
-        onValueChange={onChange}
-        disabled={disabled}
-        trackColor={{ false: glass.stroke, true: colors.accentDeep }}
-        thumbColor={value ? colors.accentLight : colors.muted}
-        accessibilityLabel={label}
-      />
+      <GlassToggle value={!!value} onChange={onChange} disabled={disabled} accessibilityLabel={label} />
     </View>
   );
+}
+
+/** Hairline between groups inside one glass card (instead of stacking another card). */
+export function Divider({ style }) {
+  return <View style={[styles.divider, style]} />;
 }
 
 export function Banner({ text, tone = 'warn', action }) {
@@ -117,7 +113,7 @@ export function Banner({ text, tone = 'warn', action }) {
 const styles = StyleSheet.create({
   card: { marginBottom: space(4) },
   sectionLabel: { marginBottom: space(3) },
-  note: { ...type.small, lineHeight: 19, marginBottom: space(3) },
+  note: { ...type.small, color: ink.secondary, lineHeight: 19, marginBottom: space(3) },
   sliderRow: { marginBottom: space(3) },
   // Wraps: a long value (e.g. Hungarian 'Kiegyensúlyozott · 50%' at a large font size) moves under the label instead of
   // running past the card edge.
@@ -126,7 +122,9 @@ const styles = StyleSheet.create({
   sliderLabel: { color: colors.text, fontSize: 16, fontWeight: '500' },
   sliderValue: { color: colors.accentLight, fontSize: 14, fontVariant: ['tabular-nums'], flexShrink: 0, marginLeft: 'auto' },
   slider: { width: '100%', height: 44 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: space(2), marginBottom: space(1) },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: space(2), marginBottom: space(1) },
+  hint: { ...type.small, color: ink.secondary, marginRight: space(3), marginTop: 2 },
+  divider: { height: StyleSheet.hairlineWidth * 2, backgroundColor: glass.divider, marginVertical: space(4) },
   bannerWrap: { marginBottom: space(4) },
   banner: { flexDirection: 'row', alignItems: 'center', paddingVertical: space(3), paddingHorizontal: space(4) },
   bannerText: { color: colors.text, fontSize: 14, flex: 1, lineHeight: 19 },

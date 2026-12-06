@@ -7,31 +7,40 @@ import { capabilitiesOf, providerLabel } from '../provider';
 import { useCommand, useRemote } from '../remote';
 import { BassBoostControls, EqControls, IntensityControl } from '../components/Controls';
 import { HeroVolume } from '../components/HeroVolume';
-import { GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
+import { GLASS_SHADOW, GlassButtonGroup, GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
 import { FeedbackButtons, ListeningAhead, PlannerTag } from '../components/LiveExtras';
-import { Card, GhostButton, SectionLabel } from '../components/ui';
-import { colors, glass, glow, gradient, radius, space } from '../theme';
+import { Card, Divider, SectionLabel } from '../components/ui';
+import { useChromeScroll } from '../components/Chrome';
+import { PauseGlyph, PlayGlyph, SkipGlyph } from '../components/Glyphs';
+import { colors, glass, gradient, ink, radius, space } from '../theme';
 import { useT } from '../i18n/react';
 import { hostText } from '../i18n/host';
 
-function Artwork({ uri, size }) {
+function Artwork({ uri, size, halo }) {
   const [failedUri, setFailedUri] = useState(null);
-  if (!uri || failedUri === uri) {
-    return (
+  const r = size > 80 ? radius.md : radius.sm;
+  const art =
+    !uri || failedUri === uri ? (
       <LinearGradient
         colors={[glass.fillHi, colors.accentDeep + '66']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={{ width: size, height: size, borderRadius: size > 80 ? radius.md : radius.sm }}
+        style={{ width: size, height: size, borderRadius: r }}
+      />
+    ) : (
+      <Image
+        source={{ uri }}
+        onError={() => setFailedUri(uri)}
+        style={{ width: size, height: size, borderRadius: r, backgroundColor: colors.surfaceHi }}
       />
     );
-  }
+  if (!halo) return art;
+  // Hero artwork floats with a purple halo and a glass rim on top.
   return (
-    <Image
-      source={{ uri }}
-      onError={() => setFailedUri(uri)}
-      style={{ width: size, height: size, borderRadius: size > 80 ? radius.md : radius.sm, backgroundColor: colors.surfaceHi }}
-    />
+    <View style={[{ borderRadius: r }, GLASS_SHADOW.float ? { boxShadow: GLASS_SHADOW.float } : null]}>
+      {art}
+      <View pointerEvents="none" style={[styles.artRim, { borderRadius: r }]} />
+    </View>
   );
 }
 
@@ -43,16 +52,21 @@ function BigPlayButton({ running, onPress }) {
       accessibilityRole="button"
       accessibilityLabel={running ? t('play.stopA11y') : t('play.startA11y')}
       style={styles.bigWrap}
-      contentStyle={styles.bigRing}
+      contentStyle={[styles.bigRing, !running && GLASS_SHADOW.float ? { boxShadow: GLASS_SHADOW.float } : null]}
     >
+      <View style={styles.bigRingGlass}>
+        <GlassLayers body="clear" caustic={false} specularInset={50} rounded={92} round />
+      </View>
       {running ? (
         <View style={[styles.big, styles.bigStop]}>
-          <GlassLayers specularInset={40} />
+          <GlassLayers body="regular" specularInset={40} rounded={84} round />
+          <View style={styles.stopSquare} />
           <Text style={styles.bigText}>{t('play.stop')}</Text>
         </View>
       ) : (
-        <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.big, glow]}>
-          <GlassLayers caustic={false} specularInset={40} />
+        <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.big}>
+          <GlassLayers caustic={false} specularInset={40} rounded={84} round />
+          <PlayGlyph size={26} />
           <Text style={styles.bigText}>{t('play.start')}</Text>
         </LinearGradient>
       )}
@@ -76,6 +90,7 @@ export function PlayScreen({ onPickMood }) {
   const s = snapshot.state;
   const host = pairing?.host;
   const token = pairing?.token;
+  const { contentPad, scrollProps } = useChromeScroll(space(8));
 
   if (!s) {
     return (
@@ -100,11 +115,12 @@ export function PlayScreen({ onPickMood }) {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.wrap}>
+    <ScrollView contentContainerStyle={[styles.wrap, contentPad]} {...scrollProps}>
       <View style={styles.head}>
         <Text style={styles.headTitle}>{running ? t('play.nowPlaying') : t('play.ready')}</Text>
         {source ? (
           <View style={styles.sourcePill} accessibilityLabel={t('play.sourceA11y', { source })}>
+            <GlassLayers body="clear" caustic={false} specularInset={10} rounded={radius.pill} lite />
             <View style={[styles.sourceDot, caps.eq || caps.fx ? styles.sourceDotFull : null]} />
             <Text style={styles.sourceText} numberOfLines={1}>
               {source}
@@ -114,7 +130,7 @@ export function PlayScreen({ onPickMood }) {
       </View>
 
       {/* Now playing */}
-      <Card>
+      <Card variant="thick">
         <PressableScale onPress={onPickMood} accessibilityRole="button" contentStyle={styles.moodChip}>
           <Text style={styles.moodChipLabel}>{t('play.moodTag')}</Text>
           <Text style={styles.moodChipText}>{mood || t('play.pickMood')}</Text>
@@ -126,7 +142,7 @@ export function PlayScreen({ onPickMood }) {
         <PlannerTag state={s} />
 
         <View style={styles.nowRow}>
-          <Artwork uri={resolveArtwork(track?.artwork, host, token)} size={96} />
+          <Artwork uri={resolveArtwork(track?.artwork, host, token)} size={104} halo />
           <View style={styles.nowText}>
             <Text style={styles.title} numberOfLines={2}>
               {track ? track.title || t('play.unknownTitle') : running ? t('play.gettingReady') : t('play.notPlaying')}
@@ -165,15 +181,26 @@ export function PlayScreen({ onPickMood }) {
 
       {/* Main control */}
       <BigPlayButton running={running} onPress={onBig} />
-      <View style={styles.transport}>
-        <GhostButton
-          title={s.paused ? t('play.resume') : t('play.pause')}
-          disabled={!running}
-          onPress={() => send(s.paused ? 'resume' : 'pause')}
-          style={{ flex: 1, marginRight: space(3) }}
-        />
-        <GhostButton title={t('play.skip')} disabled={!running} onPress={() => send('skip')} style={{ flex: 1 }} />
-      </View>
+      {/* Pause and Skip share one capsule of glass (iOS merges neighbouring glass controls). */}
+      <GlassButtonGroup
+        style={styles.transport}
+        items={[
+          {
+            key: 'pause',
+            title: s.paused ? t('play.resume') : t('play.pause'),
+            disabled: !running,
+            onPress: () => send(s.paused ? 'resume' : 'pause'),
+            icon: <View style={styles.segIcon}>{s.paused ? <PlayGlyph size={16} color={ink.primary} /> : <PauseGlyph size={16} color={ink.primary} />}</View>,
+          },
+          {
+            key: 'skip',
+            title: t('play.skip'),
+            disabled: !running,
+            onPress: () => send('skip'),
+            icon: <View style={styles.segIcon}><SkipGlyph size={16} color={ink.primary} /></View>,
+          },
+        ]}
+      />
 
       <HeroVolume state={s} />
 
@@ -187,16 +214,13 @@ export function PlayScreen({ onPickMood }) {
         />
       </GlassSurface>
 
+      {/* One glass card for the mix controls instead of three: less glass competing in the content layer. */}
       <Card>
         <IntensityControl state={s} />
-      </Card>
-
-      <Card>
+        <Divider />
         <SectionLabel>{t('play.bass')}</SectionLabel>
         <BassBoostControls state={s} />
-      </Card>
-
-      <Card>
+        <Divider />
         <SectionLabel>{t('play.quickEq')}</SectionLabel>
         <EqControls state={s} />
       </Card>
@@ -244,6 +268,7 @@ const styles = StyleSheet.create({
     borderColor: glass.stroke,
     borderTopColor: glass.strokeTop,
     backgroundColor: glass.fill,
+    overflow: 'hidden',
   },
   sourceDot: { width: 6, height: 6, borderRadius: 3, marginRight: 6, backgroundColor: colors.muted },
   sourceDotFull: { backgroundColor: colors.primary },
@@ -265,24 +290,56 @@ const styles = StyleSheet.create({
   nowText: { flex: 1, marginLeft: space(4) },
   title: { color: colors.text, fontSize: 22, fontWeight: '700', lineHeight: 27 },
   artist: { color: colors.muted, fontSize: 16, marginTop: 4 },
-  progressTrack: { height: 4, borderRadius: 2, backgroundColor: glass.stroke, overflow: 'hidden' },
-  progressFill: { height: 4 },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: glass.track,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: glass.trackInset,
+    overflow: 'hidden',
+  },
+  progressFill: { height: 6, borderRadius: 3 },
+  artRim: { ...StyleSheet.absoluteFillObject, borderWidth: 1, borderColor: glass.stroke, borderTopColor: glass.strokeTop },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 },
   time: { color: colors.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   transition: { color: colors.text, fontSize: 14, marginTop: space(4), opacity: 0.85 },
   bigWrap: { alignSelf: 'center', marginVertical: space(4) },
-  bigRing: {
-    padding: space(2),
-    borderRadius: 100,
+  // Concentric: ring radius 92 = button radius 84 + padding 8.
+  bigRing: { padding: space(2), borderRadius: 92 },
+  bigRingGlass: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 92,
+    overflow: 'hidden',
     backgroundColor: glass.fillClear,
     borderWidth: 1,
     borderColor: glass.stroke,
     borderTopColor: glass.strokeTop,
   },
-  big: { width: 168, height: 168, borderRadius: 84, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  bigStop: { backgroundColor: glass.tint, borderWidth: 2, borderColor: colors.primary },
-  bigText: { color: colors.text, fontSize: 28, fontWeight: '800', letterSpacing: 3 },
-  transport: { flexDirection: 'row', marginBottom: space(4) },
+  big: {
+    width: 168,
+    height: 168,
+    borderRadius: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    borderTopColor: 'rgba(255,255,255,0.5)',
+  },
+  bigStop: { backgroundColor: glass.tint, borderWidth: 2, borderColor: colors.primary, borderTopColor: colors.accentLight },
+  stopSquare: { width: 22, height: 22, borderRadius: 6, backgroundColor: colors.text, marginBottom: 2 },
+  bigText: {
+    color: colors.text,
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: 3,
+    marginTop: space(2),
+    textShadowColor: glass.textShadow,
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  transport: { marginBottom: space(4) },
+  segIcon: { marginRight: space(2) },
   statsWrap: { marginBottom: space(4) },
   stats: { flexDirection: 'row', paddingVertical: space(4), paddingHorizontal: space(2) },
   stat: { flex: 1, alignItems: 'center' },

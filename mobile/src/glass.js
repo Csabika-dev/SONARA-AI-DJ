@@ -54,3 +54,82 @@ export function hexToRgba(hex, alpha = 1) {
   const a = Math.min(1, Math.max(0, Number.isFinite(alpha) ? alpha : 1));
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
+
+// ---- Second-pass material helpers (iOS 26 Liquid Glass look on Android, no blur library) ----------------------
+
+/** Body gradient of a glass variant ('clear' | 'regular' | 'thick'); `solid` swaps in the opaque surface. */
+export function glassBody(variant, solid = false) {
+  if (solid) return glass.bodySolid;
+  if (variant === 'thick') return glass.bodyThick;
+  if (variant === 'clear') return glass.bodyClear;
+  return glass.bodyRegular;
+}
+
+/**
+ * Concentric corner radius: a shape inset by `pad` inside a rounded parent uses the parent radius minus the pad,
+ * never below `min`.
+ */
+export function concentric(outer, pad, min = 4) {
+  const o = Number.isFinite(outer) ? outer : 0;
+  const p = Number.isFinite(pad) ? pad : 0;
+  return Math.max(min, o - p);
+}
+
+/** Floating outer shadow + purple halo, for controls that sit above the content (tab bar, play button, toast). */
+export function floatShadow(caps, halo = true) {
+  if (!caps || !caps.outerShadow) return undefined;
+  const out = [{ offsetX: 0, offsetY: 10, blurRadius: 30, spreadDistance: -8, color: glass.shadow }];
+  if (halo) out.push({ offsetX: 0, offsetY: 0, blurRadius: 28, spreadDistance: -6, color: glass.halo });
+  return out;
+}
+
+/**
+ * Shrink-on-scroll for the floating tab bar. Given the last offset the bar reacted to, the new scroll offset and
+ * whether the bar is compact now, returns { compact, anchor }. Scrolling down by more than `threshold` compacts the
+ * bar, scrolling up by more than `threshold` (or reaching the top) restores it. Small jitters change nothing.
+ */
+export function scrollCompact(anchor, y, compact, threshold = 8) {
+  const a = Number.isFinite(anchor) ? anchor : 0;
+  const v = Number.isFinite(y) ? y : 0;
+  if (v <= threshold) return { compact: false, anchor: v };
+  const d = v - a;
+  if (d > threshold) return { compact: true, anchor: v };
+  if (d < -threshold) return { compact: false, anchor: v };
+  // Keep the anchor at the turning point, so a slow scroll in one direction still adds up.
+  if ((compact && v > a) || (!compact && v < a)) return { compact, anchor: v };
+  return { compact, anchor: a };
+}
+
+/** Value -> 0..1 position on a slider from min to max (clamped; a zero-width range gives 0). */
+export function toFraction(value, min = 0, max = 1) {
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) ? max : 1;
+  if (!(hi > lo)) return 0;
+  const v = Number.isFinite(value) ? value : lo;
+  return Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+}
+
+/** 0..1 slider position -> value in min..max, snapped to `step` when step > 0. */
+export function fromFraction(fraction, min = 0, max = 1, step = 0) {
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) ? max : 1;
+  const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+  let v = lo + f * (hi - lo);
+  if (step > 0) {
+    v = lo + Math.round((v - lo) / step) * step;
+    // Clean up float noise (0.1 + 0.2) and stay inside the range.
+    const decimals = Math.min(6, (String(step).split('.')[1] || '').length);
+    v = Number(v.toFixed(decimals));
+  }
+  return Math.min(hi, Math.max(lo, v));
+}
+
+/** One accessibility increment/decrement on a slider: `step` when set, else 5 % of the range. */
+export function sliderNudge(value, min, max, step, direction) {
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) ? max : 1;
+  const by = step > 0 ? step : (hi - lo) / 20;
+  const v = Number.isFinite(value) ? value : lo;
+  const next = v + (direction < 0 ? -by : by);
+  return fromFraction(toFraction(next, lo, hi), lo, hi, step);
+}

@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { describeConnection } from '../client';
 import { useRemote } from '../remote';
-import { colors, glass, radius, space } from '../theme';
-import { PressableScale } from './Glass';
+import { colors, glass, ink, radius, space } from '../theme';
+import { GlassLayers, PressableScale } from './Glass';
 import { useT } from '../i18n/react';
 
 /** Output level: green when fine, amber when loud, red when clipping. */
@@ -15,6 +15,7 @@ export function LevelDot({ meters }) {
   const label = clipping ? t('header.tooLoud') : t('header.output');
   return (
     <View style={styles.level} accessibilityLabel={t(clipping ? 'header.levelA11yClipping' : 'header.levelA11y', { db: Math.round(meters.peakDb) })}>
+      <GlassLayers body="clear" caustic={false} specularInset={10} rounded={radius.pill} lite />
       <View style={[styles.dot, { backgroundColor: c }]} />
       <Text style={[styles.levelText, clipping && { color: colors.danger }]}>{label}</Text>
     </View>
@@ -44,10 +45,10 @@ export function Header() {
 
   return (
     <View style={styles.wrap}>
-      <View style={{ flex: 1 }}>
+      <View style={styles.left}>
         <Text style={styles.brand}>SONARA</Text>
         <View style={styles.row}>
-          <View style={[styles.dot, { backgroundColor: dotColor }]} />
+          <View style={[styles.dot, styles.statusDot, { backgroundColor: dotColor }]} />
           <Text style={styles.status} numberOfLines={1}>
             {describeConnection(snapshot)}
             {pairing?.host ? ` · ${pairing.host}` : ''}
@@ -56,6 +57,7 @@ export function Header() {
       </View>
       <LevelDot meters={snapshot.state?.meters} />
       <PressableScale onPress={onForget} hitSlop={6} accessibilityRole="button" contentStyle={styles.forget}>
+        <GlassLayers body="regular" caustic={false} specularInset={10} rounded={radius.pill} lite />
         <Text style={styles.forgetText}>{t('header.forget')}</Text>
       </PressableScale>
     </View>
@@ -64,31 +66,44 @@ export function Header() {
 
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space(5), paddingTop: space(2), paddingBottom: space(3) },
-  brand: { color: colors.text, fontSize: 15, fontWeight: '800', letterSpacing: 4, textShadowColor: glass.innerGlow, textShadowRadius: 12 },
+  left: { flex: 1, marginRight: space(2) },
+  brand: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 4,
+    textShadowColor: colors.accentStrong,
+    textShadowRadius: 14,
+  },
   row: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
   dot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
-  status: { color: colors.muted, fontSize: 12, flexShrink: 1 },
+  statusDot: { borderWidth: 1, borderColor: glass.strokeTop },
+  status: { color: ink.secondary, fontSize: 12, flexShrink: 1 },
   level: {
     flexDirection: 'row',
     alignItems: 'center',
     marginRight: space(2),
-    minHeight: 32,
+    minHeight: 36,
     paddingHorizontal: space(3),
     borderRadius: radius.pill,
+    overflow: 'hidden',
     backgroundColor: glass.fillClear,
     borderWidth: 1,
     borderColor: glass.stroke,
+    borderTopColor: glass.strokeTop,
   },
-  levelText: { color: colors.muted, fontSize: 12 },
+  levelText: { color: ink.secondary, fontSize: 12, fontWeight: '600' },
   forget: {
     minHeight: 36,
     justifyContent: 'center',
     paddingHorizontal: space(4),
     borderRadius: radius.pill,
+    overflow: 'hidden',
     backgroundColor: glass.fill,
     borderWidth: 1,
     borderColor: glass.stroke,
     borderTopColor: glass.strokeTop,
+    borderBottomColor: glass.strokeBottom,
   },
-  forgetText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  forgetText: { color: ink.secondary, fontSize: 12, fontWeight: '600' },
 });

@@ -70,3 +70,23 @@ export async function saveMediaSettings(settings) {
     /* storage is best effort */
   }
 }
+
+const GLASS_KEY = 'sonara.remote.glass.v1';
+
+/** Look preferences ({ solid: boolean }) as stored, or null. */
+export async function loadGlassPrefs() {
+  try {
+    const raw = await AsyncStorage.getItem(GLASS_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveGlassPrefs(prefs) {
+  try {
+    await AsyncStorage.setItem(GLASS_KEY, JSON.stringify(prefs));
+  } catch {
+    /* storage is best effort */
+  }
+}

@@ -6,7 +6,7 @@ import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { glass, gradient, motion } from '../theme';
 import { VOLUME_STEP, clamp01, rubberBand, stepFrom, toPercent } from '../volume';
-import { GlassLayers } from './Glass';
+import { GlassGlowContext, GlassLayers } from './Glass';
 
 const STRETCH_K = 14; // max elastic overshoot in dp
 
@@ -31,6 +31,8 @@ export function GlassVolumeSlider({
   const fill = useRef(new Animated.Value(v)).current;
   const grab = useRef(new Animated.Value(1)).current;
   const stretch = useRef(new Animated.Value(0)).current;
+  // The capsule lights up while held, like glass under a finger.
+  const glow = useMemo(() => grab.interpolate({ inputRange: [1, 1.04], outputRange: [0, 1], extrapolate: 'clamp' }), [grab]);
 
   // Live refs for the responder (created once).
   const live = useRef({ value: v, span, disabled, onChange, onCommit, start: v, current: v, dragging: false, moved: false });
@@ -151,7 +153,9 @@ export function GlassVolumeSlider({
             style={StyleSheet.absoluteFill}
           />
         </Animated.View>
-        <GlassLayers caustic={false} specularInset={thick / 3} />
+        <GlassGlowContext.Provider value={glow}>
+          <GlassLayers caustic={false} specularInset={thick / 3} rounded={thick / 2} />
+        </GlassGlowContext.Provider>
       </View>
     </Animated.View>
   );

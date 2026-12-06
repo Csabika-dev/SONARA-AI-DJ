@@ -14,42 +14,51 @@
 /* While a set plays: what is on air + the way back to the Live screen. */
 .start-onair {
   display: inline-flex; align-items: center; gap: var(--space-3);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius-md);
-  background: var(--accent-wash); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / .25);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); border-radius: var(--radius-pill);
+  background: var(--glass-sheen), var(--glass-selected); border: 1px solid; border-color: var(--glass-rim-accent);
+  box-shadow: var(--glass-specular), var(--glass-glow);
   font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text-1);
 }
 .start-onair-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------------------------------------------------------------- mood tiles
-   Five columns (15 moods = 3 full rows), lit from the top-left in the mood's violet tint. The energy bars are the
-   mood's planned energy over the set (src/engine/journey.js), the BPM range is the mood's tempo window. */
+   Five columns (15 moods = 3 full rows): translucent glass tiles (content layer, no blur) lit from the top-left in
+   the mood's violet tint, with a specular rim. The chosen tile glows and its rim turns violet. The energy bars are
+   the mood's planned energy over the set (src/engine/journey.js), the BPM range is the mood's tempo window. */
 
-.mood-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); }
+.mood-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); }
 .mood-tile {
-  position: relative; overflow: hidden; text-align: left; min-height: 6rem; padding: var(--space-3) var(--space-4) var(--space-4);
-  border-radius: var(--radius-lg); border: 1px solid var(--line-1); color: var(--text-1);
-  background: radial-gradient(120% 90% at 0% 0%, rgb(var(--mood-rgb) / .13), transparent 62%), var(--surface-panel);
-  box-shadow: var(--highlight);
+  position: relative; overflow: hidden; text-align: left; min-height: 6.25rem; padding: var(--space-3) var(--space-4) var(--space-4);
+  border-radius: var(--radius-lg); border: 1px solid; border-color: var(--glass-rim); color: var(--text-1);
+  background: radial-gradient(120% 90% at 0% 0%, rgb(var(--mood-rgb) / .2), transparent 62%), var(--surface-panel);
+  box-shadow: var(--glass-specular), 0 10px 26px -16px rgb(var(--black-rgb) / .8);
   display: flex; flex-direction: column; justify-content: flex-start; gap: var(--space-1);
-  transition: transform var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out),
+  transition: transform var(--dur-slow) var(--ease-squish), border-color var(--dur-base) var(--ease-out),
     background-color var(--dur-base) var(--ease-out);
 }
-.mood-tile:hover { transform: translateY(-1px); border-color: rgb(var(--mood-rgb) / .38); }
-.mood-tile:active { transform: translateY(0); }
+/* A second, brighter light fades in on hover / selection (opacity only, no box-shadow transition). */
+.mood-tile::after {
+  content: ""; position: absolute; inset: 0; border-radius: var(--radius-lg); pointer-events: none; opacity: 0;
+  background: radial-gradient(90% 70% at 20% 0%, rgb(var(--white-rgb) / .09), transparent 60%);
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+.mood-tile:hover { transform: translateY(-2px); border-color: rgb(var(--mood-rgb) / .5) rgb(var(--mood-rgb) / .2) rgb(var(--mood-rgb) / .12) rgb(var(--mood-rgb) / .32); }
+.mood-tile:hover::after, .mood-tile[aria-pressed="true"]::after { opacity: 1; }
+.mood-tile:active { transform: scale(.97); transition-duration: var(--dur-instant); }
 .mood-tile[aria-pressed="true"] {
-  border-color: rgb(var(--accent-rgb) / .7);
-  background: radial-gradient(120% 90% at 0% 0%, rgb(var(--mood-rgb) / .26), transparent 70%), var(--surface-panel);
-  box-shadow: var(--highlight), inset 0 0 0 1px rgb(var(--accent-rgb) / .35), 0 8px 28px rgb(var(--accent-rgb) / .16);
+  border-color: var(--glass-rim-accent);
+  background: radial-gradient(130% 100% at 0% 0%, rgb(var(--mood-rgb) / .4), transparent 70%), var(--glass-sheen), rgb(var(--violet-950-rgb) / .62);
+  box-shadow: var(--glass-specular), inset 0 0 0 1px rgb(var(--violet-300-rgb) / .22), 0 14px 36px -14px rgb(var(--aurora-2-rgb) / .6);
 }
 /* Titles share a line across a row: the title block is top-aligned under the energy bars, not pushed to the bottom. */
 .mood-top { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-2); padding-bottom: var(--space-3); }
 .mood-energy { display: flex; align-items: flex-end; gap: 2px; height: 1.25rem; }
 .mood-energy-bar {
-  display: block; width: 3px; height: 100%; border-radius: var(--radius-xs); transform-origin: bottom;
+  display: block; width: 3px; height: 100%; border-radius: var(--radius-pill); transform-origin: bottom;
   background: rgb(var(--mood-rgb) / .45);
   transition: background-color var(--dur-base) var(--ease-out);
 }
-.mood-tile[aria-pressed="true"] .mood-energy-bar { background: var(--mood); }
+.mood-tile[aria-pressed="true"] .mood-energy-bar { background: var(--mood); box-shadow: 0 0 6px rgb(var(--mood-rgb) / .7); }
 .mood-bpm { font-size: var(--fs-2xs); font-weight: var(--fw-medium); color: var(--text-3); letter-spacing: .02em; white-space: nowrap; }
 .mood-tile[aria-pressed="true"] .mood-bpm { color: var(--text-2); }
 .mood-name { font-weight: var(--fw-bold); font-size: var(--fs-base); letter-spacing: -0.01em; }
@@ -58,14 +67,21 @@
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
-/* ---------------------------------------------------------------- controls: vibe · source · intensity · START */
+/* ---------------------------------------------------------------- controls: vibe · source · intensity · START
+   The one floating control bar of the screen: real glass (it bends the aurora), pointer-lit (web/ui/glass.js). */
 
 .start-controls {
+  position: relative;
   display: grid; grid-template-columns: minmax(14rem, 1fr) auto minmax(11rem, 15rem) auto;
   grid-template-areas: "vibe source intensity start";
   gap: var(--space-4) var(--space-6); align-items: start;
-  margin-top: var(--space-4); padding: var(--space-4) var(--space-5);
-  border-radius: var(--radius-lg); background: var(--surface-panel); border: 1px solid var(--line-1); box-shadow: var(--highlight);
+  margin-top: var(--space-5); padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-xl); border: 1px solid; border-color: var(--glass-rim);
+  background:
+    radial-gradient(80% 140% at var(--glass-mx) var(--glass-my), rgb(var(--white-rgb) / .07), rgb(var(--white-rgb) / 0) 60%),
+    var(--glass-sheen), var(--glass-tint-regular);
+  -webkit-backdrop-filter: var(--glass-filter-m); backdrop-filter: var(--glass-filter-m);
+  box-shadow: var(--glass-specular), var(--glass-lift);
 }
 .field-vibe { grid-area: vibe; }
 .field-source { grid-area: source; min-width: 0; }
@@ -81,11 +97,11 @@
 
 /* While a set runs, the hero button steers the set ("Change mood"): an outlined accent action, not a second START. */
 .view-start.is-running .btn-start {
-  background: var(--accent-wash); color: var(--text-1); letter-spacing: 0; font-weight: var(--fw-bold);
-  box-shadow: inset 0 0 0 1px var(--accent-edge);
+  background: var(--glass-sheen), var(--glass-selected); color: var(--text-1); letter-spacing: 0; font-weight: var(--fw-bold);
+  border-color: var(--glass-rim-accent); box-shadow: var(--glass-specular); text-shadow: none;
 }
 .view-start.is-running .btn-start::before { display: none; }
-.view-start.is-running .btn-start:hover:not(:disabled) { background: rgb(var(--accent-rgb) / .22); box-shadow: inset 0 0 0 1px var(--accent); transform: none; }
+.view-start.is-running .btn-start:hover:not(:disabled) { background: var(--glass-gloss), var(--glass-selected); box-shadow: var(--glass-specular), var(--glass-glow); transform: none; }
 
 /* ---------------------------------------------------------------- responsive (start) */
 
@@ -118,7 +134,7 @@
   .mood-tile { min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); }
   .mood-top { padding-bottom: var(--space-2); }
   .mood-desc { display: none; }
-  .start-controls { grid-template-columns: minmax(0, 1fr); grid-template-areas: "vibe" "source" "intensity" "start"; padding: var(--space-4); gap: var(--space-4); }
+  .start-controls { grid-template-columns: minmax(0, 1fr); grid-template-areas: "vibe" "source" "intensity" "start"; padding: var(--space-4); gap: var(--space-4); border-radius: var(--radius-lg); }
   .start-cell { justify-self: stretch; min-width: 0; }
   .start-block { max-width: none; }
   .start-onair { width: 100%; }

@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRemote } from '../remote';
 import { EqControls, FxControls, VolumeControl } from '../components/Controls';
-import { PressableScale } from '../components/Glass';
+import { GlassLayers, PressableScale, useGlassPrefs } from '../components/Glass';
+import { useChromeScroll } from '../components/Chrome';
 import { MediaSettings } from '../components/MediaSettings';
 import { capabilitiesOf, soundNote } from '../provider';
-import { Card, GhostButton, Note, SectionLabel } from '../components/ui';
-import { colors, glass, radius, space, type } from '../theme';
+import { Card, Divider, GhostButton, Note, SectionLabel, ToggleRow } from '../components/ui';
+import { colors, glass, ink, radius, space, type } from '../theme';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { useT } from '../i18n/react';
 import { profileLabel } from '../i18n/host';
@@ -51,6 +52,7 @@ function Profiles({ state, enabled }) {
             accessibilityState={{ checked: active, disabled: !enabled }}
             contentStyle={[styles.profile, active && styles.profileActive]}
           >
+            {active ? <GlassLayers caustic={false} specularInset={12} rounded={radius.md} lite /> : null}
             <View style={[styles.radio, active && styles.radioOn]}>{active ? <View style={styles.radioDot} /> : null}</View>
             <Text style={styles.profileName}>{profileLabel(p)}</Text>
             {p.custom ? <Text style={styles.badge}>{t('sound.yours')}</Text> : null}
@@ -75,10 +77,18 @@ function Profiles({ state, enabled }) {
   );
 }
 
+/** "Solid surfaces": opaque panels instead of see-through glass (Android has no system Reduce Transparency). */
+function LookSettings() {
+  const t = useT();
+  const { solid, setSolid } = useGlassPrefs();
+  return <ToggleRow label={t('glass.solid')} hint={t('glass.solidHint')} value={solid} onChange={setSolid} />;
+}
+
 export function SoundScreen() {
   const { snapshot } = useRemote();
   const t = useT();
   const s = snapshot.state;
+  const { contentPad, scrollProps } = useChromeScroll(space(8));
   if (!s) {
     return (
       <View style={styles.empty}>
@@ -93,7 +103,7 @@ export function SoundScreen() {
   const anySound = eq || fx;
 
   return (
-    <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={[styles.wrap, contentPad]} keyboardShouldPersistTaps="handled" {...scrollProps}>
       <Text style={type.hero}>{t('sound.title')}</Text>
       <Text style={styles.sub}>{t('sound.sub')}</Text>
 
@@ -121,6 +131,8 @@ export function SoundScreen() {
       <Card>
         <SectionLabel>{t('sound.settings')}</SectionLabel>
         <MediaSettings />
+        <Divider />
+        <LookSettings />
         <View style={styles.settingRow}>
           <Text style={styles.settingLabel}>{t('language.label')}</Text>
           <LanguageSwitch />
@@ -132,7 +144,7 @@ export function SoundScreen() {
 
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: space(5), paddingBottom: space(8), paddingTop: space(2) },
-  sub: { color: colors.muted, fontSize: 15, lineHeight: 21, marginTop: space(2), marginBottom: space(5) },
+  sub: { color: ink.secondary, fontSize: 15, lineHeight: 21, marginTop: space(2), marginBottom: space(5) },
   ytNote: { color: colors.warn, fontSize: 14, marginBottom: space(4) },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyText: { color: colors.muted, fontSize: 16 },
@@ -149,8 +161,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'transparent',
     marginBottom: space(1),
+    overflow: 'hidden',
   },
-  profileActive: { backgroundColor: glass.tintStrong, borderColor: glass.stroke, borderTopColor: glass.strokeTop },
+  profileActive: { backgroundColor: glass.selectFill, borderColor: glass.selectStroke, borderTopColor: colors.accentLight },
   radio: {
     width: 20,
     height: 20,
@@ -170,12 +183,12 @@ const styles = StyleSheet.create({
     flex: 1,
     color: colors.text,
     fontSize: 15,
-    minHeight: 44,
+    minHeight: 48,
     backgroundColor: glass.fillClear,
-    borderRadius: radius.md,
+    borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: glass.stroke,
-    paddingHorizontal: space(3),
+    paddingHorizontal: space(5),
     paddingVertical: space(3),
     marginRight: space(3),
   },
