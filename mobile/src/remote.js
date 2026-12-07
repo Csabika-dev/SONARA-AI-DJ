@@ -8,7 +8,8 @@ import { hostText } from './i18n/host.js';
 import { parsePairLink } from './pairLink.js';
 import { decideLinkAction, pairErrorInfo, sameHost } from './pairFlow.js';
 
-const RemoteContext = createContext(null);
+// Exported for the "On this phone" mode (src/standalone/StandaloneProvider.js), which provides the same shape.
+export const RemoteContext = createContext(null);
 
 // The deep link that launched the app, once handled (module scope: survives a remount of the provider).
 let handledInitialUrl = null;

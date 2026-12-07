@@ -189,12 +189,92 @@
             <p>Send the mix to the speakers you choose in <strong>Settings → Audio output</strong>, such as a USB DJ interface, a Bluetooth speaker or HDMI, without changing your system default. SONARA remembers the choice and falls back to the default output if the device is unplugged. Works in Chrome and Edge.</p>
           </article>
 
+          <article class="card">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0-3.5 10.9V17h7v-3.1A6 6 0 0 0 12 3z"/><path d="M9.5 20.5h5"/></svg>
+            <h3>Your choice of AI planner</h3>
+            <p>In <strong>Settings → AI planner</strong> you pick what turns a described vibe into a journey:</p>
+            <ul>
+              <li><strong>Free AI on this computer</strong>: <strong>Set up free AI</strong> installs Ollama (on Windows) and a small model with one click; LM Studio works too. Nothing leaves your computer.</li>
+              <li><strong>Claude</strong> in Claude Desktop or Claude Code over MCP, with no API key, or a paid Claude API key</li>
+              <li><strong>Built-in planner</strong>: no AI and no download, and always there as the fallback</li>
+            </ul>
+          </article>
+
           <article class="card card-wide">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2-6 4 12 2-6h7"/></svg>
             <h3>Analysis on your machine</h3>
             <p>BPM, key, energy, drops and phrase structure are measured by SONARA's own signal processing, in your browser, and cached on disk. No cloud service listens to your music. It works best on steady electronic music; key detection is estimated, like in every key detector.</p>
           </article>
         </div>
+
+        <div class="feature-group" aria-labelledby="next-title">
+          <div class="feature-group-head">
+            <h3 id="next-title">In the next release</h3>
+            <p>Built and being tested, arriving with the next version. The current release does not have them yet.</p>
+          </div>
+          <div class="features">
+            <article class="card">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/><path d="M12 8v5l3 2"/></svg>
+              <h4>Automatic updates <span class="badge badge-beta">Next release</span></h4>
+              <p>The desktop app will check GitHub for a new release shortly after it starts and every 6 hours. In <strong>Settings → Updates</strong> you choose <strong>Install automatically</strong>, <strong>Only tell me</strong> or <strong>Off</strong>. It never installs while a set is playing, keeps a backup and rolls back if something goes wrong. The Capture extension reloads itself after an update, and the phone remote shows a card with a <strong>Download</strong> button when a newer APK is out (Android then asks you to install it).</p>
+            </article>
+
+            <article class="card">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9h3.5M2.5 15h3.5M18 9h3.5M18 15h3.5"/></svg>
+              <h4>Performance tiers <span class="badge badge-beta">Next release</span></h4>
+              <p>In <strong>Settings → Performance</strong>, <strong>Auto</strong> looks at your processor, memory and graphics and picks <strong>High</strong>, <strong>Balanced</strong> or <strong>Low</strong>; you can also pick one yourself. On Low the glass effects get lighter and library analysis takes breaks, so playback keeps the processor. Stem separation on the processor leaves cores free for the decks.</p>
+            </article>
+
+            <article class="card">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="2"/><rect x="6" y="10" width="5" height="4" rx="1"/><path d="M14 10.5h4M14 13.5h4M5 17v2.5M9 17v2.5M13 17v2.5"/></svg>
+              <h4>Free AI on the graphics card or NPU <span class="badge badge-beta">Next release</span></h4>
+              <p>The free AI planner and the remix engine will run on the graphics first, so the processor stays free for the mixer. The order: an NVIDIA graphics card, then Intel’s built-in graphics (Arc or Iris), then the NPU, but only when a short test at setup shows it is faster than the processor, and the processor last. The choice is made once at setup and kept: SONARA never switches device in the middle of a job. If your Intel NPU driver is older than Intel recommends, SONARA tells you, but it never installs drivers.</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="feature-group" aria-labelledby="soon-title">
+          <div class="feature-group-head">
+            <h3 id="soon-title">Coming soon</h3>
+            <p>Being built right now. None of this is released yet, and details can change.</p>
+          </div>
+          <ul class="features soon-list">
+            <li class="card card-soon">
+              <h4>SONARA on the phone by itself <span class="badge badge-soon">Coming soon</span></h4>
+              <p>The Android app playing and mixing a set on its own, without a computer. Today the app is a remote for SONARA on your computer.</p>
+            </li>
+            <li class="card card-soon">
+              <h4>Android Auto <span class="badge badge-soon">Coming soon</span></h4>
+              <p>SONARA in your car through Android Auto.</p>
+            </li>
+            <li class="card card-soon">
+              <h4>NVIDIA ARM laptops <span class="badge badge-soon">Coming soon</span></h4>
+              <p>Support for Windows laptops with an ARM processor and an NVIDIA graphics card.</p>
+            </li>
+          </ul>
+        </div>
+
+        <details class="feature-hu" lang="hu">
+          <summary>Magyarul: AI-tervező, újdonságok és ami jön</summary>
+          <div class="feature-hu-body">
+            <h3>AI-tervező, ahogy szeretnéd</h3>
+            <p>A <strong>Beállítások → AI-tervező</strong> alatt választhatsz: ingyenes AI a saját gépeden (az <strong>Ingyenes AI beállítása</strong> egy kattintással telepíti az Ollamát Windowson és egy kis modellt, az LM Studio is működik, és semmi nem hagyja el a gépet), Claude a Claude Desktopban vagy a Claude Code-ban MCP-n keresztül API-kulcs nélkül, fizetős Claude API-kulcs, vagy a <strong>Beépített tervező</strong>, AI és letöltés nélkül.</p>
+            <h3>A következő kiadásban</h3>
+            <p>Elkészült és tesztelés alatt van, a következő verzióval érkezik. A mostani kiadásban még nincs benne.</p>
+            <ul>
+              <li><strong>Automatikus frissítés:</strong> az asztali alkalmazás indulás után nem sokkal és 6 óránként megnézi majd a GitHubon, van-e új kiadás. A <strong>Beállítások → Frissítések</strong> alatt választhatsz: <strong>Automatikus telepítés</strong>, <strong>Csak szólj</strong> vagy <strong>Ki</strong>. Szett lejátszása közben soha nem telepít, biztonsági másolatot készít, és hiba esetén visszaáll. A Capture bővítmény frissítés után magától újratölt, a telefonos távirányító pedig <strong>Letöltés</strong> gombot mutat, ha új APK jelent meg (utána az Android kéri a telepítést).</li>
+              <li><strong>Teljesítményszintek:</strong> a <strong>Beállítások → Teljesítmény</strong> alatt az <strong>Auto</strong> a processzor, a memória és a grafika alapján választ a <strong>Magas</strong>, <strong>Kiegyensúlyozott</strong> és <strong>Alacsony</strong> szint közül, de te is kiválaszthatod. Alacsony szinten könnyebbek az üveghatások, és a könyvtár elemzése szüneteket tart, hogy a lejátszásnak maradjon processzor.</li>
+              <li><strong>Ingyenes AI a videokártyán vagy az NPU-n:</strong> az ingyenes AI-tervező és a remix motor először a grafikán fut majd, így a processzor a keverésnek marad. A sorrend: NVIDIA videokártya, aztán az Intel beépített grafikája (Arc vagy Iris), aztán az NPU, de csak ha a beállításkor futó rövid teszt szerint gyorsabb a processzornál, végül a processzor. A választás a beállításkor dől el és megmarad: feladat közben a SONARA soha nem vált eszközt. Ha az Intel NPU illesztőprogramja régebbi, mint amit az Intel ajánl, a SONARA szól, de illesztőprogramot soha nem telepít.</li>
+            </ul>
+            <h3>Hamarosan</h3>
+            <p>Most készül, még nincs kiadva, és a részletek változhatnak.</p>
+            <ul>
+              <li><strong>SONARA önállóan a telefonon:</strong> az Android-alkalmazás számítógép nélkül játssza és keveri a szettet. Ma az alkalmazás a számítógépen futó SONARA távirányítója.</li>
+              <li><strong>Android Auto:</strong> SONARA az autódban, Android Autón keresztül.</li>
+              <li><strong>NVIDIA ARM laptopok:</strong> támogatás ARM processzoros, NVIDIA videokártyás Windows laptopokhoz.</li>
+            </ul>
+          </div>
+        </details>
       </div>
     </section>
 

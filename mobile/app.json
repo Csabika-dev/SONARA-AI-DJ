@@ -37,10 +37,21 @@
         "expo-build-properties",
         {
           "android": {
-            "usesCleartextTraffic": true
+            "usesCleartextTraffic": true,
+            "packagingOptions": {
+              "exclude": [
+                "**/librnllama_v8.so",
+                "**/librnllama_jni_v8.so",
+                "**/librnllama_v8_2.so",
+                "**/librnllama_jni_v8_2.so",
+                "**/librnllama_v8_2_i8mm.so",
+                "**/librnllama_jni_v8_2_i8mm.so"
+              ]
+            }
           }
         }
-      ]
+      ],
+      "llama.rn"
     ]
   }
 }

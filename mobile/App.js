@@ -9,6 +9,10 @@ import { ConnectScreen } from './src/screens/ConnectScreen';
 import { PlayScreen } from './src/screens/PlayScreen';
 import { MoodScreen } from './src/screens/MoodScreen';
 import { SoundScreen } from './src/screens/SoundScreen';
+import { LibraryScreen } from './src/screens/LibraryScreen';
+import { AiSetupScreen } from './src/screens/AiSetupScreen';
+import { StandaloneProvider } from './src/standalone/StandaloneProvider';
+import { loadMode, saveMode } from './src/storage';
 import { Header } from './src/components/Header';
 import { Toast } from './src/components/Toast';
 import { Banner } from './src/components/ui';
@@ -16,16 +20,19 @@ import { UpdateBanner, useAppUpdate } from './src/components/UpdateBanner';
 import { GlassSurface, PressableScale } from './src/components/Glass';
 import { GlassPrefsProvider } from './src/components/GlassPrefs';
 import { ChromeContext } from './src/components/Chrome';
-import { MoodGlyph, PlayGlyph, SoundGlyph } from './src/components/Glyphs';
+import { AiGlyph, LibraryGlyph, MoodGlyph, PlayGlyph, SoundGlyph } from './src/components/Glyphs';
 import { LiquidBackdrop, useReduceMotion } from './src/components/LiquidBackdrop';
 import { MediaBridge } from './src/media';
+import { CarBridge } from './src/car';
 import { aurora, chrome, colors, glass, ink, motion, radius, space } from './src/theme';
 import { scrollCompact } from './src/glass';
 import { clamp01 } from './src/volume';
 import { initLocale, useT } from './src/i18n/react';
 
-const TABS = ['play', 'mood', 'sound'];
-const TAB_GLYPHS = { play: PlayGlyph, mood: MoodGlyph, sound: SoundGlyph };
+const REMOTE_TABS = ['play', 'mood', 'sound'];
+// "On this phone": the same screens plus the music library and the on-device AI.
+const PHONE_TABS = ['play', 'mood', 'library', 'sound', 'ai'];
+const TAB_GLYPHS = { play: PlayGlyph, mood: MoodGlyph, sound: SoundGlyph, library: LibraryGlyph, ai: AiGlyph };
 
 /**
  * Tiny store for the bar's compact flag. The screens' scroll handler writes it and only the tab bar listens, so
@@ -76,19 +83,19 @@ function useKeyboardOpen() {
  * under the active tab and stretches in the direction of travel, like a drop of liquid. While you scroll down the
  * bar shrinks and hides the labels; scrolling up brings them back.
  */
-function TabBar({ tab, onChange, compactStore }) {
+function TabBar({ tabs, tab, onChange, compactStore }) {
   const t = useT();
   const reduceMotion = useReduceMotion();
   const compact = useCompact(compactStore);
   const [rowWidth, setRowWidth] = useState(0);
-  const index = TABS.indexOf(tab);
+  const index = tabs.indexOf(tab);
   const pos = useRef(new Animated.Value(index)).current;
   const stretch = useRef(new Animated.Value(0)).current;
   // +1 moving right, -1 moving left: the lens grows on its leading side only.
   const dir = useRef(new Animated.Value(0)).current;
   const lastIndex = useRef(index);
   const shrink = useRef(new Animated.Value(compact ? 1 : 0)).current;
-  const tabWidth = rowWidth / TABS.length;
+  const tabWidth = rowWidth / tabs.length;
 
   useEffect(() => {
     dir.setValue(Math.sign(index - lastIndex.current));
@@ -116,7 +123,7 @@ function TabBar({ tab, onChange, compactStore }) {
     () => ({
       // Slide, plus half the stretch towards the direction of travel so the trailing edge stays put.
       translateX: Animated.add(
-        pos.interpolate({ inputRange: [0, TABS.length - 1], outputRange: [0, tabWidth * (TABS.length - 1)] }),
+        pos.interpolate({ inputRange: [0, tabs.length - 1], outputRange: [0, tabWidth * (tabs.length - 1)] }),
         Animated.multiply(Animated.multiply(stretch, dir), (tabWidth * motion.stretch) / 2)
       ),
       lensX: stretch.interpolate({ inputRange: [0, 1], outputRange: [1, 1 + motion.stretch] }),
@@ -126,7 +133,7 @@ function TabBar({ tab, onChange, compactStore }) {
       labels: shrink.interpolate({ inputRange: [0, 0.6], outputRange: [1, 0], extrapolate: 'clamp' }),
       iconY: shrink.interpolate({ inputRange: [0, 1], outputRange: [0, 8] }),
     }),
-    [pos, stretch, dir, shrink, tabWidth]
+    [pos, stretch, dir, shrink, tabWidth, tabs.length]
   );
 
   return (
@@ -149,7 +156,7 @@ function TabBar({ tab, onChange, compactStore }) {
               <View style={styles.tabLensShine} />
             </Animated.View>
           ) : null}
-          {TABS.map((id) => {
+          {tabs.map((id) => {
             const active = id === tab;
             const Glyph = TAB_GLYPHS[id];
             const tint = active ? colors.text : ink.secondary;
@@ -200,8 +207,13 @@ function Backdrop() {
 }
 
 function ConnectionBanners() {
-  const { snapshot } = useRemote();
+  const { snapshot, pairing } = useRemote();
   const t = useT();
+  // "On this phone": there is no computer. The local hub refuses the link until the engine page is ready.
+  if (pairing && pairing.local) {
+    const starting = snapshot.status === 'connecting' || snapshot.status === 'reconnecting';
+    return starting ? <Banner text={t('phone.engineStarting')} /> : null;
+  }
   if (snapshot.status === 'connected' && snapshot.hostConnected === false) {
     return (
       <Banner text={t('banner.hostClosed')} />
@@ -228,19 +240,19 @@ const BAR_SPACE = chrome.tabBarHeight + chrome.tabBarGap + space(4);
  * The bottom fade and the floating bar. Both step aside while the keyboard is up: the bar would otherwise ride up
  * over the custom-mood box and its button.
  */
-function BottomChrome({ tab, onChange, compactStore }) {
+function BottomChrome({ tabs, tab, onChange, compactStore }) {
   const keyboardOpen = useKeyboardOpen();
   if (keyboardOpen) return null;
   return (
     <>
       {/* Content dims as it slides under the floating bar, so the bar's labels stay readable. */}
       <LinearGradient pointerEvents="none" colors={glass.edgeFade} locations={[0, 0.6, 1]} style={styles.bottomFade} />
-      <TabBar tab={tab} onChange={onChange} compactStore={compactStore} />
+      <TabBar tabs={tabs} tab={tab} onChange={onChange} compactStore={compactStore} />
     </>
   );
 }
 
-function Main({ update }) {
+function Main({ update, tabs = REMOTE_TABS }) {
   const [tab, setTab] = useState('play');
   const compactStore = useMemo(createCompactStore, []);
   const scrollState = useRef({ anchor: 0, compact: false });
@@ -288,6 +300,7 @@ function Main({ update }) {
     <ChromeContext.Provider value={chromeValue}>
       <View style={{ flex: 1 }}>
         <MediaBridge />
+        <CarBridge />
         <Header />
         <View style={{ paddingHorizontal: space(5) }}>
           <ConnectionBanners />
@@ -302,17 +315,19 @@ function Main({ update }) {
             {tab === 'play' ? <PlayScreen onPickMood={toMood} /> : null}
             {tab === 'mood' ? <MoodScreen onDone={toPlay} /> : null}
             {tab === 'sound' ? <SoundScreen /> : null}
+            {tab === 'library' ? <LibraryScreen /> : null}
+            {tab === 'ai' ? <AiSetupScreen /> : null}
           </Animated.View>
           {/* Scroll-edge effect: content fades out under the header instead of being cut off. */}
           <LinearGradient pointerEvents="none" colors={glass.edgeFadeTop} style={styles.topFade} />
         </View>
-        <BottomChrome tab={tab} onChange={setTab} compactStore={compactStore} />
+        <BottomChrome tabs={tabs} tab={tab} onChange={setTab} compactStore={compactStore} />
       </View>
     </ChromeContext.Provider>
   );
 }
 
-function Root() {
+function Root({ mode, onChooseMode }) {
   const { ready, pairing, snapshot } = useRemote();
   const [langReady, setLangReady] = useState(false);
   const update = useAppUpdate(); // GitHub release check, at most once a day
@@ -333,6 +348,14 @@ function Root() {
       </View>
     );
   }
+  if (mode === 'phone') {
+    return (
+      <View style={{ flex: 1 }}>
+        <Main update={update} tabs={PHONE_TABS} />
+        <Toast bottom={BAR_SPACE} />
+      </View>
+    );
+  }
   const paired = !!(pairing && pairing.token) && snapshot.status !== 'unauthorized';
   return (
     <View style={{ flex: 1 }}>
@@ -345,7 +368,7 @@ function Root() {
               <UpdateBanner update={update} style={styles.connectUpdateCard} />
             </View>
           ) : null}
-          <ConnectScreen />
+          <ConnectScreen onChoosePhone={() => onChooseMode('phone')} />
         </>
       )}
       <Toast bottom={paired ? BAR_SPACE : 24} />
@@ -353,20 +376,53 @@ function Root() {
   );
 }
 
+/** The glass page every mode shares: aurora backdrop, safe area, the screens. */
+function Shell({ mode, onChooseMode }) {
+  return (
+    <GlassPrefsProvider>
+      <View style={styles.root}>
+        <StatusBar style="light" />
+        <Backdrop />
+        <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
+          <Root mode={mode} onChooseMode={onChooseMode} />
+        </SafeAreaView>
+      </View>
+    </GlassPrefsProvider>
+  );
+}
+
+/**
+ * Two modes: "Remote for my computer" (RemoteProvider: a WebSocket to SONARA on a computer, unchanged) and
+ * "On this phone" (StandaloneProvider: SONARA's mixer runs on the phone). The choice is remembered.
+ */
 export default function App() {
+  const [mode, setMode] = useState(null); // null while loading, then 'remote' | 'phone'
+  useEffect(() => {
+    let alive = true;
+    loadMode().then((m) => {
+      if (alive) setMode(m || 'remote');
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const choose = useCallback((next) => {
+    setMode(next);
+    saveMode(next);
+  }, []);
+  const leavePhone = useCallback(() => choose('remote'), [choose]);
+  if (!mode) return <View style={styles.root} />;
   return (
     <SafeAreaProvider>
-      <RemoteProvider>
-        <GlassPrefsProvider>
-          <View style={styles.root}>
-            <StatusBar style="light" />
-            <Backdrop />
-            <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
-              <Root />
-            </SafeAreaView>
-          </View>
-        </GlassPrefsProvider>
-      </RemoteProvider>
+      {mode === 'phone' ? (
+        <StandaloneProvider onLeave={leavePhone}>
+          <Shell mode="phone" onChooseMode={choose} />
+        </StandaloneProvider>
+      ) : (
+        <RemoteProvider>
+          <Shell mode="remote" onChooseMode={choose} />
+        </RemoteProvider>
+      )}
     </SafeAreaProvider>
   );
 }

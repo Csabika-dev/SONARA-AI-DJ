@@ -110,3 +110,44 @@ export async function saveUpdateState(state) {
     /* storage is best effort */
   }
 }
+
+const MODE_KEY = 'sonara.app.mode.v1';
+export const APP_MODES = Object.freeze(['remote', 'phone']);
+
+/** 'remote' (control a computer) | 'phone' (SONARA runs on this phone) | null (never chosen). */
+export async function loadMode() {
+  try {
+    const v = await AsyncStorage.getItem(MODE_KEY);
+    return APP_MODES.includes(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMode(mode) {
+  try {
+    if (APP_MODES.includes(mode)) await AsyncStorage.setItem(MODE_KEY, mode);
+    else await AsyncStorage.removeItem(MODE_KEY);
+  } catch {
+    /* storage is best effort */
+  }
+}
+
+const PHONE_SOURCE_KEY = 'sonara.phone.source.v1';
+
+/** The music source of the "On this phone" mode: 'local' (the picked folder) | 'youtube'. */
+export async function loadPhoneSource() {
+  try {
+    return (await AsyncStorage.getItem(PHONE_SOURCE_KEY)) === 'youtube' ? 'youtube' : 'local';
+  } catch {
+    return 'local';
+  }
+}
+
+export async function savePhoneSource(source) {
+  try {
+    await AsyncStorage.setItem(PHONE_SOURCE_KEY, source === 'youtube' ? 'youtube' : 'local');
+  } catch {
+    /* storage is best effort */
+  }
+}

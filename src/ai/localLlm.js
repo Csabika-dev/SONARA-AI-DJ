@@ -2,10 +2,15 @@
 // (docs/FREE-AI.md section 1.2). Environment-neutral (Node server, browser, extension background):
 // only fetch, URL, AbortController and timers. Every call is bounded by a timeout and never throws.
 // Only loopback URLs are ever contacted, so nothing here can be pointed at another machine.
+// A third backend, 'openvino' (the server's OpenVINO worker on the laptop's own graphics / NPU, server/openvino-llm.js),
+// has no URL: the server adds its status as `openvino` next to the two HTTP backends and pickLocal chooses between all
+// three.
 
 import { JOURNEY_SPEC_JSON_SCHEMA, LOCAL_SYSTEM_PROMPT, buildUserMessage, parseJsonReply } from './journeySpec.js';
 
 export const BACKENDS = ['ollama', 'lmstudio'];
+/** Every local backend a setting may name ('openvino' only exists on the SONARA server). */
+export const LOCAL_BACKENDS = [...BACKENDS, 'openvino'];
 export const DEFAULT_ENDPOINTS = { ollama: 'http://127.0.0.1:11434', lmstudio: 'http://127.0.0.1:1234' };
 export const DETECT_TIMEOUT_MS = 1500;
 export const PLAN_TIMEOUT_MS = 120_000; // first request may load the model from disk
@@ -183,12 +188,21 @@ export function chooseModel(models, preferred = null) {
 }
 
 /**
- * Picks the backend: `backend` if 'ollama'|'lmstudio' and running; 'auto' → ollama if running with a model,
- * else lmstudio if running with a model (a preferred `model` listed by either backend wins).
+ * Picks the backend: `backend` if 'ollama'|'lmstudio'|'openvino' and running; 'auto' → ollama if running with a model,
+ * else lmstudio if running with a model, else OpenVINO (a preferred `model` listed by either HTTP backend wins).
+ * When the OpenVINO status says `preferred` (no working NVIDIA card: Ollama would run on the processor), Auto takes
+ * OpenVINO (the laptop's graphics or NPU) first.
  * → { backend, url, model } | null
  */
 export function pickLocal(status, { backend = 'auto', model = null } = {}) {
   if (!status || typeof status !== 'object') return null;
+  const openvino = () => {
+    const s = status.openvino;
+    if (!s?.running) return null;
+    const id = typeof s.model === 'string' && s.model ? s.model : modelId((s.models || [])[0]);
+    return id ? { backend: 'openvino', url: null, model: id } : null;
+  };
+  if (backend === 'openvino') return openvino();
   const tryBackend = (name, preferred) => {
     const s = status[name];
     if (!s?.running) return null;
@@ -201,7 +215,8 @@ export function pickLocal(status, { backend = 'auto', model = null } = {}) {
       if (status[name]?.running && (status[name].models || []).some((m) => modelId(m) === model)) return tryBackend(name, model);
     }
   }
-  return tryBackend('ollama', null) || tryBackend('lmstudio', null);
+  if (status.openvino?.preferred) return openvino() || tryBackend('ollama', null) || tryBackend('lmstudio', null);
+  return tryBackend('ollama', null) || tryBackend('lmstudio', null) || openvino();
 }
 
 function errorText(text) {

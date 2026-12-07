@@ -1,0 +1,7 @@
+{
+  "name": "sonara-auto",
+  "version": "0.1.0",
+  "main": "index.js",
+  "type": "module",
+  "private": true
+}

@@ -10,6 +10,7 @@
     "mcp": "node server/mcp.js",
     "remix:check": "node scripts/remix-sidecar-check.mjs",
     "remix:eval": "node scripts/remix-eval.mjs",
+    "benchmark:ai": "node scripts/benchmark-ai.js",
     "test": "node --test \"test/**/*.test.js\" \"mobile/test/**/*.test.js\"",
     "build:ytm": "node extension-ytm/build.mjs",
     "lint:ytm": "web-ext lint -s extension-ytm/dist/firefox",

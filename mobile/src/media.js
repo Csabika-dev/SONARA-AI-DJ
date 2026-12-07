@@ -100,13 +100,19 @@ async function askNotificationsOnce(settings) {
   }
 }
 
-/** Render once inside RemoteProvider (only while paired). Renders nothing. */
+/** Render once inside RemoteProvider (only while paired) or StandaloneProvider. Renders nothing. */
 export function MediaBridge() {
   const { snapshot, pairing, command } = useRemote();
-  const { settings, ready } = useMediaSettings();
+  const { settings: saved, ready } = useMediaSettings();
   const enabled = available();
+  // "On this phone" the phone itself is the audio source: the volume keys stay with Android (STREAM_MUSIC, also for
+  // Bluetooth and the car) instead of moving the engine page's master gain.
+  const phoneMode = !!(pairing && pairing.local);
+  const settings = useMemo(() => (phoneMode ? { ...saved, volumeKeys: false } : saved), [saved, phoneMode]);
 
-  const paired = !!(pairing && pairing.host && pairing.token);
+  // Paired with a computer, or "On this phone" (pairing.local): there the session also keeps the app, and so the
+  // engine page that plays the music, alive while the screen is off.
+  const paired = !!(pairing && pairing.token && (pairing.host || pairing.local));
   const hostConnected = isLiveLink(snapshot);
   const wantRun = enabled && ready && shouldRunSession({ settings, paired, connected: hostConnected });
   // Once running, a short disconnect does not stop the session: Android does not let us start it again

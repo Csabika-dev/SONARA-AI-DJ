@@ -95,6 +95,30 @@ export function SoundGlyph({ size = 20, color = colors.text }) {
   );
 }
 
+/** Library: three stacked lines, like a list of songs. */
+export function LibraryGlyph({ size = 20, color = colors.text }) {
+  const h = Math.max(2.5, size * 0.13);
+  return (
+    <View style={[styles.box, { width: size, height: size }]} importantForAccessibility="no-hide-descendants">
+      {[1, 0.8, 0.6].map((w, i) => (
+        <View key={i} style={{ width: size * 0.85 * w, height: h, borderRadius: h / 2, backgroundColor: color, marginVertical: size * 0.07, alignSelf: 'flex-start', marginLeft: size * 0.08 }} />
+      ))}
+    </View>
+  );
+}
+
+/** AI: a chip, a rounded square outline with a dot in the middle. */
+export function AiGlyph({ size = 20, color = colors.text }) {
+  const box = size * 0.72;
+  return (
+    <View style={[styles.box, { width: size, height: size }]} importantForAccessibility="no-hide-descendants">
+      <View style={[styles.box, { width: box, height: box, borderRadius: size * 0.18, borderWidth: Math.max(2, size * 0.1), borderColor: color }]}>
+        <View style={{ width: size * 0.2, height: size * 0.2, borderRadius: size * 0.1, backgroundColor: color }} />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   box: { alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row' },

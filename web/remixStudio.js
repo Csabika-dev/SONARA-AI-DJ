@@ -27,9 +27,9 @@ const BAD_REASONS = new Set(['same-track', 'not-analysed', 'tempo-unknown', 'tem
   'meter-uncertain', 'drift', 'vocals-unknown', 'too-few-vocals', 'inst-vocals-unknown', 'inst-too-vocal', 'energy-far', 'genre-far', 'no-slot', 'tempo-stretch']);
 /** Arrangement sections (src/remix/arrange.js ROLES) with a colour each in the strip. */
 export const ARRANGEMENT_SECTIONS = Object.freeze(['intro', 'build', 'main', 'breakdown', 'drop', 'outro']);
-export const SETUP_STAGES = Object.freeze(['check', 'gpu', 'download-uv', 'python', 'venv', 'torch', 'packages', 'model', 'selftest']);
+export const SETUP_STAGES = Object.freeze(['check', 'gpu', 'download-uv', 'python', 'venv', 'torch', 'packages', 'model', 'selftest', 'openvino', 'accel']);
 export const SETUP_ERRORS = Object.freeze(['download', 'checksum', 'extract', 'python', 'venv', 'torch', 'packages', 'model', 'selftest', 'busy']);
-export const JOB_ERRORS = Object.freeze(['low-vram', 'low-memory', 'decode', 'cuda', 'worker-crashed', 'spawn', 'not-installed', 'source-missing', 'source-changed', 'needs-analysis', 'too-long', 'model', 'internal', 'drift', 'meter-uncertain', 'style-tempo', 'no-vocals', 'stretch']);
+export const JOB_ERRORS = Object.freeze(['low-vram', 'low-memory', 'decode', 'cuda', 'igpu', 'npu', 'openvino', 'worker-crashed', 'spawn', 'not-installed', 'source-missing', 'source-changed', 'needs-analysis', 'too-long', 'model', 'internal', 'drift', 'meter-uncertain', 'style-tempo', 'no-vocals', 'stretch', 'effects']);
 const JOB_STAGE_NAMES = Object.freeze(['separate', 'arrange', 'render', 'analyse', 'register']);
 /** The stages a job runs (server/remix/jobs.js JOB_STAGES / VOCAL_REMIX_STAGES), when the job has no `plan` of its own. */
 const EDIT_PLAN = Object.freeze(['separate', 'render', 'analyse', 'register']);
@@ -180,14 +180,21 @@ export function runtimeView(runtime) {
     const detail = code && code !== 'busy' && SETUP_ERRORS.includes(code) && job.error?.message ? ` (${lm(job.error.message)})` : '';
     return { ...view, button: view.installed ? 'start' : 'continue', result: t('remix.engine.error', { error: `${why}${detail}` }), kind: 'error' };
   }
+  // An x64 Node.js under emulation on Windows on ARM: the setup cannot help until the ARM64 Node.js runs SONARA.
+  if (job.state === 'manual' && job.manual?.reason === 'native-node') return { ...view, button: 'hidden', result: t('remix.engine.manualNode', { url: job.manual.url || '' }), kind: 'manual' };
   if (job.state === 'manual') return { ...view, button: 'continue', result: t('remix.engine.manualUv', { url: job.manual?.url || '' }), kind: 'manual' };
+  if (runtime.emulated === true && !view.installed) return { ...view, button: 'hidden', result: t('remix.engine.manualNode', { url: 'https://nodejs.org/en/download' }), kind: 'manual' };
   if (job.state === 'cancelled' && !view.installed) return { ...view, button: 'continue', result: t('remix.engine.cancelled') };
   if (view.installed) {
-    const device = runtime.device === 'cuda' || runtime.device === 'mps' ? t('remix.engine.deviceGpu') : t('remix.engine.deviceCpu');
-    const result = Number.isFinite(runtime.speed)
+    const device = engineDeviceName(runtime);
+    const ready = Number.isFinite(runtime.speed)
       ? t('remix.engine.readySpeed', { device, speed: runtime.speed >= 10 ? Math.round(runtime.speed) : runtime.speed.toFixed(1) })
       : t('remix.engine.ready', { device });
-    return { ...view, button: 'hidden', result, kind: 'ok' };
+    const notes = [
+      runtime.torchFallback === 'cpu' ? t('remix.engine.cpuFallback') : '',
+      runtime.effects === 'reduced' ? t('remix.engine.effectsReduced') : '',
+    ].filter(Boolean);
+    return { ...view, button: 'hidden', result: [ready, ...notes].join(' '), kind: 'ok' };
   }
   return view;
 }
@@ -422,13 +429,47 @@ export function arrangementBlocks(arrangement) {
   return timed.map((x) => ({ section: MASHUP_ROLE_SECTIONS[x.role], left: r((x.start / total) * 100), width: r(((x.end - x.start) / total) * 100) }));
 }
 
-/** The engine card's device line: the GPU's name (or processor) and the measured speed. Only real data; '' when unknown. */
+export const ENGINE_DEVICES = Object.freeze(['cuda', 'mps', 'igpu', 'npu', 'cpu']);
+
+/** Intel's graphics family from the device name: 'Arc', 'Iris' or 'UHD' ('Arc' when the name says nothing). */
+function intelFamily(name) {
+  const m = /\b(arc|iris|uhd)\b/i.exec(String(name ?? ''));
+  return !m ? 'Arc' : m[1].toLowerCase() === 'uhd' ? 'UHD' : m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+}
+
+/** The separation device in words: 'NVIDIA graphics card', 'Intel Arc graphics', 'NPU', 'Processor', … */
+export function engineDeviceName(runtime) {
+  const device = ENGINE_DEVICES.includes(runtime?.device) ? runtime.device : 'cpu';
+  if (device === 'igpu') return t('remix.engine.device.igpu', { family: intelFamily(runtime.gpu) });
+  return t(`remix.engine.device.${device}`);
+}
+
+const speedText = (x) => (x >= 10 ? Math.round(x) : x.toFixed(1));
+
+/** What the setup measured without a working NVIDIA card: 'measured: Intel Arc graphics 15×, NPU 3.4×, Processor 2.6×'. */
+export function engineMeasuredText(runtime) {
+  const accel = runtime?.accel;
+  if (!accel || typeof accel !== 'object') return '';
+  const parts = [];
+  for (const kind of ['igpu', 'npu']) {
+    const a = accel[kind];
+    if (!a || a.present === false) continue;
+    const name = kind === 'igpu' ? t('remix.engine.device.igpu', { family: intelFamily(a.name) }) : t('remix.engine.device.npu');
+    parts.push(a.ok && Number.isFinite(a.speed) ? `${name} ${speedText(a.speed)}×` : t('remix.engine.measuredFailed', { device: name }));
+  }
+  const cpu = Number.isFinite(runtime.cpuSpeed) ? runtime.cpuSpeed : runtime.device === 'cpu' ? runtime.speed : null;
+  if (parts.length && Number.isFinite(cpu) && cpu > 0) parts.push(`${t('remix.engine.device.cpu')} ${speedText(cpu)}×`);
+  return parts.length ? t('remix.engine.measured', { list: parts.join(', ') }) : '';
+}
+
+/** The engine card's device line: the device and the measured speed (and what else was measured). '' when unknown. */
 export function engineDeviceLine(runtime) {
   if (!runtime?.installed) return '';
-  const gpu = runtime.device === 'cuda' || runtime.device === 'mps';
-  const device = gpu ? (typeof runtime.gpu === 'string' && runtime.gpu ? runtime.gpu : t('remix.engine.deviceGpu')) : t('remix.engine.deviceCpu');
-  const speed = Number.isFinite(runtime.speed) && runtime.speed > 0 ? (runtime.speed >= 10 ? Math.round(runtime.speed) : runtime.speed.toFixed(1)) : null;
-  return speed ? t('remix.engine.deviceSpeed', { device, speed }) : t('remix.engine.deviceOnly', { device });
+  const device = runtime.device === 'cuda' && typeof runtime.gpu === 'string' && runtime.gpu ? runtime.gpu : engineDeviceName(runtime);
+  const speed = Number.isFinite(runtime.speed) && runtime.speed > 0 ? speedText(runtime.speed) : null;
+  const line = speed ? t('remix.engine.deviceSpeed', { device, speed }) : t('remix.engine.deviceOnly', { device });
+  const measured = engineMeasuredText(runtime);
+  return measured ? `${line} · ${measured}` : line;
 }
 
 /** The source track of an asset for the Original side of the A/B preview: the vocal (mashup) or the only source. */

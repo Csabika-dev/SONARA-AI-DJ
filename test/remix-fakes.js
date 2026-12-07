@@ -26,7 +26,7 @@ function fakePcm(input, sampleRate) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function waitFor(fn, ms = 4000) {
+export async function waitFor(fn, ms = 15000) { // generous: the full suite runs many files at once
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();

@@ -4,7 +4,9 @@
 #   {"id", "type": "progress", "stage", "frac"}   any number, while a command runs
 #   {"id", "type": "result", "result": {...}}      the command finished
 #   {"id", "type": "error", "code", "message"}     the command failed (the worker keeps running)
-# Commands run one at a time: ping, selftest, separate, render (stem-edit and vocal-remix plans), pcm, quit.
+# Commands run one at a time: ping, devices, selftest, separate, render (stem-edit and vocal-remix plans), pcm, quit.
+# Separation runs on the NVIDIA card (cuda), Apple's GPU (mps), through OpenVINO on the laptop's own graphics (igpu)
+# or its NPU (npu), or on the processor (cpu).
 # No network port is opened. The only network access is the first-use download of the Demucs weights
 # (selftest/separate), from the original Meta URL with the SHA-256 check torch.hub does (falling back to the author's
 # own Hugging Face repository). A vocal-remix render synthesises its drums from code (no samples, no downloads).
@@ -69,10 +71,13 @@ def torch_info():
 
 
 def pick_device(wanted):
-    """'cpu', or the device the setup tested ('cuda'/'mps'): never a silent fallback to the processor (the server
-    lets processor jobs wait while a set plays), or 'auto' (the best one available)."""
+    """'cpu', or the device the setup tested ('cuda'/'mps'/'igpu'/'npu'): never a silent fallback to the processor
+    (the server lets processor jobs wait while a set plays), or 'auto' (the best PyTorch device available)."""
     if wanted == "cpu":
         return "cpu"
+    if wanted in OV_KINDS:
+        ov_device(wanted)
+        return wanted
     info = torch_info()
     if wanted in ("cuda", "mps") and info["device"] != wanted:
         raise WorkerError("cuda", "The graphics card is not available right now (%s)" % (str(info.get("cudaError") or "not found")[:120],))
@@ -111,7 +116,10 @@ def separate_tensor(model, wav, device, req_id, stage="separate", shifts=0):
     from demucs.apply import apply_model, BagOfModels
 
     n_models = len(model.models) if isinstance(model, BagOfModels) else 1
-    segment = float(getattr(model, "segment", None) or (model.max_allowed_segment if isinstance(model, BagOfModels) else 7.8))
+    if isinstance(model, BagOfModels):
+        segment = min(float(getattr(m, "segment", None) or math.inf) for m in model.models)
+    else:
+        segment = float(getattr(model, "segment", None) or 7.8)
     if not math.isfinite(segment) or segment <= 0:
         segment = 7.8
     stride = int(0.75 * int(model.samplerate * segment)) or 1
@@ -141,6 +149,304 @@ def separate_tensor(model, wav, device, req_id, stage="separate", shifts=0):
             out = apply_model(model, x[None], device=device, shifts=shifts, split=True, overlap=0.25, progress=False)[0]
     out = out * std + mean
     return out
+
+
+# ----------------------------------------------------------------------------------------- OpenVINO (Intel GPU / NPU)
+#
+# Without a working NVIDIA card the separation can run on the laptop's own graphics (Intel Arc / Iris, OpenVINO
+# device "GPU") or its NPU (Intel AI Boost, OpenVINO device "NPU"), so the processor stays free for the decks. Which one
+# the setup measured fastest is stored (server/remix/runtime.js); a job asks for exactly that device and fails with a
+# clear error instead of moving to the processor.
+#
+# The split (the same one Intel's OpenVINO plugins for Audacity use): the spectrogram (STFT), the complex-as-channels
+# view, the normalisation, the mask and the inverse STFT stay in PyTorch on the processor (cheap, and complex numbers
+# do not run on these devices); everything in between, the encoder/decoder of both branches and the cross-transformer,
+# is one OpenVINO model with fixed shapes (one 7.8 s segment, batch 1). It is converted once from the loaded PyTorch
+# weights and saved as OpenVINO IR (FP16 weights) in SONARA's models folder (SONARA_OV_DIR, set by runtime.js), keyed
+# by model, bag index, segment length, split version, OpenVINO version and device; the compiled blobs are cached there
+# too, so later starts take about a second. Demucs' own chunking and overlap (separate_tensor) is unchanged.
+#
+# Vendors: AMD Radeon / Ryzen AI and Qualcomm would be further entries in OV_KINDS (other runtimes, same split).
+
+os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")  # OpenVINO's documented telemetry opt-out (runtime.js sets it too)
+
+OV_KINDS = ("igpu", "npu")  # SONARA's device ids for the OpenVINO devices
+OV_LABEL = {"igpu": "the Intel graphics", "npu": "the NPU"}
+OV_CORE_VERSION = 2  # bump when the split below changes: the cached IR files are keyed by it
+_ov = {"core": None}
+_ov_models = {}
+_reference = {}  # (model, seconds) -> the processor's self-test output, for comparing the accelerators against it
+
+
+def ov_version():
+    import openvino as ov
+    return str(getattr(ov, "__version__", None) or ov.get_version()).split("-")[0]
+
+
+def ov_dir():
+    own = os.environ.get("SONARA_OV_DIR")
+    if own:
+        return own
+    return os.path.join(os.environ.get("TORCH_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "torch"), "openvino")
+
+
+def ov_core():
+    if _ov["core"] is not None:
+        return _ov["core"]
+    try:
+        import openvino as ov
+    except Exception as exc:  # noqa: BLE001
+        raise WorkerError("openvino", "OpenVINO is not installed (%s)" % (str(exc)[:120],))
+    core = ov.Core()
+    cache = os.path.join(ov_dir(), "cache")
+    os.makedirs(cache, exist_ok=True)
+    core.set_property({"CACHE_DIR": cache})
+    _ov["core"] = core
+    return core
+
+
+def _prop(core, device, name):
+    try:
+        return str(core.get_property(device, name))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def openvino_info():
+    """{'openvino', 'ovDevices', 'igpu': {device, name}|None, 'npu': {device, name, driver}|None} or, when OpenVINO is
+    missing, the same with an 'openvinoError'. The integrated GPU is the OpenVINO "GPU.n" whose type is integrated:
+    OpenVINO also lists a discrete card (even an NVIDIA one) as a GPU, and that one is never used here."""
+    empty = {"openvino": None, "ovDevices": [], "igpu": None, "npu": None}
+    try:
+        core = ov_core()
+        devices = list(core.available_devices)
+    except WorkerError as exc:
+        return dict(empty, openvinoError=str(exc)[:200])
+    except Exception as exc:  # noqa: BLE001
+        return dict(empty, openvino=ov_version(), openvinoError=str(exc)[:200])
+    igpu = None
+    npu = None
+    for dev in devices:
+        if dev.startswith("GPU") and igpu is None:
+            kind = (_prop(core, dev, "DEVICE_TYPE") or "").lower()
+            name = (_prop(core, dev, "FULL_DEVICE_NAME") or "GPU")[:80]
+            if "integrated" in kind and "nvidia" not in name.lower():
+                igpu = {"device": dev, "name": name}
+        elif dev == "NPU":
+            npu = {"device": dev, "name": (_prop(core, dev, "FULL_DEVICE_NAME") or "NPU")[:80],
+                   "driver": _prop(core, dev, "NPU_DRIVER_VERSION")}
+    return {"openvino": ov_version(), "ovDevices": devices, "igpu": igpu, "npu": npu}
+
+
+def ov_device(kind):
+    """The OpenVINO device name for 'igpu' / 'npu', or a WorkerError(kind) when it is not there right now."""
+    info = openvino_info()
+    found = info.get(kind)
+    if not found:
+        raise WorkerError(kind, "%s is not available right now (%s)" % (OV_LABEL[kind][0].upper() + OV_LABEL[kind][1:],
+                                                                          info.get("openvinoError") or "not found"))
+    return found["device"]
+
+
+def ov_ir_path(name, index, segment_samples, kind):
+    """The cached IR of one (sub)model: keyed by model, bag index, segment, split version, OpenVINO and device."""
+    safe = "".join(c for c in ov_version() if c.isalnum() or c == ".")
+    return os.path.join(ov_dir(), "%s-%d-%d-s%d-ov%s-%s.xml" % (name, index, segment_samples, OV_CORE_VERSION, safe, kind))
+
+
+def htdemucs_core(model):
+    """The part of HTDemucs.forward (demucs/htdemucs.py) between the normalised inputs and the outputs before they are
+    scaled back: (spec [1, C*2, F, T], wave [1, C, L]) → ([1, S, C*2, F, T], [1, S, C, L]). The mean/std
+    normalisation stays outside: in FP16 a mean over millions of values loses too much precision."""
+    import torch
+    from torch import nn
+    from einops import rearrange
+
+    class Core(nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, spec, wave):  # noqa: C901 (mirrors the original)
+            m = self.m
+            x = spec
+            xt = wave
+            B, C, Fq, T = x.shape
+            saved, saved_t, lengths, lengths_t = [], [], [], []
+            for idx, encode in enumerate(m.encoder):
+                lengths.append(x.shape[-1])
+                inject = None
+                if idx < len(m.tencoder):
+                    lengths_t.append(xt.shape[-1])
+                    tenc = m.tencoder[idx]
+                    xt = tenc(xt)
+                    if not tenc.empty:
+                        saved_t.append(xt)
+                    else:
+                        inject = xt
+                x = encode(x, inject)
+                if idx == 0 and m.freq_emb is not None:
+                    frs = torch.arange(x.shape[-2], device=x.device)
+                    emb = m.freq_emb(frs).t()[None, :, :, None].expand_as(x)
+                    x = x + m.freq_emb_scale * emb
+                saved.append(x)
+            if m.crosstransformer:
+                if m.bottom_channels:
+                    b, c, f, t = x.shape
+                    x = rearrange(x, "b c f t-> b c (f t)")
+                    x = m.channel_upsampler(x)
+                    x = rearrange(x, "b c (f t)-> b c f t", f=f)
+                    xt = m.channel_upsampler_t(xt)
+                x, xt = m.crosstransformer(x, xt)
+                if m.bottom_channels:
+                    x = rearrange(x, "b c f t-> b c (f t)")
+                    x = m.channel_downsampler(x)
+                    x = rearrange(x, "b c (f t)-> b c f t", f=f)
+                    xt = m.channel_downsampler_t(xt)
+            for idx, decode in enumerate(m.decoder):
+                skip = saved.pop(-1)
+                x, pre = decode(x, skip, lengths.pop(-1))
+                offset = m.depth - len(m.tdecoder)
+                if idx >= offset:
+                    tdec = m.tdecoder[idx - offset]
+                    length_t = lengths_t.pop(-1)
+                    if tdec.empty:
+                        pre = pre[:, :, 0]
+                        xt, _ = tdec(pre, None, length_t)
+                    else:
+                        xt, _ = tdec(xt, saved_t.pop(-1), length_t)
+            S = len(m.sources)
+            return x.view(B, S, -1, Fq, T), xt.view(B, S, -1, wave.shape[-1])
+
+    return Core(model).eval()
+
+
+def ov_compile(name, index, sub, kind, device, on_step=None):
+    """Converts (once) and compiles one HTDemucs on an OpenVINO device → (compiled model, segment samples)."""
+    import torch
+    import openvino as ov
+    core = ov_core()
+    seg = int(sub.segment * sub.samplerate)
+    xml = ov_ir_path(name, index, seg, kind)
+    if not (os.path.isfile(xml) and os.path.isfile(xml[:-4] + ".bin")):
+        wave = torch.randn(1, sub.audio_channels, seg, generator=torch.Generator().manual_seed(0))
+        spec = sub._magnitude(sub._spec(wave))
+        with torch.no_grad():
+            converted = ov.convert_model(htdemucs_core(sub), example_input=(spec, wave),
+                                         input=[("spec", list(spec.shape)), ("wave", list(wave.shape))])
+        os.makedirs(os.path.dirname(xml), exist_ok=True)
+        part = xml[:-4] + ".part.xml"
+        ov.save_model(converted, part, compress_to_fp16=True)
+        del converted
+        os.replace(part[:-4] + ".bin", xml[:-4] + ".bin")
+        os.replace(part, xml)
+    if on_step:
+        on_step(0.5)
+    compiled = core.compile_model(core.read_model(xml), device, {"PERFORMANCE_HINT": "LATENCY"})
+    if on_step:
+        on_step(1.0)
+    return compiled, seg
+
+
+def ov_bag(name, model, kind, on_step=None):
+    """The model with every HTDemucs replaced by an OpenVINO-backed twin (cached per model and device)."""
+    key = (name, kind)
+    if key in _ov_models:
+        return _ov_models[key]
+    device = ov_device(kind)
+    import torch
+    from torch import nn
+    from demucs.apply import BagOfModels
+    from demucs.htdemucs import HTDemucs
+
+    class OvHTDemucs(nn.Module):
+        """Same interface as HTDemucs for demucs.apply.apply_model; the core runs on the OpenVINO device."""
+
+        def __init__(self, m, compiled, seg):
+            super().__init__()
+            self.m = m
+            self.request = compiled.create_infer_request()
+            self.seg = seg
+            self.samplerate = m.samplerate
+            self.segment = m.segment
+            self.sources = m.sources
+            self.audio_channels = m.audio_channels
+
+        def valid_length(self, length):
+            return self.m.valid_length(length)
+
+        def forward(self, mix):
+            m = self.m
+            length = mix.shape[-1]
+            if mix.shape[0] != 1 or length > self.seg:
+                raise WorkerError("internal", "Unexpected segment for the OpenVINO model")
+            if length < self.seg:
+                mix = torch.nn.functional.pad(mix, (0, self.seg - length))
+            mix = mix.float()
+            z = m._spec(mix)
+            mag = m._magnitude(z)
+            # The normalisation of HTDemucs.forward, in float32 here (see htdemucs_core).
+            mean = mag.mean(dim=(1, 2, 3), keepdim=True)
+            std = mag.std(dim=(1, 2, 3), keepdim=True)
+            meant = mix.mean(dim=(1, 2), keepdim=True)
+            stdt = mix.std(dim=(1, 2), keepdim=True)
+            spec = ((mag - mean) / (1e-5 + std)).contiguous()
+            wave = ((mix - meant) / (1e-5 + stdt)).contiguous()
+            res = self.request.infer({"spec": spec.numpy(), "wave": wave.numpy()})
+            x = torch.from_numpy(res[0].copy()).float() * std[:, None] + mean[:, None]
+            xt = torch.from_numpy(res[1].copy()).float() * stdt[:, None] + meant[:, None]
+            out = m._ispec(m._mask(z, x), self.seg) + xt
+            return out[..., :length]
+
+    subs = list(model.models) if isinstance(model, BagOfModels) else [model]
+    weights = list(model.weights) if isinstance(model, BagOfModels) else None
+    twins = []
+    for i, sub in enumerate(subs):
+        if not isinstance(sub, HTDemucs):
+            raise WorkerError(kind, "This model cannot run on %s" % (OV_LABEL[kind],))
+        step = (lambda f, i=i: on_step((i + f) / len(subs))) if on_step else None
+        compiled, seg = ov_compile(name, i, sub, kind, device, on_step=step)
+        twins.append(OvHTDemucs(sub, compiled, seg))
+    bag = BagOfModels(twins, weights)
+    _ov_models[key] = bag
+    return bag
+
+
+def separate_on_ov(kind, name, model, wav, req_id, stage="separate", shifts=0, prepare_stage="load"):
+    """separate_tensor through the OpenVINO twin; any OpenVINO failure is a clear error with the device's code
+    ('igpu' / 'npu'), never a silent move to the processor."""
+    import torch
+    threads = torch.get_num_threads()
+    try:
+        bag = ov_bag(name, model, kind, on_step=lambda f: progress(req_id, prepare_stage, f))
+        # The processor only runs the spectrograms now: leave it to the decks.
+        torch.set_num_threads(max(1, min(threads, 2)))
+        return separate_tensor(bag, wav, "cpu", req_id, stage=stage, shifts=shifts)
+    except (WorkerError, MemoryError):
+        raise
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc(file=sys.stderr)
+        raise WorkerError(kind, "%s failed: %s" % (OV_LABEL[kind][0].upper() + OV_LABEL[kind][1:], str(exc)[:200]))
+    finally:
+        torch.set_num_threads(threads)
+
+
+def _db(signal, noise):
+    return 99.0 if noise <= 0 else round(min(99.0, 10 * math.log10(max(signal, 1e-12) / noise)), 1)
+
+
+def stem_quality(out, ref, mix, sources):
+    """Per stem, `out` against the processor's `ref`: the largest absolute difference, the SDR (dB, against the stem
+    itself: low for a nearly silent stem even when the difference is tiny) and the difference against the whole mix
+    (dB, `mixDb`: what decides whether the device is used)."""
+    result = {}
+    mix_energy = float(mix.pow(2).sum())
+    for i, stem in enumerate(sources):
+        diff = out[i] - ref[i]
+        noise = float(diff.pow(2).sum())
+        result[stem] = {"maxDiff": round(float(diff.abs().max()), 5), "sdr": _db(float(ref[i].pow(2).sum()), noise),
+                        "mixDb": _db(mix_energy, noise)}
+    return result
 
 
 # ---------------------------------------------------------------------------------------------------- audio I/O
@@ -394,6 +700,11 @@ def rbj(kind, hz, q, sr, gain_db=0.0):
     big_a = 10 ** (float(gain_db) / 40)
     if kind == "peak":
         return ((1 + alpha * big_a, -2 * cw, 1 - alpha * big_a), (1 + alpha / big_a, -2 * cw, 1 - alpha / big_a))
+    if kind == "highShelf":
+        sa = 2 * math.sqrt(big_a) * alpha
+        return ((big_a * ((big_a + 1) + (big_a - 1) * cw + sa), -2 * big_a * ((big_a - 1) + (big_a + 1) * cw),
+                 big_a * ((big_a + 1) + (big_a - 1) * cw - sa)),
+                ((big_a + 1) - (big_a - 1) * cw + sa, 2 * ((big_a - 1) - (big_a + 1) * cw), (big_a + 1) - (big_a - 1) * cw - sa))
     raise WorkerError("bad-request", "Unknown filter")
 
 
@@ -573,12 +884,81 @@ def automation_curve(points, n, sr):
     return np.interp(np.arange(n), times, vals).astype("float32")
 
 
+_effects = {"reduced": False}  # set when a render used the reduced effects below (reported as effects: 'reduced')
+
+
+def is_windows_arm():
+    import platform
+    return sys.platform == "win32" and platform.machine().upper() in ("ARM64", "AARCH64")
+
+
 def pb():
+    """pedalboard, or None on Windows on ARM (no build exists there; the setup leaves it out on purpose and the
+    reduced effects below are used instead)."""
     try:
         import pedalboard  # noqa: F401
         return pedalboard
     except ImportError:
+        if is_windows_arm():
+            return None
         raise WorkerError("internal", "The audio effects library (pedalboard) is missing: set up the remix engine again")
+
+
+def require_stretch():
+    """pedalboard with time_stretch, or a clear error: Windows on ARM has no pedalboard ('effects'), an old engine a
+    pedalboard without it ('stretch')."""
+    P = pb()
+    if P is None:
+        raise WorkerError("effects", "Changing the tempo is not available on Windows on ARM yet (no pedalboard build)")
+    if not hasattr(P, "time_stretch"):
+        raise WorkerError("stretch", "Changing the tempo needs a newer remix engine: set up the remix engine again")
+    return P
+
+
+def np_eq(x, kind, hz, q, sr, gain_db=0.0, order=1):
+    """Zero-phase EQ of a [channels, n] signal by a biquad's magnitude response (|H|^order), in one FFT: the reduced
+    stand-in for pedalboard's filters (same curve, no phase shift)."""
+    import numpy as np
+    n = x.shape[-1]
+    if n == 0:
+        return x
+    size = 1
+    while size < n:
+        size *= 2
+    w = 2 * math.pi * np.fft.rfftfreq(size, 1.0 / sr) / sr
+    b, a = rbj(kind, hz, q, sr, gain_db)
+    mag = np.sqrt(_biquad_power(b, a, w)) ** max(1, int(order))
+    out = np.empty_like(x, dtype="float32")
+    for ch in range(x.shape[0]):
+        out[ch] = np.fft.irfft(np.fft.rfft(x[ch], size) * mag, size)[:n]
+    return out
+
+
+def apply_block_reduced(x, blk, sr):
+    """apply_block without pedalboard: the filters and the stereo width as zero-phase EQ, the compressor bypassed and
+    the wet-only reverb / delay returns silent."""
+    import numpy as np
+    _effects["reduced"] = True
+    kind = blk.get("type")
+    if kind == "hpf":
+        return np_eq(x, "hp", float(blk["hz"]), 0.7071, sr, order=int(blk.get("order") or 1))
+    if kind in ("peak", "highShelf"):
+        return np_eq(x, kind, float(blk["hz"]), float(blk.get("q") or 0.7071), sr, gain_db=float(blk["gainDb"]))
+    if kind == "compressor":
+        return x
+    if kind in ("reverb", "delay"):
+        return np.zeros_like(x, dtype="float32")
+    if kind == "width":
+        if x.shape[0] < 2:
+            return x
+        mid = (x[0] + x[1]) / 2
+        side = (x[0] - x[1]) / 2
+        hz = float(blk.get("monoBelowHz") or 0)
+        if hz > 0:
+            side = np_eq(side[None].astype("float32"), "hp", hz, 0.7071, sr)[0]
+        side = side * float(blk.get("amount", 1.0))
+        return np.stack([mid + side, mid - side]).astype("float32")
+    raise WorkerError("bad-request", "Unknown mix block")
 
 
 def apply_block(x, blk, sr):
@@ -586,6 +966,8 @@ def apply_block(x, blk, sr):
     import numpy as np
     P = pb()
     x = np.ascontiguousarray(x, dtype="float32")
+    if P is None:
+        return apply_block_reduced(x, blk, sr)
     kind = blk.get("type")
     if kind == "hpf":
         out = x
@@ -632,6 +1014,9 @@ def hpf_automation(x, sr, points, block=1024):
     curve = automation_curve(points, n, sr)
     active = curve > 20.5
     if not active.any():
+        return x
+    if P is None:  # Windows on ARM: the sweep is left out (reduced effects)
+        _effects["reduced"] = True
         return x
     out = x.copy()
     edges = np.flatnonzero(np.diff(np.concatenate([[0], active.astype("int8"), [0]])))
@@ -791,8 +1176,7 @@ def stretch_clip(src, sr, a, b, rate, semitones, grid0, bar):
     pitch-shifted by `semitones`, ON ITS OWN in pieces of whole source bars (about 2 s) cut on the clip's own
     downbeat grid (grid0, seconds), so its downbeat lands on the bed's within a few ms however long the clip is.
     → [channels, round((b - a) / rate)] float32."""
-    if not hasattr(pb(), "time_stretch"):
-        raise WorkerError("stretch", "Changing the tempo needs a newer remix engine: set up the remix engine again")
+    require_stretch()
     ctx = int(round(CLIP_CONTEXT_S * sr))
     w0, w1 = max(0, a - ctx), min(src.shape[-1], b + ctx)
     piece_s = bar * max(1, round(2.0 / bar)) if bar > 0 else 2.0
@@ -828,8 +1212,7 @@ def render_graph(plan, stems_dir, req_id, vocal_dir=None):
     if not (0.5 <= stretch <= 2.0):
         raise WorkerError("bad-request", "The render plan's tempo change is out of range")
     if abs(stretch - 1.0) > 1e-4 and stems:
-        if not hasattr(pb(), "time_stretch"):
-            raise WorkerError("stretch", "Changing the tempo needs a newer remix engine: set up the remix engine again")
+        require_stretch()
         src = plan.get("source") or {}
         src_bar = float(src.get("bar") or 0) or float(plan.get("beat") or 0.5) * int(plan.get("beatsPerBar") or 4) * stretch
         piece_s = src_bar * max(1, round(2.0 / src_bar)) if src_bar > 0 else 2.0  # whole source bars, about 2 s
@@ -996,32 +1379,87 @@ def cmd_ping(req_id, args):
     return {"protocol": PROTOCOL, "python": sys.version.split()[0]}
 
 
+def cmd_devices(req_id, args):
+    """What can run the separation: PyTorch's device (cuda/mps/cpu) and the OpenVINO devices (Intel GPU, NPU)."""
+    info = torch_info()
+    info.update(openvino_info())
+    return info
+
+
+# An accelerator whose stems differ from the processor's by more than this is not used (the worst stem's difference
+# against the mix, in dB). FP16 on a working device should land far above it; a broken driver or a wrong compile ends
+# up near 0. Not yet measured on real hardware: scripts/benchmark-ai.js prints the values.
+MIN_MIX_DB = 30.0
+
+
+def synth_signal(seconds, sr):
+    """The self-test's music-like signal (kick-like bass, a gated tone, noise bursts), the same on every run."""
+    import torch
+    g = torch.Generator().manual_seed(1234)
+    t = torch.arange(int(seconds * sr)) / sr
+    beat = (torch.sin(2 * math.pi * 55 * t) * torch.exp(-(t % 0.5) * 12)) * 0.5
+    tone = 0.2 * torch.sin(2 * math.pi * 440 * t) * (torch.sin(2 * math.pi * 0.5 * t) > 0)
+    noise = 0.05 * torch.randn(t.shape, generator=g) * torch.exp(-((t * 4) % 1) * 30)
+    mono = beat + tone + noise
+    return torch.stack([mono, mono * 0.9])
+
+
 def cmd_selftest(req_id, args):
+    """Separates `seconds` of a synthetic signal on `device` ('auto': PyTorch's best; 'cuda', 'mps', 'igpu', 'npu',
+    'cpu') and measures the speed. On an OpenVINO device the one-time conversion and compilation come first (stage
+    'compile', not timed), and the stems are compared with the processor's (`quality`, `minSdr`; the processor's run is
+    kept from an earlier 'cpu' self-test of the same length, or made after). Wrong results are an error unless
+    `check` is false (measurements)."""
     import torch
     info = torch_info()
+    wanted = args.get("device") or "auto"
+    if wanted in OV_KINDS:
+        info.update(openvino_info())
+    device = pick_device(wanted) if wanted != "auto" else info["device"]
+    info["device"] = device
     name = args.get("model") or "htdemucs"
     progress(req_id, "model", 0.0)
     model, source = load_model(name)
     progress(req_id, "model", 1.0)
-    seconds = float(args.get("seconds") or 5.0)
-    sr = model.samplerate
-    t = torch.arange(int(seconds * sr)) / sr
-    beat = (torch.sin(2 * math.pi * 55 * t) * torch.exp(-(t % 0.5) * 12)) * 0.5
-    tone = 0.2 * torch.sin(2 * math.pi * 440 * t) * (torch.sin(2 * math.pi * 0.5 * t) > 0)
-    noise = 0.05 * torch.randn_like(t) * torch.exp(-((t * 4) % 1) * 30)
-    mono = beat + tone + noise
-    wav = torch.stack([mono, mono * 0.9])
-    device = info["device"]
+    seconds = max(1.0, min(30.0, float(args.get("seconds") or 5.0)))
+    wav = synth_signal(seconds, model.samplerate)
+    compile_ms = None
+    if device in OV_KINDS:
+        started = time.monotonic()
+        try:
+            ov_bag(name, model, device, on_step=lambda f: progress(req_id, "compile", f))
+        except (WorkerError, MemoryError):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc(file=sys.stderr)
+            raise WorkerError(device, "%s could not compile the separation model: %s" % (OV_LABEL[device][0].upper() + OV_LABEL[device][1:], str(exc)[:200]))
+        compile_ms = round((time.monotonic() - started) * 1000)
     if device == "cuda":
         torch.cuda.synchronize()
     start = time.monotonic()
-    out = separate_tensor(model, wav, device, req_id, stage="selftest")
+    if device in OV_KINDS:
+        out = separate_on_ov(device, name, model, wav, req_id, stage="selftest")
+    else:
+        out = separate_tensor(model, wav, device, req_id, stage="selftest")
     if device == "cuda":
         torch.cuda.synchronize()
     elapsed = max(1e-3, time.monotonic() - start)
     if tuple(out.shape[:2]) != (len(model.sources), 2):
         raise WorkerError("internal", "The separation self-test returned an unexpected shape")
+    out = out.float().cpu()
     result = dict(info)
+    key = (name, seconds)
+    if device == "cpu":
+        _reference[key] = out
+    if device in OV_KINDS:
+        if key not in _reference:
+            progress(req_id, "reference", 0.0)
+            _reference[key] = separate_tensor(model, wav, "cpu", req_id, stage="reference").float().cpu()
+        quality = stem_quality(out, _reference[key], wav, list(model.sources))
+        min_db = min(q["mixDb"] for q in quality.values()) if quality else 0.0
+        result.update({"quality": quality, "minMixDb": min_db, "compileMs": compile_ms})
+        if args.get("check", True) and (not math.isfinite(min_db) or min_db < MIN_MIX_DB):
+            raise WorkerError(device, "%s returned wrong results (%.1f dB from the processor's stems)" % (OV_LABEL[device][0].upper() + OV_LABEL[device][1:], min_db))
     result.update({"model": name, "modelSource": source, "seconds": seconds, "elapsed": round(elapsed, 3),
                    "speed": round(seconds / elapsed, 2), "sources": list(model.sources)})
     return result
@@ -1054,7 +1492,10 @@ def cmd_separate(req_id, args):
     if shifts:
         import random
         random.seed(0)
-    out = separate_tensor(model, wav, device, req_id, shifts=shifts)
+    if device in OV_KINDS:
+        out = separate_on_ov(device, name, model, wav, req_id, shifts=shifts)
+    else:
+        out = separate_tensor(model, wav, device, req_id, shifts=shifts)
     elapsed = time.monotonic() - start
     os.makedirs(out_dir, exist_ok=True)
     names = list(model.sources)
@@ -1076,6 +1517,7 @@ def cmd_render(req_id, args):
     output = args.get("output")
     if not isinstance(plan, dict) or not stems_dir or not output:
         raise WorkerError("bad-request", "render needs plan, stemsDir and output")
+    _effects["reduced"] = False
     if plan.get("kind") == "vocal-remix":
         return render_vocal_remix(req_id, plan, stems_dir, output)
     if plan.get("kind") == "mashup":
@@ -1123,6 +1565,8 @@ def render_vocal_remix(req_id, plan, stems_dir, output, vocal_dir=None):
               "loudnessDb": round(mono_loudness_db(out, sr), 2), "stereoLoudnessDb": round(loudness_db(out, sr), 2),
               "hits": len(plan.get("hits") or [])}
     result.update(info)
+    if _effects["reduced"]:
+        result["effects"] = "reduced"  # Windows on ARM: no pedalboard (docs/REMIX.md)
     return result
 
 
@@ -1159,7 +1603,7 @@ def cmd_pcm(req_id, args):
     return {"sampleRate": rate, "samples": int(out.shape[-1]), "duration": round(out.shape[-1] / float(rate), 4)}
 
 
-COMMANDS = {"ping": cmd_ping, "selftest": cmd_selftest, "separate": cmd_separate, "render": cmd_render, "pcm": cmd_pcm}
+COMMANDS = {"ping": cmd_ping, "devices": cmd_devices, "selftest": cmd_selftest, "separate": cmd_separate, "render": cmd_render, "pcm": cmd_pcm}
 
 
 def main():

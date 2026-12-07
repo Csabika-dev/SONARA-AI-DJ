@@ -3,14 +3,14 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRemote } from '../remote';
 import { Banner, GradientButton } from '../components/ui';
-import { GlassButton, GlassLayers, GlassSurface } from '../components/Glass';
+import { GlassButton, GlassButtonGroup, GlassLayers, GlassSurface } from '../components/Glass';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { useT } from '../i18n/react';
 import * as Scan from '../../modules/sonara-scan';
 import { classifyScan, pairErrorInfo, scanErrorKind, splitPastedAddress } from '../pairFlow';
 import { colors, glass, glow, gradient, radius, space, type } from '../theme';
 
-export function ConnectScreen() {
+export function ConnectScreen({ onChoosePhone }) {
   const { pairing, pairAndConnect, pairFromLink, linkPair, clearLinkPair, snapshot } = useRemote();
   const [host, setHost] = useState(linkPair?.host || pairing?.host || '');
   const [code, setCode] = useState(linkPair?.code || '');
@@ -93,6 +93,20 @@ export function ConnectScreen() {
         <Text style={styles.brand}>SONARA</Text>
         <Text style={styles.tagline}>{t('connect.tagline')}</Text>
 
+        {onChoosePhone ? (
+          <GlassSurface variant="regular" style={styles.modes}>
+            <Text style={type.label}>{t('mode.title')}</Text>
+            <GlassButtonGroup
+              style={styles.modeGroup}
+              items={[
+                { key: 'remote', title: `● ${t('mode.remote')}`, onPress: () => {}, accessibilityLabel: t('mode.remoteA11y') },
+                { key: 'phone', title: t('mode.phone'), onPress: onChoosePhone, accessibilityLabel: t('mode.phoneA11y') },
+              ]}
+            />
+            <Text style={styles.helpText}>{t('mode.phoneHint')}</Text>
+          </GlassSurface>
+        ) : null}
+
         {snapshot.status === 'unauthorized' ? (
           <Banner tone="error" text={t('connect.unpaired')} />
         ) : null}
@@ -174,6 +188,8 @@ const styles = StyleSheet.create({
   brand: { color: colors.text, fontSize: 40, fontWeight: '800', letterSpacing: 8 },
   tagline: { color: colors.muted, fontSize: 17, lineHeight: 24, marginTop: space(2), marginBottom: space(8) },
   form: { marginBottom: space(2) },
+  modes: { marginBottom: space(5) },
+  modeGroup: { marginTop: space(3), marginBottom: space(3) },
   input: {
     backgroundColor: glass.fillClear,
     borderColor: glass.stroke,

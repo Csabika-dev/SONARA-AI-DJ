@@ -7,6 +7,7 @@ import path from 'node:path';
 import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, mergeStoredAnalysis, validateAnalysis } from './analysis-store.js';
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import { MAX_TASTE_BYTES } from './taste.js';
+import { createOpenvinoLlm } from './openvino-llm.js';
 import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
 import { MAX_STEM_CACHE_GB, MIN_STEM_CACHE_GB, REMIX_AUTO_LEVELS } from './remix/index.js';
 import { JOB_ID_RE } from './remix/jobs.js';
@@ -94,7 +95,7 @@ function requireAnalysisId(id) {
 }
 
 /** Builds the API request handler over the server's services. */
-export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null, hardware = null, updater = null }) {
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null, hardware = null, updater = null, openvinoOptions = {} }) {
   // ---- guards ----
   const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
 
@@ -439,6 +440,56 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, r);
   }
 
+  // ---- the free AI on the laptop's own graphics / NPU (server/openvino-llm.js, docs/FREE-AI.md 2.8; host only) ----
+  // One server-owned setup job (download the model, check it, measure the devices, test, select), started by a click.
+  /** "Run the free AI on this laptop's graphics": every plan uses it (provider Local, backend OpenVINO), saved. */
+  async function activateOpenvino() {
+    const checked = validateAiPatch({ provider: 'local', local: { backend: 'openvino', model: null } }, planner.getSettings());
+    if (!checked.ok) throw new Error(checked.error);
+    const settings = planner.setSettings(checked.value);
+    await saveConfig({ ai: settings });
+  }
+
+  const openvino = typeof planner.attachOpenvino === 'function'
+    ? createOpenvinoLlm({
+      hardware,
+      runtime: remix?.enabled ? remix.runtime : null,
+      runtimeDir: remix?.config?.runtimeDir ?? null,
+      activate: activateOpenvino,
+      onReady: () => planner.status?.({ refresh: true }),
+      log,
+      ...openvinoOptions,
+    })
+    : null;
+  if (openvino) planner.attachOpenvino(openvino);
+
+  function requireOpenvino(req, url) {
+    requireHost(req, url);
+    if (!openvino) throw new HttpError(404, 'The AI on the graphics / NPU is not available');
+    return openvino;
+  }
+
+  async function openvinoGet(req, res, url) {
+    const o = requireOpenvino(req, url);
+    sendJson(res, 200, { openvino: await o.info({ refresh: url.searchParams.get('refresh') === '1' }) });
+  }
+
+  function openvinoSetupGet(req, res, url) {
+    sendJson(res, 200, { setup: requireOpenvino(req, url).setupState() });
+  }
+
+  async function openvinoSetupStart(req, res, url) {
+    const o = requireOpenvino(req, url);
+    await readJson(req, 1024).catch(() => ({})); // body optional
+    sendJson(res, 202, { setup: o.setup() });
+  }
+
+  async function openvinoSetupCancel(req, res, url) {
+    const o = requireOpenvino(req, url);
+    await readJson(req, 1024).catch(() => ({}));
+    sendJson(res, 200, o.cancelSetup());
+  }
+
   // ---- taste profile (data/taste.json; host only: it lists what the listener played and rated) ----
   function requireTaste() {
     if (!taste) throw new HttpError(404, 'Taste profile not available');
@@ -678,6 +729,10 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/ai\/setup$/, setupGet],
     ['POST', /^\/api\/ai\/setup$/, setupStart],
     ['POST', /^\/api\/ai\/setup\/cancel$/, setupCancel],
+    ['GET', /^\/api\/ai\/openvino$/, openvinoGet],
+    ['GET', /^\/api\/ai\/openvino\/setup$/, openvinoSetupGet],
+    ['POST', /^\/api\/ai\/openvino\/setup$/, openvinoSetupStart],
+    ['POST', /^\/api\/ai\/openvino\/setup\/cancel$/, openvinoSetupCancel],
     ['POST', /^\/api\/remix$/, remixCreate],
     ['GET', /^\/api\/remix\/runtime$/, remixRuntimeGet],
     ['POST', /^\/api\/remix\/runtime\/setup$/, remixRuntimeSetup],
@@ -725,6 +780,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     return r;
   };
   handleApi.ollama = ollama;
+  handleApi.openvino = openvino;
   handleApi.remix = remix;
   return handleApi;
 }

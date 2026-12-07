@@ -11,8 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import {
-  DOWNLOAD_BYTES, TORCH_INDEX, UV_ASSETS, createRemixRuntime, createWorkerClient, defaultRuntimeDir, parseNvidiaSmi,
-  runCommand, scrubPaths, torchVariant,
+  DOWNLOAD_BYTES, SELFTEST_SECONDS, TORCH_INDEX, UV_ASSETS, chooseSeparationDevice, cleanUvEnv, createRemixRuntime, createWorkerClient,
+  defaultModelsDir, defaultRuntimeDir, parseNvidiaSmi, runCommand, scrubPaths, torchVariant,
 } from '../server/remix/runtime.js';
 import { sleep, waitFor } from './remix-fakes.js';
 
@@ -54,6 +54,8 @@ describe('pure helpers', () => {
   test('defaultRuntimeDir: LOCALAPPDATA on Windows, the data folder elsewhere', () => {
     assert.equal(defaultRuntimeDir({ dataDir: '/d', platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' } }), 'C:\\L\\Sonara\\remix');
     assert.equal(defaultRuntimeDir({ dataDir: '/d', platform: 'linux', env: {} }), path.join('/d', 'remix-runtime'));
+    assert.equal(defaultModelsDir({ dataDir: '/d', platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' } }), 'C:\\L\\Sonara\\models');
+    assert.equal(defaultModelsDir({ dataDir: '/d', platform: 'linux', env: {} }), path.join('/d', 'models'));
   });
 
   test('pinned uv archives have SHA-256 digests', () => {
@@ -92,13 +94,24 @@ function workerProcess(world) {
       world.workerRequests.push(req.cmd);
       const send = (o) => c.stdout.emit('data', Buffer.from(`${JSON.stringify({ id: req.id, ...o })}\n`));
       if (req.cmd === 'ping') send({ type: 'result', result: { protocol: 1 } });
-      else if (req.cmd === 'selftest') {
+      else if (req.cmd === 'devices') {
+        if (!world.ovInstalled) send({ type: 'result', result: { device: world.device, openvino: null, igpu: null, npu: null, openvinoError: 'OpenVINO is not installed' } });
+        else send({ type: 'result', result: { device: world.device, openvino: '2026.5.0', ...world.ovDevices } });
+      } else if (req.cmd === 'selftest' && ['igpu', 'npu'].includes(req.args?.device)) {
+        const kind = req.args.device;
+        world.accelTests.push({ kind, seconds: req.args.seconds });
+        if (world.accelHold?.[kind]) return; // never answers (a hung compile)
+        send({ type: 'progress', stage: 'compile', frac: 1 });
+        if (world.accelFail[kind]) send({ type: 'error', code: kind, message: world.accelFail[kind] });
+        else send({ type: 'result', result: { device: kind, speed: world.accelSpeed[kind], minMixDb: 50, compileMs: 900 } });
+      } else if (req.cmd === 'selftest') {
+        world.selftestArgs.push(req.args);
         if (world.holdSelftest) return; // never answers (cancel test)
         send({ type: 'progress', stage: 'model', frac: 1 });
         if (world.holdAfterModel) return; // the model is loaded, the self-test never ends
         send({ type: 'progress', stage: 'selftest', frac: 0.5 });
         if (world.selftestError) send({ type: 'error', code: 'model', message: 'Could not download the separation model: C:\\Users\\someone\\x' });
-        else send({ type: 'result', result: { device: world.device, gpu: 'NVIDIA GeForce RTX 5070 Ti Laptop GPU', torch: '2.8.0+cu128', cuda: '12.8', speed: 31.5, modelSource: 'dl.fbaipublicfiles.com' } });
+        else send({ type: 'result', result: { device: world.device, gpu: 'NVIDIA GeForce RTX 5070 Ti Laptop GPU', torch: '2.8.0+cu128', cuda: '12.8', speed: world.device === 'cpu' ? world.cpuSpeed : 31.5, modelSource: 'dl.fbaipublicfiles.com' } });
       } else send({ type: 'error', code: 'bad-request', message: 'Unknown command' });
     }
   });
@@ -110,6 +123,9 @@ function fakeComputer(root, { gpu = RTX, uvOnPath = false } = {}) {
   const world = {
     calls: [], workers: [], workerRequests: [], device: 'cuda', torch: null, pkgs: false, holdStep: null, failStep: null,
     holdSelftest: false, holdAfterModel: false, selftestError: false, fetches: 0,
+    // OpenVINO (machines without a working NVIDIA card)
+    cpuSpeed: 31.5, ovInstalled: false, accelTests: [], selftestArgs: [], accelFail: {}, accelSpeed: { igpu: 14.9, npu: 3.4 },
+    ovDevices: { igpu: { device: 'GPU.0', name: 'Intel(R) Arc(TM) 140T GPU (16GB) (iGPU)' }, npu: { device: 'NPU', name: 'Intel(R) AI Boost', driver: '3159' } },
   };
   const archive = Buffer.from('pretend this is a uv zip');
   world.uvAssets = { 'win32-x64': { file: 'uv-test.zip', sha256: createHash('sha256').update(archive).digest('hex') } };
@@ -135,7 +151,8 @@ function fakeComputer(root, { gpu = RTX, uvOnPath = false } = {}) {
     }
     if (name === 'uv.exe') {
       const c = fakeChild();
-      const step = args[0] === 'python' ? 'python' : args[0] === 'venv' ? 'venv' : args.includes('demucs>=4.1,<5') ? 'packages' : 'torch';
+      const step = args[0] === 'python' ? 'python' : args[0] === 'venv' ? 'venv' : args.includes('demucs>=4.1,<5') ? 'packages'
+        : args.some((a) => /^openvino/.test(a)) ? 'openvino' : 'torch';
       call.step = step;
       const pythonDir = path.join(root, 'rt', 'python', 'cpython-3.12.14-windows-x86_64-none');
       const putPython = () => mkdir(pythonDir, { recursive: true }).then(() => writeFile(path.join(pythonDir, 'python.exe'), 'py'));
@@ -158,6 +175,7 @@ function fakeComputer(root, { gpu = RTX, uvOnPath = false } = {}) {
         }
         if (step === 'torch') world.torch = args.includes(TORCH_INDEX.cu128) ? '2.8.0+cu128 12.8' : '2.8.0+cpu None';
         if (step === 'packages') world.pkgs = true;
+        if (step === 'openvino') world.ovInstalled = true;
         c.exit(0);
       };
       finish();
@@ -168,6 +186,7 @@ function fakeComputer(root, { gpu = RTX, uvOnPath = false } = {}) {
         const c = fakeChild();
         if (args[2] === 'print("ok")') { if (world.brokenPython) c.exit(1, '', 'cannot start'); else c.exit(0, 'ok\n'); return c; }
         if (args[2].includes('import torch')) { if (world.torch) c.exit(0, world.torch); else c.exit(1, '', 'ModuleNotFoundError'); }
+        else if (args[2].includes('import openvino')) { if (world.ovInstalled) c.exit(0, 'ok\n'); else c.exit(1, '', 'ModuleNotFoundError'); }
         else if (world.pkgs) c.exit(0, 'ok\n'); else c.exit(1, '', 'ModuleNotFoundError');
         return c;
       }
@@ -237,10 +256,117 @@ describe('setup job', () => {
     rt.setup();
     const again = await finished(rt);
     assert.equal(again.state, 'done');
-    assert.deepEqual(again.plan, ['check', 'gpu', 'model', 'selftest']);
+    assert.deepEqual(again.plan, ['check', 'gpu', 'model', 'selftest', 'openvino', 'accel']);
     assert.equal(world.calls.filter((c) => c.name === 'uv.exe').length, uvCalls, 'nothing reinstalled');
     assert.equal(world.fetches, 1);
     rt.stop();
+  });
+
+  test('no working NVIDIA card: OpenVINO is installed, the Intel graphics and the NPU are measured, the fastest is stored', async () => {
+    const root = await tmp();
+    const world = fakeComputer(root, { gpu: null });
+    world.device = 'cpu';
+    const rt = world.runtime({ modelsDir: path.join(root, 'models') });
+    rt.setup();
+    const done = await finished(rt);
+    assert.equal(done.state, 'done', JSON.stringify(done.error));
+    assert.deepEqual(done.plan, ['check', 'gpu', 'download-uv', 'python', 'venv', 'torch', 'packages', 'model', 'selftest', 'openvino', 'accel']);
+    const ovCall = world.calls.find((c) => c.step === 'openvino');
+    assert.ok(ovCall.args.some((a) => /^openvino-genai/.test(a)));
+    assert.equal(world.selftestArgs[0].seconds, SELFTEST_SECONDS);
+    assert.deepEqual(world.accelTests.map((x) => x.kind), ['igpu', 'npu']);
+    // The fake processor is fast (31.5×): the graphics are still used (graphics first, the processor stays free for
+    // the decks); the NPU is marked slower, because it only counts when it beats the processor.
+    assert.equal(done.test.device, 'igpu');
+    assert.equal(done.test.accel.igpu.slower, undefined);
+    assert.equal(done.test.accel.npu.slower, true);
+    rt.stop();
+
+    // A laptop processor (2.6×): the Intel graphics win (14.9×); the NPU (3.4×) is faster than the processor too, but
+    // the graphics come first.
+    world.cpuSpeed = 2.6;
+    world.accelTests = [];
+    rt.setup();
+    const igpu = await finished(rt);
+    assert.equal(igpu.test.device, 'igpu');
+    assert.equal(igpu.test.speed, 14.9);
+    assert.equal(igpu.test.cpuSpeed, 2.6);
+    assert.equal(igpu.test.gpu, 'Intel Arc 140T GPU (16GB)');
+    assert.equal(igpu.test.accel.npu.driver, '3159');
+    assert.equal(rt.device, 'igpu');
+    const st = await rt.state();
+    assert.equal(st.device, 'igpu');
+    assert.equal(st.cpuSpeed, 2.6);
+    assert.equal(st.accel.igpu.ok, true);
+    assert.equal(rt.accel.npu.ok, true);
+    assert.ok(!world.calls.some((c) => c.step === 'openvino' && c !== world.calls.find((x) => x.step === 'openvino')), 'installed once');
+    const worker = world.calls.filter((c) => c.name === 'python.exe').at(-1);
+    assert.match(worker.env.SONARA_OV_DIR, /models[\\/]openvino-demucs$/);
+    assert.equal(worker.env.OPENVINO_TELEMETRY_OPTOUT, '1');
+
+    // The graphics fail (switched off, wrong results): the NPU, because it beats the processor.
+    world.accelFail = { igpu: 'The Intel graphics returned wrong results (3.1 dB from the processor’s stems)' };
+    rt.setup();
+    const npu = await finished(rt);
+    assert.equal(npu.test.device, 'npu');
+    assert.equal(npu.test.accel.igpu.ok, false);
+    assert.match(npu.test.accel.igpu.error, /wrong results/);
+
+    // The NPU slower than the processor: never chosen.
+    world.cpuSpeed = 4;
+    rt.setup();
+    const cpu = await finished(rt);
+    assert.equal(cpu.test.device, 'cpu');
+    assert.equal(cpu.test.speed, 4);
+    rt.stop();
+  });
+
+  test('OpenVINO cannot be installed: the processor, with the reason recorded; the setup still finishes', async () => {
+    const root = await tmp();
+    const world = fakeComputer(root, { gpu: null });
+    world.device = 'cpu';
+    world.cpuSpeed = 2.6;
+    world.failStep = 'openvino';
+    const rt = world.runtime();
+    rt.setup();
+    const done = await finished(rt);
+    assert.equal(done.state, 'done', JSON.stringify(done.error));
+    assert.equal(done.test.device, 'cpu');
+    assert.match(done.test.accel.igpu.error, /Could not install OpenVINO/);
+    assert.doesNotMatch(done.test.accel.igpu.error, /someone/);
+    assert.equal(world.accelTests.length, 0);
+    rt.stop();
+  });
+
+  test('a hung self-test on one device times out, is recorded, and the setup still finishes', async () => {
+    const root = await tmp();
+    const world = fakeComputer(root, { gpu: null });
+    world.device = 'cpu';
+    world.cpuSpeed = 2.6;
+    world.accelHold = { npu: true };
+    const rt = world.runtime({ accelTimeoutMs: 50 });
+    rt.setup();
+    const done = await finished(rt);
+    assert.equal(done.state, 'done', JSON.stringify(done.error));
+    assert.deepEqual(done.test.accel.npu, { ok: false, present: true, name: 'Intel AI Boost', error: 'timed out', driver: '3159' });
+    assert.equal(done.test.device, 'igpu');
+    assert.equal(rt.ready, true, 'the result is saved');
+    assert.equal(rt.device, 'igpu');
+    rt.stop();
+  });
+
+  test('cleanUvEnv drops the variables that could redirect uv or pip', () => {
+    const env = cleanUvEnv({ PATH: '/bin', UV_EXTRA_INDEX_URL: 'https://x', UV_INDEX_URL: 'https://x', PIP_INDEX_URL: 'https://x', UV_FIND_LINKS: 'x', UV_PYTHON: 'x', UV_CACHE_DIR: '/c' });
+    assert.deepEqual(env, { PATH: '/bin', UV_CACHE_DIR: '/c' });
+  });
+
+  test('chooseSeparationDevice: graphics whenever they work, else the NPU only when faster than the processor', () => {
+    assert.equal(chooseSeparationDevice(2.6, { igpu: { ok: true, speed: 14.9 }, npu: { ok: true, speed: 3.4 } }), 'igpu');
+    assert.equal(chooseSeparationDevice(2.6, { igpu: { ok: true, speed: 2 }, npu: { ok: true, speed: 3.4 } }), 'igpu', 'graphics first');
+    assert.equal(chooseSeparationDevice(2.6, { igpu: { ok: false }, npu: { ok: true, speed: 3.4 } }), 'npu');
+    assert.equal(chooseSeparationDevice(2.6, { igpu: { ok: false }, npu: { ok: true, speed: 2.5 } }), 'cpu');
+    assert.equal(chooseSeparationDevice(2.6, null), 'cpu');
+    assert.equal(chooseSeparationDevice(null, { npu: { ok: true, speed: 1 } }), 'npu');
   });
 
   test('a tampered uv archive is refused (checksum) and deleted', async () => {

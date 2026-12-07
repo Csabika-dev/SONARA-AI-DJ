@@ -1,6 +1,7 @@
 // AI journey planning (CONTRACTS §1 journey.js, docs/FREE-AI.md section 2): turns a mood (and optional free
 // text) into a JourneySpec. Three sources, chosen by the `ai` setting:
-//   - local:  a model on this computer (Ollama or LM Studio), free; src/ai/localLlm.js
+//   - local:  a model on this computer (Ollama, LM Studio, or OpenVINO on the laptop's own graphics / NPU), free;
+//             src/ai/localLlm.js and server/openvino-llm.js
 //   - claude: the Claude API through the official SDK (ANTHROPIC_API_KEY or `ant auth login`)
 //   - builtin: no AI; the host's deterministic parser in src/engine/journey.js
 // Every AI reply is validated with the same zod schema and clamped by normalizeSpec. Any failure → null, and
@@ -44,7 +45,7 @@ export const JourneySpecSchema = z.object({
 // Settings (data/config.json key `ai`)
 
 export const PROVIDERS = ['auto', 'local', 'claude', 'builtin'];
-export const LOCAL_BACKEND_CHOICES = ['auto', 'ollama', 'lmstudio'];
+export const LOCAL_BACKEND_CHOICES = ['auto', 'ollama', 'lmstudio', 'openvino'];
 const MAX_MODEL_LENGTH = 200;
 
 export const DEFAULT_AI_SETTINGS = Object.freeze({
@@ -201,7 +202,7 @@ export function validateLocalReply(raw) {
   return { spec };
 }
 
-const BACKEND_NAMES = { ollama: 'Ollama', lmstudio: 'LM Studio' };
+const BACKEND_NAMES = { ollama: 'Ollama', lmstudio: 'LM Studio', openvino: 'OpenVINO' };
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
 // ---------------------------------------------------------------------------------------------------------
@@ -214,8 +215,10 @@ const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
  *   test({ text }) → Promise<{ ok, provider, backend?, model?, ms, spec, error? }>,
  *   available() → Promise<boolean>,                                Claude credentials (health.claude)
  *   status({ refresh }) → Promise<AiStatus>, peekStatus() → AiStatus|null,
- *   getSettings(), setSettings(next), lastPlan
+ *   getSettings(), setSettings(next), attachOpenvino(backend), lastPlan
  * }
+ * `openvino` (server/openvino-llm.js, optional): { status({ refresh }) → BackendStatus & { preferred }, plan(...) } —
+ * the third local backend (the laptop's own graphics / NPU); its status joins the probe as `local.openvino`.
  */
 export function createPlanner({
   client = null,
@@ -228,8 +231,10 @@ export function createPlanner({
   localTimeoutMs = PLAN_TIMEOUT_MS,
   budgetMs = PLAN_BUDGET_MS,
   minClaudeMs = MIN_CLAUDE_MS,
+  openvino = null,
 } = {}) {
   let current = cleanAiSettings(settings);
+  let ovBackend = openvino;
   let lastPlan = null;
   let lastClaudeMessage = null;
   const claude = createClaudePlanner({
@@ -260,6 +265,17 @@ export function createPlanner({
         local = null;
       }
       if (!local || typeof local !== 'object') local = {};
+      // An injected `detect` (tests) stands for the whole local world, OpenVINO included (it may return `openvino`).
+      let ovStatus = detect ? local.openvino : null;
+      if (!detect && ovBackend) {
+        try { ovStatus = await ovBackend.status({ refresh: false }); } catch { ovStatus = { running: false }; }
+      }
+      if (ovStatus === undefined || ovStatus === null || (!ovBackend && !detect)) delete local.openvino;
+      else {
+        local.openvino = typeof ovStatus === 'object' && typeof ovStatus.running === 'boolean'
+          ? { ...ovStatus, url: null, models: Array.isArray(ovStatus.models) ? ovStatus.models : [] }
+          : { running: false, url: null, models: [], error: 'unexpected reply' };
+      }
       for (const name of ['ollama', 'lmstudio']) {
         const s = local[name];
         if (!s || typeof s !== 'object' || typeof s.running !== 'boolean') {
@@ -300,7 +316,7 @@ export function createPlanner({
       provider: current.provider,
       active,
       claude: Boolean(claudeOk),
-      local: { ollama: local.ollama, lmstudio: local.lmstudio, selected },
+      local: { ollama: local.ollama, lmstudio: local.lmstudio, ...(local.openvino ? { openvino: local.openvino } : {}), selected },
       checkedAt: detection?.at ?? 0,
     };
   }
@@ -337,7 +353,9 @@ export function createPlanner({
       pick = pickLocal(detection.local, current.local);
     }
     if (!pick) {
-      const error = 'No local AI model is running (start Ollama or LM Studio, then press Refresh in Settings)';
+      const error = current.local.backend === 'openvino'
+        ? 'The AI on this laptop’s graphics / NPU is not set up (Settings → AI planner → Run the free AI on this laptop’s graphics)'
+        : 'No local AI model is running (start Ollama or LM Studio, then press Refresh in Settings)';
       if (quietWhenNone) return { spec: null, ms: 0, error, skipped: true };
       log('warn', `Local AI: ${error}`);
       record({ provider: 'local', ok: false, ms: 0, error });
@@ -345,7 +363,9 @@ export function createPlanner({
     }
     const name = `${BACKEND_NAMES[pick.backend]}, ${pick.model}`;
     const timeoutMs = Math.max(1, Math.min(localTimeoutMs, deadline - now()));
-    const result = await planWithLocal({ ...pick, moodId, text, fetchImpl, timeoutMs, signal });
+    const result = pick.backend === 'openvino'
+      ? await callOpenvino({ moodId, text, timeoutMs, signal })
+      : await planWithLocal({ ...pick, moodId, text, fetchImpl, timeoutMs, signal });
     const ms = Number.isFinite(result.ms) ? result.ms : now() - started;
     if (!result.ok && signal?.aborted) {
       log('info', `Local AI (${name}) stopped: the request was cancelled`);
@@ -366,6 +386,16 @@ export function createPlanner({
     else log('warn', `Local AI (${name}) failed after ${seconds(ms)}: ${error}`);
     record({ provider: 'local', backend: pick.backend, model: pick.model, ok: Boolean(spec), ms, ...(spec ? {} : { error }) });
     return { spec, backend: pick.backend, model: pick.model, ms, ...(spec ? {} : { error }) };
+  }
+
+  /** The OpenVINO backend's planning call (same result shape as planWithLocal). Never throws. */
+  async function callOpenvino(args) {
+    if (!ovBackend) return { ok: false, code: 'unreachable', error: 'The AI on the graphics / NPU is not available', ms: 0 };
+    try {
+      return await ovBackend.plan(args);
+    } catch (err) {
+      return { ok: false, code: 'http', error: String(err?.message || err).slice(0, 200), ms: 0 };
+    }
   }
 
   /** One Claude attempt. → { spec, ms, error? } */
@@ -490,6 +520,12 @@ export function createPlanner({
     return getSettings();
   }
 
+  /** Connects the OpenVINO backend (server/openvino-llm.js) after the planner was built; the next status probes it. */
+  function attachOpenvino(next) {
+    ovBackend = next || null;
+    detection = null;
+  }
+
   return {
     planJourney,
     plan,
@@ -499,6 +535,7 @@ export function createPlanner({
     peekStatus,
     getSettings,
     setSettings,
+    attachOpenvino,
     get lastPlan() {
       return lastPlan;
     },

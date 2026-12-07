@@ -38,6 +38,8 @@ export const MAX_QUEUED = 20;
 export const MAX_FINISHED = 50;
 export const MAX_SOURCE_SECONDS = 20 * 60;
 export const JOB_ID_RE = /^job-[0-9a-f]{12}$/;
+/** The devices the remix engine's setup can choose (server/remix/runtime.js); a job asks the worker for exactly it. */
+export const SEPARATION_DEVICES = Object.freeze(['cuda', 'mps', 'igpu', 'npu', 'cpu']);
 const ACTIVE = new Set(['queued', 'running']);
 // Memory for one separation: the model and torch (about 2 GB) plus the decoded track, four stems and the
 // accumulators (float32 stereo at 44.1 kHz, about 3.2 MB per second of audio).
@@ -49,7 +51,10 @@ export const ERROR_MESSAGES = Object.freeze({
   'low-vram': 'Not enough free graphics memory. Close other programs that use the graphics card and try again',
   'low-memory': 'Not enough free memory for this track. Close other programs and try again',
   decode: 'This audio file could not be decoded',
-  cuda: 'The graphics card failed during the separation. Set up the remix engine again to switch to the processor',
+  cuda: 'The graphics card is not available right now (switched off or in use). Try again, or set up the remix engine again to measure the devices once more',
+  igpu: 'The Intel graphics are not available right now (switched off or in use). Try again, or set up the remix engine again to measure the devices once more',
+  npu: 'The NPU is not available right now. Try again, or set up the remix engine again to measure the devices once more',
+  openvino: 'OpenVINO is missing from the remix engine. Set up the remix engine again',
   'worker-crashed': 'The remix engine stopped unexpectedly. Try again',
   spawn: 'The remix engine could not start. Set up the remix engine again',
   'not-installed': 'Set up the remix engine first',
@@ -62,6 +67,7 @@ export const ERROR_MESSAGES = Object.freeze({
   'style-tempo': VOCAL_REMIX_ERRORS['style-tempo'],
   'no-vocals': VOCAL_REMIX_ERRORS['no-vocals'],
   stretch: 'Changing the tempo needs a newer remix engine: set up the remix engine again',
+  effects: 'Changing the tempo is not available on Windows on ARM yet (the effects library has no build for it)',
 });
 
 /**
@@ -446,9 +452,9 @@ export function createRemixJobs({
       const need = BASE_RAM + RAM_PER_SECOND * (Number.isFinite(duration) && duration > 0 ? duration : 600);
       if (freemem() < need) throw Object.assign(new Error(''), { code: 'low-memory' });
       const outDir = await stems.prepare(job.trackId, job.model, job.fingerprint);
-      // The device the setup tested: the worker refuses ('cuda') instead of silently falling back to the processor,
+      // The device the setup tested: the worker refuses ('cuda', 'igpu', 'npu') instead of silently falling back to the processor,
       // which would bypass the "CPU jobs wait while a set plays" rule above. It also checks the real decoded length.
-      const device = ['cuda', 'mps', 'cpu'].includes(runtime.device) ? runtime.device : 'auto';
+      const device = SEPARATION_DEVICES.includes(runtime.device) ? runtime.device : 'auto';
       const res = await worker.request('separate', { input: entry.file, outDir, model: job.model, device, maxSeconds: MAX_SOURCE_SECONDS }, {
         signal,
         onProgress: ({ stage: st, frac }) => {
@@ -776,7 +782,7 @@ export function createRemixJobs({
       const need = BASE_RAM + RAM_PER_SECOND * (Number.isFinite(duration) && duration > 0 ? duration : 600);
       if (freemem() < need) throw Object.assign(new Error(''), { code: 'low-memory' });
       const outDir = await stems.prepare(s.trackId, job.model, s.fingerprint);
-      const device = ['cuda', 'mps', 'cpu'].includes(runtime.device) ? runtime.device : 'auto';
+      const device = SEPARATION_DEVICES.includes(runtime.device) ? runtime.device : 'auto';
       const res = await worker.request('separate', { input: s.entry.file, outDir, model: job.model, device, maxSeconds: MAX_SOURCE_SECONDS }, {
         signal,
         onProgress: ({ stage: st, frac }) => {

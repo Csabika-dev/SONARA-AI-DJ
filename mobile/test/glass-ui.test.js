@@ -141,7 +141,7 @@ describe('floating chrome and glass controls (source checks)', () => {
     assert.match(app, /<ChromeContext\.Provider /);
     assert.match(app, /scrollCompact\(/);
     // The compact flag lives in a store only the bar listens to: shrinking never re-renders the screen.
-    assert.match(app, /<TabBar tab=\{tab\} onChange=\{onChange\} compactStore=\{compactStore\} \/>/);
+    assert.match(app, /<TabBar tabs=\{tabs\} tab=\{tab\} onChange=\{onChange\} compactStore=\{compactStore\} \/>/);
     assert.doesNotMatch(app, /const \[compact, setCompact\] = useState\(false\)/);
     // The bar steps aside while the keyboard is up.
     assert.match(app, /keyboardDidShow/);
@@ -149,7 +149,7 @@ describe('floating chrome and glass controls (source checks)', () => {
     assert.match(app, /tabBarWrap: \{ position: 'absolute'/);
     assert.match(app, /<GlassPrefsProvider>/);
     assert.match(app, /accessibilityRole="tab"/);
-    for (const f of ['src/screens/PlayScreen.js', 'src/screens/MoodScreen.js', 'src/screens/SoundScreen.js']) {
+    for (const f of ['src/screens/PlayScreen.js', 'src/screens/MoodScreen.js', 'src/screens/SoundScreen.js', 'src/screens/LibraryScreen.js', 'src/screens/AiSetupScreen.js']) {
       const s = read(f);
       assert.match(s, /useChromeScroll\(/, f);
       assert.match(s, /\{\.\.\.scrollProps\}/, f);

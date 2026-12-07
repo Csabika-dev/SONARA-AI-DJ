@@ -3,8 +3,9 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createHardware, decideProfile, gpuVendor, isDiscrete } from '../server/hardware.js';
-import { PERF_MODES, browserTier, createPerformance, effectiveTier, perfMode } from '../web/ui/performance.js';
+import { NPU_MIN_DRIVER, compareVersions, createHardware, decideProfile, describeNpu, gpuVendor, isDiscrete, npuMeasurement } from '../server/hardware.js';
+import { PERF_MODES, browserTier, createPerformance, effectiveTier, npuText, perfMode } from '../web/ui/performance.js';
+import { setLanguage } from '../web/i18n/index.js';
 import en from '../web/i18n/en.js';
 import hu from '../web/i18n/hu.js';
 
@@ -60,6 +61,48 @@ describe('hardware: tier', () => {
     assert.equal(p.tier, 'high');
   });
 
+  test('the NPU driver: Intel recommends 32.0.100.4841 or newer; never a guess when unreadable', () => {
+    assert.equal(NPU_MIN_DRIVER.intel, '32.0.100.4841');
+    assert.equal(compareVersions('32.0.100.3159', '32.0.100.4841'), -1);
+    assert.equal(compareVersions('32.0.100.4841', '32.0.100.4841'), 0);
+    assert.equal(compareVersions('32.0.101.1', '32.0.100.4841'), 1);
+    assert.equal(compareVersions('x', '1'), null);
+    assert.deepEqual(describeNpu('Intel AI Boost', '32.0.100.3159'), { name: 'Intel AI Boost', driver: '32.0.100.3159', minDriver: '32.0.100.4841', driverOutdated: true });
+    assert.equal(describeNpu('Intel AI Boost', '32.0.100.4841').driverOutdated, false);
+    assert.deepEqual(describeNpu('Intel AI Boost', 'garbage; rm -rf'), { name: 'Intel AI Boost' });
+    assert.deepEqual(describeNpu('AMD IPU Device', '10.1.0.1'), { name: 'AMD IPU Device', driver: '10.1.0.1' });
+  });
+
+  test('npuUsable is what the remix engine measured, never assumed', async () => {
+    const no = { npuUsable: false, npuMeasured: false, npuFailed: false };
+    assert.deepEqual(npuMeasurement(null), no);
+    assert.deepEqual(npuMeasurement({ ok: true, present: true, speed: 3.4 }, 'npu'), { npuUsable: true, npuMeasured: true, npuFailed: false });
+    // Faster than the processor, but the setup chose the graphics: not used.
+    assert.deepEqual(npuMeasurement({ ok: true, present: true, speed: 3.4 }, 'igpu'), { npuUsable: false, npuMeasured: true, npuFailed: false });
+    assert.deepEqual(npuMeasurement({ ok: true, present: true, speed: 3.4, slower: true }, 'cpu'), { npuUsable: false, npuMeasured: true, npuFailed: false });
+    assert.deepEqual(npuMeasurement({ ok: false, present: true, error: 'x' }, 'cpu'), { npuUsable: false, npuMeasured: true, npuFailed: true });
+    assert.deepEqual(npuMeasurement({ ok: false, present: false, error: 'not found' }, 'cpu'), no);
+    const spawnImpl = () => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.kill = () => {};
+      setImmediate(() => {
+        child.stdout.emit('data', JSON.stringify({ gpus: ['Intel(R) Arc(TM) 140T GPU (16GB)'], npus: 'Intel(R) AI Boost', drivers: { name: 'Intel(R) AI Boost', version: '32.0.100.3159' } }));
+        child.emit('close', 0);
+      });
+      return child;
+    };
+    const osImpl = { cpus: () => Array(16).fill({ model: 'Intel Core Ultra 9 285H' }), totalmem: () => 32 * 1024 ** 3 };
+    let measured = null;
+    const hw = createHardware({ platform: 'win32', arch: 'x64', osImpl, spawnImpl, measured: () => measured });
+    const before = await hw.profile();
+    assert.deepEqual(before.npu, { name: 'Intel AI Boost', driver: '32.0.100.3159', minDriver: '32.0.100.4841', driverOutdated: true });
+    assert.equal(before.npuUsable, false);
+    assert.equal(before.npuMeasured, false);
+    measured = { npu: { ok: true, present: true, speed: 3.44 }, device: 'npu' };
+    assert.equal((await hw.profile()).npuUsable, true, 'follows the measurement without probing again');
+  });
+
   test('a failing probe still gives a profile', async () => {
     const spawnImpl = () => { throw new Error('no powershell'); };
     const osImpl = { cpus: () => Array(4).fill({ model: 'x' }), totalmem: () => 8 * 1024 ** 3 };
@@ -96,8 +139,21 @@ describe('performance: page tier', () => {
     assert.equal(suggested.at(-1), 'full');
   });
 
+  test('the NPU note: used, measured and not used, or not measured yet; the driver hint', () => {
+    const npu = { name: 'Intel AI Boost', driver: '32.0.100.3159', minDriver: '32.0.100.4841', driverOutdated: true };
+    assert.equal(npuText({ npu: null }), '');
+    assert.match(npuText({ npu, npuUsable: false, npuMeasured: false }), /only uses it when it is faster than the processor.*\(32\.0\.100\.3159\) is older than Intel recommends \(32\.0\.100\.4841\)/);
+    assert.match(npuText({ npu: { name: 'x' }, npuUsable: true, npuMeasured: true }), /^The NPU is used/);
+    assert.match(npuText({ npu: { name: 'x' }, npuUsable: false, npuMeasured: true }), /measured and is not used: the graphics come first/);
+    assert.match(npuText({ npu: { name: 'x' }, npuUsable: false, npuMeasured: true, npuFailed: true }), /did not pass/);
+    setLanguage('hu', { doc: null });
+    try {
+      assert.match(npuText({ npu, npuUsable: true, npuMeasured: true }), /Az NPU végzi.*illesztőprogramja/);
+    } finally { setLanguage('en', { doc: null }); }
+  });
+
   test('strings exist in both languages', () => {
-    for (const k of ['perf.title', 'perf.hint', 'perf.label', 'perf.auto', 'perf.high', 'perf.balanced', 'perf.low', 'perf.now', 'perf.threads', 'perf.npu']) {
+    for (const k of ['perf.title', 'perf.hint', 'perf.label', 'perf.auto', 'perf.high', 'perf.balanced', 'perf.low', 'perf.now', 'perf.threads', 'perf.npu', 'perf.npuUsed', 'perf.npuSlower', 'perf.npuFailed', 'perf.npuDriver']) {
       assert.ok(en[k], `en ${k}`);
       assert.ok(hu[k], `hu ${k}`);
     }

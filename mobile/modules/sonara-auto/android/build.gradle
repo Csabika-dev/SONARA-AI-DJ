@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.sonara'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.sonaraauto"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+// Media3 session (MediaLibraryService for Android Auto). Gradle dependencies, not npm packages.
+dependencies {
+  implementation "androidx.media3:media3-session:1.8.0"
+  implementation "androidx.media3:media3-common:1.8.0"
+}

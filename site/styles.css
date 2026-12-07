@@ -187,7 +187,8 @@ pre.cmd {
 }
 .badge-ready { color: var(--p-100); border-color: rgba(139, 92, 246, 0.5); background: rgba(124, 58, 237, 0.12); }
 .badge-beta { color: var(--text); border-color: var(--p-700); background: rgba(109, 40, 217, 0.25); }
-.badge-dev { color: var(--muted); border-style: dashed; border-color: #3a3a4d; background: transparent; }
+.badge-dev,
+.badge-soon { color: var(--muted); border-style: dashed; border-color: #3a3a4d; background: transparent; }
 .badge-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 /* Links whose target is not configured yet (see CONFIG in main.js). Shipped inert in the HTML. */
@@ -335,6 +336,38 @@ a.is-soon:hover { transform: none; color: var(--muted); }
 .card .icon { width: 40px; height: 40px; color: var(--p-300); margin-bottom: 18px; }
 .card-wide { grid-column: span 2; }
 @media (max-width: 760px) { .card-wide { grid-column: auto; } }
+.card h4 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 0.6em; font-size: 1.12rem; }
+
+/* "In the next release" and "Coming soon" groups under the shipped features. */
+.feature-group { margin-top: clamp(40px, 5vw, 64px); }
+.feature-group-head { margin-bottom: clamp(16px, 2vw, 24px); max-width: 720px; }
+.feature-group-head h3 { margin: 0 0 6px; }
+.feature-group-head p { margin: 0; color: var(--muted); }
+.soon-list { list-style: none; padding: 0; margin: 0; }
+.card-soon { background: transparent; border-style: dashed; border-color: #3a3a4d; }
+.card-soon:hover { border-color: rgba(139, 92, 246, 0.35); box-shadow: none; }
+
+/* Hungarian summary of the planner, next-release and coming-soon features (lang="hu"). */
+.feature-hu {
+  margin-top: clamp(32px, 4vw, 48px); border: 1px solid var(--border); border-radius: var(--radius);
+  background: rgba(18, 18, 26, 0.6); backdrop-filter: saturate(140%) blur(14px); -webkit-backdrop-filter: saturate(140%) blur(14px);
+}
+.feature-hu summary { list-style: none; cursor: pointer; padding: 18px 56px 18px 24px; position: relative; font-weight: 600; border-radius: var(--radius); }
+.feature-hu summary::-webkit-details-marker { display: none; }
+.feature-hu summary::after {
+  content: ""; position: absolute; right: 24px; top: 50%; width: 10px; height: 10px; margin-top: -7px;
+  border-right: 2px solid var(--p-300); border-bottom: 2px solid var(--p-300); transform: rotate(45deg); transition: transform 0.2s ease;
+}
+.feature-hu[open] summary::after { transform: rotate(-135deg); margin-top: -2px; }
+.feature-hu summary:hover { background: var(--surface-2); }
+.feature-hu summary:focus-visible { outline-offset: -2px; }
+.feature-hu-body { padding: 0 24px 22px; color: var(--muted); max-width: 860px; }
+.feature-hu-body h3 { color: var(--p-300); font-size: 0.8rem; letter-spacing: 0.2em; text-transform: uppercase; margin: 22px 0 8px; }
+.feature-hu-body h3:first-child { margin-top: 4px; }
+.feature-hu-body ul { padding-left: 1.1em; margin: 0; }
+.feature-hu-body li + li { margin-top: 8px; }
+.feature-hu-body strong { color: var(--text); }
+.feature-hu-body p:last-child { margin-bottom: 0; }
 
 /* ---------- Mixer mock ---------- */
 

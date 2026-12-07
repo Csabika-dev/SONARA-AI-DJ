@@ -38,19 +38,21 @@ export function computeChroma(samples, sampleRate) {
   const n = FFT_SIZE, binHz = sr / n;
 
   // Precompute bin -> (pitch class, weight). Weight = cos^2 of the distance to the semitone centre.
-  const map = [];
-  for (let k = Math.ceil(MIN_HZ / binHz); k <= Math.min(n / 2, Math.floor(MAX_HZ / binHz)); k++) {
+  const kLo = Math.ceil(MIN_HZ / binHz), kHi = Math.min(n / 2, Math.floor(MAX_HZ / binHz));
+  const nMap = Math.max(0, kHi - kLo + 1);
+  const mapPc = new Uint8Array(nMap), mapW = new Float64Array(nMap);
+  for (let k = kLo; k <= kHi; k++) {
     const midi = 69 + 12 * Math.log2((k * binHz) / 440);
     const nearest = Math.round(midi);
-    const w = Math.cos(Math.PI * (midi - nearest)) ** 2;
-    map.push([k, ((nearest % 12) + 12) % 12, w]);
+    mapPc[k - kLo] = ((nearest % 12) + 12) % 12;
+    mapW[k - kLo] = Math.cos(Math.PI * (midi - nearest)) ** 2;
   }
 
   const chroma = new Float64Array(12);
   const frame = new Float64Array(12);
   stft(x, n, n / 2, (t, mag) => {
     frame.fill(0);
-    for (const [k, pc, w] of map) frame[pc] += w * mag[k];
+    for (let i = 0; i < nMap; i++) frame[mapPc[i]] += mapW[i] * mag[kLo + i];
     for (let i = 0; i < 12; i++) chroma[i] += frame[i];
   });
   let sum = 0;

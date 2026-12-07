@@ -271,6 +271,11 @@ folder (about 3.9 GB with an NVIDIA graphics card, about 1 GB on the processor o
 The separation model is downloaded from its original source on first use: its author has stated no licence for it, so
 it is for personal use only and never bundled with SONARA. YouTube tracks can't be remixed.
 
+SONARA uses the fastest part of your computer that works, measured once during the setup: an NVIDIA graphics card
+first, else the laptop's own Intel graphics (through OpenVINO), else its NPU when it is faster than the processor, else
+the processor. The same order applies to the free AI planner (Settings → AI planner). To compare the devices yourself,
+run `npm run benchmark:ai` when no set is playing (it keeps the graphics and the NPU busy for a few minutes).
+
 Details, routes and settings (`remix.enabled`, `remix.stemCacheGB`, `remix.runtimeDir` in `data/config.json`):
 [docs/REMIX.md](docs/REMIX.md). With the engine set up, `npm run remix:check` renders a short synthetic vocal remix
 with the real engine and checks its tempo, loudness and true peak. `npm run remix:eval` renders a fixed listening-evaluation set of your own tracks

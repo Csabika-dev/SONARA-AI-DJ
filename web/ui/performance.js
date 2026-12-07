@@ -93,6 +93,26 @@ export function describeSystem(system) {
   return parts.join(' · ');
 }
 
+/**
+ * What SONARA does with the NPU: used / measured and not used / not measured yet (from the remix engine's setup),
+ * plus Intel's driver hint when the NPU driver is older than recommended. '' without an NPU.
+ */
+export function npuText(system) {
+  const npu = system?.npu;
+  if (!npu) return '';
+  if (npu.unsupported) return t('perf.npuUnsupported');
+  const what = system.npuUsable ? t('perf.npuUsed') : system.npuFailed ? t('perf.npuFailed')
+    : system.npuMeasured ? t('perf.npuSlower') : t('perf.npu');
+  const driver = !npu.driverOutdated ? ''
+    : t(npu.vendor === 'amd' ? 'perf.npuDriverAmd' : 'perf.npuDriver', { version: npu.driver, min: npu.minDriver });
+  return [what, driver, npu.windowsOld ? t('perf.npuWindowsOld') : ''].filter(Boolean).join(' ');
+}
+
+/** The note for an x64 Node.js running emulated on an ARM64 Windows (RTX Spark, Snapdragon). '' otherwise. */
+export function archText(system) {
+  return system?.emulated === true ? t('perf.emulated') : '';
+}
+
 /** The Settings control: Auto / High / Balanced / Low, and what Auto found. */
 export function createPerformanceSwitch(perf) {
   const buttons = PERF_MODES.map((m) => h('button.seg', {
@@ -100,16 +120,19 @@ export function createPerformanceSwitch(perf) {
   }, L(`perf.${m}`)));
   const info = h('p.hint.perf-info', {});
   const npuNote = h('p.hint.perf-npu', {});
+  const archNote = h('p.hint.perf-arch', {});
   const el = h('div.perf-switch', {},
-    h('div.segmented', { role: 'radiogroup', 'aria-label': L('perf.label') }, ...buttons), info, npuNote);
+    h('div.segmented', { role: 'radiogroup', 'aria-label': L('perf.label') }, ...buttons), info, npuNote, archNote);
   function sync() {
     const cur = perf.mode();
     for (const b of buttons) b.setAttribute('aria-checked', String(b.dataset.perf === cur));
     const sys = perf.system();
     const line = describeSystem(sys);
     info.textContent = t('perf.now', { tier: t(`perf.${perf.tier()}`) }) + (line ? ` — ${line}` : '');
-    npuNote.textContent = sys?.npu ? t('perf.npu') : '';
+    npuNote.textContent = npuText(sys);
     npuNote.hidden = !sys?.npu;
+    archNote.textContent = archText(sys);
+    archNote.hidden = !archNote.textContent;
   }
   perf.onChange(sync);
   onLanguageChange(sync);

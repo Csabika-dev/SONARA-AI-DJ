@@ -36,7 +36,8 @@ export function computeFeatures(x, sampleRate, opts = {}) {
 
   stft(x, n, hop, (t, mag) => {
     let f = 0, lf = 0, p = 0, lp = 0, num = 0, den = 0;
-    for (let k = 1; k < bins; k++) {
+    // Two loops (low band, then the rest) instead of a per-bin band test; same sums in the same order.
+    for (let k = 1; k < lowBins; k++) {
       const m = mag[k];
       const l = Math.log1p(FLUX_GAIN * m);
       cur[k] = l;
@@ -45,9 +46,18 @@ export function computeFeatures(x, sampleRate, opts = {}) {
       if (d > 0) f += d;
       // Low band uses linear magnitude: a loud kick must outweigh a quieter off-beat bass note,
       // which log compression would make look equally "new".
-      if (k < lowBins) { const dl = m - prevMag[k]; if (dl > 0) lf += dl; prevMag[k] = m; }
+      const dl = m - prevMag[k]; if (dl > 0) lf += dl; prevMag[k] = m;
       p += m2;
-      if (k < lowBins) lp += m2;
+      lp += m2;
+      num += k * binHz * m; den += m;
+    }
+    for (let k = lowBins; k < bins; k++) {
+      const m = mag[k];
+      const l = Math.log1p(FLUX_GAIN * m);
+      cur[k] = l;
+      const d = l - prev[k];
+      if (d > 0) f += d;
+      p += m * m;
       num += k * binHz * m; den += m;
     }
     if (t > 0) { flux[t] = f / bins; lowFlux[t] = lf / lowBins; }

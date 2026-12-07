@@ -22,6 +22,12 @@ class FakeNode {
     for (const [k, v] of Object.entries(params)) this[k] = new FakeParam(v);
   }
   connect(dest, output = 0, input = 0) { this.outputs.push({ dest, output, input }); return dest; }
+  disconnect(dest) {
+    if (dest === undefined) { this.outputs = []; return; }
+    const before = this.outputs.length;
+    this.outputs = this.outputs.filter((o) => o.dest !== dest);
+    if (before === this.outputs.length) throw new Error('InvalidAccessError: not connected');
+  }
 }
 
 function fakeContext({ sample = 0.1 } = {}) {
@@ -272,4 +278,114 @@ test('a profile switch that changes the ceiling keeps the active safety trim', a
   assert.equal(engine.meters().trimDb, trimmed, 'trim not reset by the ceiling change');
   const trimGain = context.nodes.some((n) => n.kind === 'gain' && Math.abs(n.gain.value - dbToGain(trimmed)) < 1e-9);
   assert.ok(trimGain, 'safety trim gain still applied');
+});
+
+// --- CPU savings: idle effect sends, quiet automation, beat sync while locked -----------------------------------
+
+const connected = (from, to) => from.outputs.some((o) => o.dest === to);
+/** Let `ms` of audio time pass (the fake context's clock only moves when told to), then the same wall time. */
+async function elapse(context, ms) {
+  context.currentTime += ms / 1000;
+  await sleep(ms);
+}
+
+test('a reverb/delay send at 0 is cut from the bus after a short idle time, and reconnected when turned up', async () => {
+  const { engine, context } = makeEngine();
+  const convolver = context.nodes.find((n) => n.kind === 'convolver');
+  const reverbSend = context.nodes.find((n) => n.kind === 'gain' && n.outputs[0]?.dest.outputs?.[0]?.dest === convolver);
+  const compressor = context.nodes.find((n) => n.kind === 'compressor' && n.ratio.value !== 20);
+  const delay = context.nodes.find((n) => n.kind === 'delay' && n.max === 2);
+  const delaySend = context.nodes.find((n) => n.kind === 'gain' && n.outputs.some((o) => o.dest === delay) && !reachable(delay, n));
+  assert.ok(reverbSend && compressor && delaySend);
+
+  engine.master.setFx('reverb', { enabled: true, amount: 0.5 });
+  assert.ok(connected(compressor, reverbSend), 'reverb on: fed from the bus');
+  assert.ok(reachable(convolver, context.destination), 'reverb return still reaches the output');
+  engine.master.setFx('delay', { enabled: false });
+  await elapse(context, 650);
+  assert.equal(connected(compressor, delaySend), false, 'delay off: send disconnected');
+
+  engine.master.setFx('reverb', { enabled: false });
+  assert.equal(reverbSend.gain.value, 0);
+  assert.ok(connected(compressor, reverbSend), 'still connected while the level ramps down');
+  engine.master.setFx('reverb', { enabled: true, amount: 0.2 }); // back on before the idle timer fires
+  await elapse(context, 650);
+  assert.ok(connected(compressor, reverbSend), 'turned back on in time: stays connected');
+  assert.equal(compressor.outputs.filter((o) => o.dest === reverbSend).length, 1, 'never connected twice');
+
+  engine.master.setFx('reverb', { enabled: false });
+  await elapse(context, 650);
+  assert.equal(connected(compressor, reverbSend), false, 'off: send disconnected');
+  assert.ok(reachable(convolver, context.destination), 'the reverb tail still plays out');
+  engine.master.setFx('delay', { enabled: true, amount: 0.4 });
+  assert.ok(connected(compressor, delaySend), 'delay on: reconnected at once');
+});
+
+test('a send switched off while the audio clock stands still (suspended context) stays connected until audio time passes', async () => {
+  const { engine, context } = makeEngine();
+  const convolver = context.nodes.find((n) => n.kind === 'convolver');
+  const reverbSend = context.nodes.find((n) => n.kind === 'gain' && n.outputs[0]?.dest.outputs?.[0]?.dest === convolver);
+  const compressor = context.nodes.find((n) => n.kind === 'compressor' && n.ratio.value !== 20);
+  engine.master.setFx('reverb', { enabled: true, amount: 0.5 });
+  engine.master.setFx('reverb', { enabled: false });
+  await sleep(650); // wall time only: the level ramp has not advanced, so the send must not be cut yet
+  assert.ok(connected(compressor, reverbSend), 'kept while the ramp is frozen');
+  await elapse(context, 650);
+  assert.equal(connected(compressor, reverbSend), false, 'cut once the level has decayed');
+  engine.dispose();
+});
+
+test('the bass enhancer harmonic path only receives signal while bass boost is on; the dry path always does', async () => {
+  const { engine, context } = makeEngine();
+  const shaper = context.nodes.find((n) => n.kind === 'shaper' && n.curve?.length === 2048);
+  const lp1 = context.nodes.find((n) => n.kind === 'biquad' && n.type === 'lowpass' && n.frequency.value === 120 && n.outputs[0]?.dest.kind === 'biquad');
+  const enhancerIn = context.nodes.find((n) => n.kind === 'gain' && n.outputs.some((o) => o.dest.kind === 'biquad' && o.dest.type === 'lowshelf' && o.dest.frequency.value === 50));
+  assert.ok(shaper && lp1 && enhancerIn && reachable(lp1, shaper));
+  engine.master.setBassBoost({ enabled: false });
+  await elapse(context, 650);
+  assert.equal(connected(enhancerIn, lp1), false, 'off: saturation path idle');
+  const source = context.nodes.find((n) => n.kind === 'source');
+  assert.ok(reachable(source, context.destination), 'dry signal unaffected');
+  engine.master.setBassBoost({ enabled: true, amount: 0.5 });
+  assert.ok(connected(enhancerIn, lp1), 'on: connected at once');
+  const harmonics = shaper.outputs[0].dest.outputs[0].dest;
+  assert.ok(Math.abs(harmonics.gain.value - 0.3) < 1e-12);
+});
+
+test('the meter loop only schedules gain changes when the target moves (no automation event per tick)', async () => {
+  const { engine, context } = makeEngine({ sample: 0.001 }); // quiet: below the loudness gate, no clipping
+  engine.master.setFx('loudness', { enabled: true, amount: 0.5 });
+  const limiter = context.nodes.find((n) => n.kind === 'compressor' && n.ratio.value === 20);
+  const safetyTrim = limiter.outputs[0].dest.outputs[0].dest;
+  const loudness = context.nodes.find((n) => n.kind === 'gain' && n.outputs[0]?.dest.outputs?.[0]?.dest === limiter);
+  await sleep(550); // ~5 meter ticks
+  for (const [name, node] of [['safety trim', safetyTrim], ['loudness', loudness]]) {
+    const events = node.gain.calls.filter((c) => c[0] === 'target').length;
+    assert.equal(events, 1, `${name}: ${events} automation events`);
+  }
+  assert.equal(engine.meters().trimDb, 0);
+});
+
+test('beatSync does not re-send an unchanged rate while the decks are locked', async () => {
+  const { engine } = makeEngine();
+  const { A, B } = engine.decks;
+  A.element.paused = false;
+  B.element.paused = false;
+  A.element._time = 10;
+  B.element._time = 20; // exactly in phase at 120 bpm: inside the dead-band
+  const calls = [];
+  const setRate = B.setRate;
+  B.setRate = (r) => { calls.push(r); setRate(r); };
+  const stop = engine.beatSync('A', 'B', { bpm: 120, offset: 0 }, { bpm: 120, offset: 0 });
+  try {
+    await sleep(180);
+    assert.deepEqual(calls, [], 'locked: no rate calls');
+    B.element._time = 20.1; // drifts 0.2 beat ahead → corrected once, then held
+    await sleep(180);
+    assert.equal(calls.length, 1, `calls ${calls}`);
+    assert.ok(B.element.playbackRate < 1);
+  } finally {
+    stop();
+  }
+  assert.equal(B.element.playbackRate, 1);
 });

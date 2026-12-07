@@ -36,10 +36,33 @@ export class FFT {
         t = im[i]; im[i] = im[j]; im[j] = t;
       }
     }
-    // Butterflies: combine pairs of half-size DFTs, doubling the size each pass.
-    for (let size = 2; size <= n; size <<= 1) {
-      const half = size >> 1, step = n / size;
-      for (let start = 0; start < n; start += size) {
+    // Butterflies: combine pairs of half-size DFTs, doubling the size each pass. Two consecutive passes (sizes m
+    // and 2m) are fused: the four values they touch together are loaded once, put through the same four radix-2
+    // butterflies (same twiddles from the table, same arithmetic, identical results) and stored once. This halves
+    // the memory traffic and loop overhead, which dominate in JS.
+    let m = 2;
+    for (; 2 * m <= n; m *= 4) {
+      const h = m >> 1, size = 2 * m, step1 = n / m, step2 = n / size;
+      if (h < step2) {
+        // Many short groups (early passes): twiddles outermost so each is loaded once.
+        for (let j = 0; j < h; j++) {
+          const k1 = j * step1, k2 = j * step2, k3 = (j + h) * step2;
+          const w1r = cs[k1], w1i = sn[k1], w2r = cs[k2], w2i = sn[k2], w3r = cs[k3], w3i = sn[k3];
+          for (let p0 = j; p0 < n; p0 += size) butterfly4(re, im, p0, h, m, w1r, w1i, w2r, w2i, w3r, w3i);
+        }
+      } else {
+        for (let start = 0; start < n; start += size) {
+          for (let j = 0; j < h; j++) {
+            const k1 = j * step1, k2 = j * step2, k3 = (j + h) * step2;
+            butterfly4(re, im, start + j, h, m, cs[k1], sn[k1], cs[k2], sn[k2], cs[k3], sn[k3]);
+          }
+        }
+      }
+    }
+    if (m <= n) {
+      // Odd number of passes (n = 2^odd): one plain radix-2 pass of size m is left.
+      const half = m >> 1, step = n / m;
+      for (let start = 0; start < n; start += m) {
         for (let j = 0, k = 0; j < half; j++, k += step) {
           const a = start + j, b = a + half;
           const wr = cs[k], wi = sn[k];
@@ -51,6 +74,27 @@ export class FFT {
       }
     }
   }
+}
+
+/**
+ * Two fused radix-2 passes on p0, p1 = p0+h, p2 = p0+m, p3 = p2+h: pass of size m on (p0,p1) and (p2,p3) with
+ * twiddle w1, then pass of size 2m on (p0,p2) with w2 and (p1,p3) with w3. Each butterfly is exactly
+ *   x = X[b]·w ; X[b] = X[a] - x ; X[a] = X[a] + x   (complex), as in the plain radix-2 loop.
+ */
+function butterfly4(re, im, p0, h, m, w1r, w1i, w2r, w2i, w3r, w3i) {
+  const p1 = p0 + h, p2 = p0 + m, p3 = p2 + h;
+  let a0r = re[p0], a0i = im[p0], a1r = re[p1], a1i = im[p1];
+  let a2r = re[p2], a2i = im[p2], a3r = re[p3], a3i = im[p3];
+  // pass m: (p0, p1) and (p2, p3), twiddle w1
+  let xr = a1r * w1r - a1i * w1i, xi = a1r * w1i + a1i * w1r;
+  a1r = a0r - xr; a1i = a0i - xi; a0r += xr; a0i += xi;
+  xr = a3r * w1r - a3i * w1i; xi = a3r * w1i + a3i * w1r;
+  a3r = a2r - xr; a3i = a2i - xi; a2r += xr; a2i += xi;
+  // pass 2m: (p0, p2) twiddle w2, (p1, p3) twiddle w3
+  xr = a2r * w2r - a2i * w2i; xi = a2r * w2i + a2i * w2r;
+  re[p2] = a0r - xr; im[p2] = a0i - xi; re[p0] = a0r + xr; im[p0] = a0i + xi;
+  xr = a3r * w3r - a3i * w3i; xi = a3r * w3i + a3i * w3r;
+  re[p3] = a1r - xr; im[p3] = a1i - xi; re[p1] = a1r + xr; im[p1] = a1i + xi;
 }
 
 /** Cached FFT instance for size n. */
@@ -89,15 +133,21 @@ export function stft(x, n, hop, onFrame) {
   const re = new Float64Array(n), im = new Float64Array(n);
   const magA = new Float32Array(n / 2 + 1), magB = new Float32Array(n / 2 + 1);
   const scale = 4 / n; // Hann coherent gain 0.5, one-sided spectrum x2
+  const len = x.length, half = n / 2;
   for (let t = 0; t < frames; t += 2) {
     const oa = t * hop, ob = (t + 1) * hop, hasB = t + 1 < frames;
-    for (let i = 0; i < n; i++) {
-      const ia = oa + i, ib = ob + i;
-      re[i] = ia < x.length ? x[ia] * w[i] : 0;
-      im[i] = hasB && ib < x.length ? x[ib] * w[i] : 0;
+    if (hasB && ob + n <= len) {
+      // Both frames lie inside the signal (every frame but the last one or two): no bounds checks.
+      for (let i = 0; i < n; i++) { const wi = w[i]; re[i] = x[oa + i] * wi; im[i] = x[ob + i] * wi; }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const ia = oa + i, ib = ob + i;
+        re[i] = ia < len ? x[ia] * w[i] : 0;
+        im[i] = hasB && ib < len ? x[ib] * w[i] : 0;
+      }
     }
     fft.forward(re, im);
-    for (let k = 0; k <= n / 2; k++) {
+    for (let k = 0; k <= half; k++) {
       const nk = (n - k) & (n - 1);
       // A[k] = (Z[k] + conj Z[n-k]) / 2 ; B[k] = (Z[k] - conj Z[n-k]) / 2i
       const ar = (re[k] + re[nk]) * 0.5, ai = (im[k] - im[nk]) * 0.5;
@@ -130,6 +180,11 @@ export function decimate(x, factor) {
     sum += h[i];
   }
   for (let i = 0; i < taps; i++) h[i] /= sum;
+  // The filter is symmetric (linear phase): fold the two halves so the inner loop does half the multiplies.
+  // hs[i] is the mean of h[i] and h[taps-1-i] (they differ only by float rounding of the window's cosines).
+  const hs = new Float64Array(half);
+  for (let i = 0; i < half; i++) hs[i] = (h[i] + h[taps - 1 - i]) / 2;
+  const hc = h[half];
   const outLen = Math.floor(x.length / factor);
   const y = new Float32Array(outLen);
   const len = x.length;
@@ -137,7 +192,8 @@ export function decimate(x, factor) {
     const c = o * factor;
     let acc = 0;
     if (c - half >= 0 && c + half < len) {
-      for (let i = 0, j = c - half; i < taps; i++, j++) acc += h[i] * x[j];
+      acc = hc * x[c];
+      for (let i = 0, j = c - half, k = c + half; i < half; i++, j++, k--) acc += hs[i] * (x[j] + x[k]);
     } else {
       for (let i = 0; i < taps; i++) {
         const j = c - half + i;

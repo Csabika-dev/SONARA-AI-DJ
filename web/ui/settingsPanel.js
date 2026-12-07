@@ -6,6 +6,7 @@
 
 import { h, prefersReducedMotion, setFlag, setText, toast } from './dom.js';
 import { analysisStatus } from './format.js';
+import { createOpenvinoAiSetup, createOpenvinoClient, deviceLabel as ovDeviceLabel, ovBackendLine } from './openvinoAiSetup.js';
 import { createPairQr } from './pairQr.js';
 import { L, getLanguage, lm, onLanguageChange, t } from '../i18n/index.js';
 
@@ -15,7 +16,9 @@ import { L, getLanguage, lm, onLanguageChange, t } from '../i18n/index.js';
  *    forgetPhones(), libraryProgress() -> { total, analysed },
  *    output: the output device manager (web/output.js) or null, setOutput(deviceId) -> Promise<{ ok, error? }>,
  *    aiStatus(refresh) -> GET /api/ai, setAiSettings(patch) -> POST /api/ai/settings, testAi(text) -> POST /api/ai/test,
- *    ollama? -> { info, start, pull, pullState, cancelPull } (optional; defaults to createOllamaClient(hostInfo)) }
+ *    ollama? -> { info, start, pull, pullState, cancelPull } (optional; defaults to createOllamaClient(hostInfo)),
+ *    openvino? -> createOpenvinoClient(hostInfo) shape (optional; the "Run the free AI on this laptop’s graphics" box,
+ *    web/ui/openvinoAiSetup.js) }
  */
 export function createSettingsPanel({ services, languageSwitch = null, appearanceSwitch = null, performanceSwitch = null, updateSection = null }) {
   const output = services.output || null;
@@ -64,17 +67,25 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     ollamaText, installSteps, h('div.button-row', {}, startOllamaBtn, downloadBtn, cancelPullBtn), pullProgress, pullLine);
   // "Set up free AI" (docs/FREE-AI.md 2.7): the one button most people need; the controls above stay under Advanced.
   const freeAi = createFreeAiSetup({ api: ollamaApi, onDone: freeAiDone });
+  // "Run the free AI on this laptop's graphics" (docs/FREE-AI.md 2.8): only shown when the server found Intel graphics
+  // or an NPU.
+  const ovApi = services.openvino || (services.hostInfo ? createOpenvinoClient(services.hostInfo) : null);
+  const ovAi = createOpenvinoAiSetup({ api: ovApi, onDone: freeAiDone });
   let ollamaInfo = null;
   let pullTimer = null;
   let awaitingTest = null; // model whose finished download should be tested (downloads started from this page)
 
   const ollamaDot = h('span.dot', { 'aria-hidden': 'true' });
   const lmstudioDot = h('span.dot', { 'aria-hidden': 'true' });
+  const ovDot = h('span.dot', { 'aria-hidden': 'true' });
+  const ovLine = h('p.setting-value.ai-backend');
+  const ovRow = h('li.ai-backend-row', { hidden: true }, ovDot, ovLine);
   const localBox = h('div.ai-local', {},
     h('p.hint.ai-local-title', {}, L('ai.localTitle')),
     h('ul.ai-backends', {},
       h('li.ai-backend-row', {}, ollamaDot, ollamaLine),
-      h('li.ai-backend-row', {}, lmstudioDot, lmstudioLine)),
+      h('li.ai-backend-row', {}, lmstudioDot, lmstudioLine),
+      ovRow),
     h('label.label', { for: 'ai-model' }, L('ai.model')),
     h('div.inline-form', {}, modelSelect, refreshAiBtn, testAiBtn),
     testLine, ollamaBox, localHelp);
@@ -110,6 +121,7 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
       field(L('settings.ai'), 'ai-provider', providerSelect),
       h('p.ai-status', {}, plannerDot, activeLine),
       ollamaApi ? freeAi.el : null,
+      ovApi ? ovAi.el : null,
       advanced,
       h('ul.settings-facts', {}, h('li', {}, claudeLine), h('li', {}, youtubeLine)),
       h('div.settings-sub', {},
@@ -181,7 +193,7 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
   head.addEventListener('pointerup', endDrag);
   head.addEventListener('pointercancel', endDrag);
   let poll = null;
-  el.addEventListener('close', () => { clearInterval(poll); poll = null; stopPullPolling(); freeAi.stop(); });
+  el.addEventListener('close', () => { clearInterval(poll); poll = null; stopPullPolling(); freeAi.stop(); ovAi.stop(); });
   // Language switch while the dialog is open: re-render the lines built from state.
   let lastHealth = null;
   let lastHost = null;
@@ -375,6 +387,7 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
   async function refreshAi(force) {
     if (!services.aiStatus) { providerSelect.disabled = true; localBox.hidden = true; advanced.hidden = true; return; }
     if (!force) freeAi.attach(); // re-attach to a setup that runs on the server (page reloaded, Settings reopened)
+    if (ovApi) ovAi.refresh(force).catch(() => {});
     refreshAiBtn.disabled = true;
     try {
       aiInfo = await services.aiStatus(force);
@@ -519,6 +532,11 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     setText(lmstudioLine, backendLine('LM Studio', status.local.lmstudio));
     setTone(ollamaDot, backendTone(status.local.ollama));
     setTone(lmstudioDot, backendTone(status.local.lmstudio));
+    ovRow.hidden = !status.local.openvino || status.local.openvino.error === 'no device';
+    if (status.local.openvino) {
+      setText(ovLine, ovBackendLine(status.local.openvino));
+      setTone(ovDot, status.local.openvino.running ? 'ok' : '');
+    }
     setTone(plannerDot, plannerTone(status));
     const options = modelOptions(status.local, settings.local);
     const sig = `${getLanguage()}\u0001${options.map((o) => `${o.value}\u0000${o.label}`).join('\u0001')}`;
@@ -532,6 +550,7 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     renderClaude(status.claude);
     renderOllama();
     freeAi.setReady(freeAiReady(status.active, status.local.selected));
+    ovAi.setReady(status.active === 'local' && status.local.selected?.backend === 'openvino');
   }
 
   async function saveAi(patch, what) {
@@ -632,7 +651,8 @@ export const PROVIDER_OPTIONS = [
   ['claude', 'Claude API (paid key)'],
   ['builtin', 'Built-in (no AI)'],
 ];
-const BACKEND_LABELS = { ollama: 'Ollama', lmstudio: 'LM Studio' };
+const BACKEND_LABELS = { ollama: 'Ollama', lmstudio: 'LM Studio', openvino: 'OpenVINO' };
+const OV_MODEL_NAME = 'Qwen2.5 1.5B Instruct';
 
 export function providerLabel(provider) {
   const [value] = PROVIDER_OPTIONS.find(([v]) => v === provider) || PROVIDER_OPTIONS[0];
@@ -667,6 +687,8 @@ export function modelOptions(local, saved = {}) {
     if (!s?.running) continue;
     for (const m of s.models || []) if (!NOT_CHAT.test(m.id)) out.push({ value: `${backend}|${m.id}`, label: `${m.label || m.id} \u00b7 ${BACKEND_LABELS[backend]}` });
   }
+  // OpenVINO runs one model on the device its setup measured: choosing it means "use it" (backend openvino, no model).
+  if (local?.openvino?.running) out.push({ value: 'openvino', label: t('ai.ov.option', { model: local.openvino.models?.[0]?.label || 'Qwen2.5', device: ovDeviceLabel(local.openvino.device) }) });
   const current = modelValue(saved, local);
   if (current !== 'auto' && !out.some((o) => o.value === current)) {
     const [backend, model] = current.split(/\|(.*)/s);
@@ -677,6 +699,7 @@ export function modelOptions(local, saved = {}) {
 
 /** The select value for saved settings `{ backend, model }`. */
 export function modelValue(saved, local) {
+  if (saved?.backend === 'openvino') return 'openvino';
   if (!saved?.model) return 'auto';
   let backend = saved.backend;
   if (backend !== 'ollama' && backend !== 'lmstudio') {
@@ -687,6 +710,7 @@ export function modelValue(saved, local) {
 
 /** 'auto' -> automatic pick; 'ollama|qwen3:8b' -> that backend and model. -> settings patch */
 export function parseModelValue(value) {
+  if (value === 'openvino') return { local: { backend: 'openvino', model: null } };
   if (typeof value !== 'string' || value === 'auto' || !value.includes('|')) return { local: { backend: 'auto', model: null } };
   const i = value.indexOf('|');
   return { local: { backend: value.slice(0, i), model: value.slice(i + 1) } };
@@ -710,6 +734,7 @@ export function aiSummary(status) {
     // Auto only sends described vibes to the local model; presets never wait for it.
     const auto = status.provider === 'auto';
     if (/[-:]cloud$/i.test(sel.model)) return t(auto ? 'ai.summary.cloudAuto' : 'ai.summary.cloud', { model: sel.model });
+    if (sel.backend === 'openvino') return t(auto ? 'ai.ov.summaryAuto' : 'ai.ov.summary', { model: OV_MODEL_NAME, device: ovDeviceLabel(status.local?.openvino?.device) });
     return t(auto ? 'ai.summary.localAuto' : 'ai.summary.local', { backend: BACKEND_LABELS[sel.backend], model: sel.model });
   }
   if (status.active === 'claude') return t('ai.summary.claude');

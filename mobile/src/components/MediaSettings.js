@@ -23,7 +23,9 @@ function useRearDisplay(enabled) {
 
 export function MediaSettings() {
   const t = useT();
-  const { notify } = useRemote();
+  const { notify, pairing } = useRemote();
+  // "On this phone" the keys always set the phone's own volume (MediaBridge), so the switch is not shown there.
+  const phoneMode = !!(pairing && pairing.local);
   const { settings, setSetting, ready } = useMediaSettings();
   const available = Platform.OS === 'android' && Media.isAvailable();
   const rear = useRearDisplay(available);
@@ -48,12 +50,14 @@ export function MediaSettings() {
   return (
     <View>
       <SectionLabel>{t('media.section')}</SectionLabel>
-      <ToggleRow
-        label={t('media.volumeKeys')}
-        value={settings.volumeKeys}
-        disabled={!ready}
-        onChange={(v) => setSetting('volumeKeys', v)}
-      />
+      {phoneMode ? null : (
+        <ToggleRow
+          label={t('media.volumeKeys')}
+          value={settings.volumeKeys}
+          disabled={!ready}
+          onChange={(v) => setSetting('volumeKeys', v)}
+        />
+      )}
       <ToggleRow
         label={t('media.lockScreen')}
         value={settings.lockScreen}

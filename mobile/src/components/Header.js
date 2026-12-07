@@ -37,11 +37,18 @@ export function Header() {
   const ok = snapshot.status === 'connected' && snapshot.hostConnected !== false;
   const dotColor = ok ? colors.ok : snapshot.status === 'connected' ? colors.warn : colors.danger;
 
+  // "On this phone" mode: no computer to forget; the button goes back to the remote mode instead.
+  const local = !!pairing?.local;
   const onForget = () =>
-    Alert.alert(t('header.forgetTitle'), t('header.forgetBody'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      { text: t('header.forget'), style: 'destructive', onPress: () => forget() },
-    ]);
+    local
+      ? Alert.alert(t('phone.leaveTitle'), t('phone.leaveBody'), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('phone.leave'), onPress: () => forget() },
+      ])
+      : Alert.alert(t('header.forgetTitle'), t('header.forgetBody'), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('header.forget'), style: 'destructive', onPress: () => forget() },
+      ]);
 
   return (
     <View style={styles.wrap}>
@@ -50,7 +57,7 @@ export function Header() {
         <View style={styles.row}>
           <View style={[styles.dot, styles.statusDot, { backgroundColor: dotColor }]} />
           <Text style={styles.status} numberOfLines={1}>
-            {describeConnection(snapshot)}
+            {local ? t('phone.status') : describeConnection(snapshot)}
             {pairing?.host ? ` · ${pairing.host}` : ''}
           </Text>
         </View>
@@ -58,7 +65,7 @@ export function Header() {
       <LevelDot meters={snapshot.state?.meters} />
       <PressableScale onPress={onForget} hitSlop={6} accessibilityRole="button" contentStyle={styles.forget}>
         <GlassLayers body="regular" caustic={false} specularInset={10} rounded={radius.pill} lite />
-        <Text style={styles.forgetText}>{t('header.forget')}</Text>
+        <Text style={styles.forgetText}>{local ? t('phone.leaveShort') : t('header.forget')}</Text>
       </PressableScale>
     </View>
   );

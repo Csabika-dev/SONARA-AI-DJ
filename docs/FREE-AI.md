@@ -166,7 +166,7 @@ null, array). Any failure anywhere → planner returns `null` → the session's 
 ```
 
 - `provider`: `'auto' | 'local' | 'claude' | 'builtin'` (default `'auto'`).
-- `local.backend`: `'auto' | 'ollama' | 'lmstudio'`; `local.model`: string ≤ 200 chars or `null` (= automatic pick).
+- `local.backend`: `'auto' | 'ollama' | 'lmstudio' | 'openvino'` (the last: section 2.8, server only); `local.model`: string ≤ 200 chars or `null` (= automatic pick).
 - URLs must pass `isLoopbackUrl`; invalid values are replaced by the defaults on load and refused (400) on save.
 - Env override at startup only: `SONARA_AI_PROVIDER` (same enum).
 - Exported from `server/ai.js`: `DEFAULT_AI_SETTINGS`, `cleanAiSettings(raw) → AiSettings` (load: lenient, fills
@@ -399,6 +399,45 @@ signature check, port busy, failed test then retry, start timeout, no paths in o
 `downloadFile` (If-Range, a changed ETag) / `persistUserOrigins` / `stopWindowsOllama` / `verifyAuthenticode` / `runWindowsInstaller` / `signatureOk` / `serveOrigins` units, route guards and
 re-attach, autostart on boot and when it is skipped) and `test/web-free-ai-setup.test.js` (view states in English and
 Hungarian, the box following a job, re-attach and cancel, the welcome guide, the client routes).
+
+### 2.8 Free AI on the laptop's own graphics / NPU (`server/openvino-llm.js`, `server/remix/llm_worker.py`, `web/ui/openvinoAiSetup.js`)
+
+A third local backend, `openvino`, for laptops whose NVIDIA card is missing or switched off: a small instruct model
+(Qwen2.5 1.5B Instruct, INT4 OpenVINO IR by the OpenVINO organisation, Apache-2.0, 0.92 GB) that OpenVINO GenAI runs
+on the integrated Intel graphics (`igpu`, Arc / Iris) or the NPU (`npu`, Intel AI Boost), so planning leaves the
+processor to the decks. It runs in the remix engine's Python (`llm_worker.py`, the same JSON-lines protocol as
+`worker.py`, below-normal priority, stopped after 10 idle minutes).
+
+- **Device order** (the same as the remix engine's, docs/REMIX.md): Auto prefers Ollama while an NVIDIA card works
+  (`preferred: false`; the remix engine's measured device decides, before its setup the hardware profile), else this
+  backend, else Ollama on the processor. Within the backend, the setup's `measure` stage loads the model on each
+  device present and times a short answer to the real planner prompt (first token and tokens/s, a plan estimated at
+  400 tokens). The integrated graphics win whenever they work (graphics first, the same rule as the remix engine);
+  the NPU is only chosen without working graphics and when it is faster than the processor (measured only then). The result is stored next to the model (`sonara-device.json`); every plan uses
+  exactly that device and fails with a clear error (`no-device`) when it is gone, never moving to another one.
+  Measured on a Core Ultra 9 285H with the planner prompt (1052 tokens): Arc 140T 52.5 tokens/s, NPU 5.3 tokens/s
+  (driver 32.0.100.3159), processor 40.9 tokens/s: the Arc graphics are chosen.
+- **Download**: the pinned Hugging Face revision only, over HTTPS to `huggingface.co` and its `*.hf.co` CDN hosts
+  (every redirect is followed by hand and checked against the allowlist), resumable, every file checked against the
+  published size and SHA-256 / git blob hash; kept in `%LOCALAPPDATA%\Sonara\models` on Windows, `data/models`
+  elsewhere. OpenVINO GenAI is installed into the remix engine's venv when missing (`packages`).
+- **Setup job** (host only): `GET /api/ai/openvino` (devices, NPU driver hint, model, stored device and
+  measurements, no paths), `GET`/`POST /api/ai/openvino/setup`, `POST /api/ai/openvino/setup/cancel`. Stages:
+  `check`, `packages`, `download`, `verify`, `measure`, `test`, `select` (saves provider `local`, backend
+  `openvino`). Without the remix engine the box offers its setup first and continues by itself.
+- **NPU driver**: `server/hardware.js` reads the NPU driver version (Windows); below Intel's recommended
+  32.0.100.4841 the Settings box and the Performance note suggest updating it from Intel's website. SONARA never
+  installs drivers. `npuUsable` in the hardware profile is the remix engine's measurement, never a guess. Only Intel
+  NPUs (by PCI ID vendor `8086`, the name only when no PCI ID is known) are offered; AMD and Qualcomm NPUs get the
+  `vendor` reason.
+- **Telemetry**: every Python SONARA starts for OpenVINO gets `OPENVINO_TELEMETRY_OPTOUT=1` and
+  `HF_HUB_DISABLE_TELEMETRY=1` (`HF_HUB_OFFLINE=1` for the planner worker), and the workers set them again themselves.
+- **Benchmark**: `npm run benchmark:ai -- --only llm` times the model on the graphics, the NPU and the processor, and
+  Ollama when it runs (docs/REMIX.md, `scripts/benchmark-ai.js`). Run it yourself; SONARA never does.
+
+Tests: `test/openvino-llm.test.js` (device support and the Auto preference, the device choice, the allowlist and
+manifest checks, the worker protocol, the setup job with measuring, no fallback when the device is gone, routes) and
+`test/web-openvino-ai-setup.test.js` (view states in English and Hungarian, the driver hint, the box following a job).
 
 ---
 

@@ -20,6 +20,10 @@ const METER_INTERVAL_MS = 100;
 const SYNC_INTERVAL_MS = 50;
 const LOAD_TIMEOUT_MS = 20000;
 const LIMITER_RATIO = 20;
+// A send whose level has been set to 0 is cut off from its source after this long (≫ SMOOTH, so the level has
+// decayed far below audibility first): the effect behind it then only receives silence and the browser can stop
+// processing it (reverb convolution, oversampled saturation) instead of running it on a muted signal.
+const SEND_IDLE_MS = 500;
 // Web Audio reads Q in dB for lowpass/highpass (alpha = sin(w0) / (2·10^(Q/20))): -3.01 dB = linear 0.7071, i.e. a flat
 // Butterworth response. (0.707 *dB* would be linear 1.085, a +1.75 dB resonant bump at the cutoff.)
 const BUTTERWORTH_Q_DB = 20 * Math.log10(Math.SQRT1_2);
@@ -55,6 +59,57 @@ function chain(...nodes) {
 
 function smoothSet(ctx, param, value) {
   param.setTargetAtTime(value, ctx.currentTime, SMOOTH);
+}
+
+/**
+ * smoothSet for values recomputed on a timer (meter loop): only schedules when the target changed. Re-scheduling
+ * the same target continues the same exponential approach, so skipping it sounds identical and keeps the param's
+ * automation timeline from growing by one event per tick.
+ */
+function smoothSetter(ctx, param) {
+  let last;
+  return (value) => {
+    if (Object.is(value, last)) return;
+    last = value;
+    smoothSet(ctx, param, value);
+  };
+}
+
+/**
+ * Connection `from → to` that is only made while the send's level is above 0. `update(level)` with the level just
+ * scheduled on the send: > 0 connects at once (the level ramps up from ~0, so no click); 0 disconnects once
+ * SEND_IDLE_MS of *audio* time has passed (the ramp only advances while the context runs: a suspended context
+ * keeps the connection until the level has really decayed). Starts disconnected when `level` is 0.
+ */
+function sendGate(ctx, from, to, level) {
+  const idle = SEND_IDLE_MS / 1000;
+  let connected = false;
+  let timer = null;
+  let offAt = 0;
+  function check() {
+    timer = null;
+    if (!connected || ctx.state === 'closed') return;
+    const left = offAt + idle - ctx.currentTime;
+    if (left > 0) { timer = setTimeout(check, Math.max(50, left * 1000)); return; }
+    safeDisconnect(from, to);
+    connected = false;
+  }
+  function update(next) {
+    if (next > 0) {
+      clearTimeout(timer);
+      timer = null;
+      if (!connected) { from.connect(to); connected = true; }
+    } else if (connected && timer === null) {
+      offAt = ctx.currentTime;
+      timer = setTimeout(check, SEND_IDLE_MS);
+    }
+  }
+  update(level);
+  return {
+    update,
+    connected: () => connected,
+    dispose() { clearTimeout(timer); timer = null; },
+  };
 }
 
 function unplayable(message) {
@@ -606,8 +661,10 @@ function createBassEnhancer(ctx) {
   shaper.oversample = '4x';
   const harmonicsHp = biquad(ctx, 'highpass', 90); // keep the added harmonics, not more fundamental
   const harmonics = gainNode(ctx, 0);
-  chain(input, lp1, lp2, drive, shaper, harmonicsHp, harmonics, output);
-  return { input, output, sub, harmonics };
+  chain(lp1, lp2, drive, shaper, harmonicsHp, harmonics, output);
+  // The harmonic path (two filters and a 4x oversampled shaper) only gets the signal while it is audible.
+  const gate = sendGate(ctx, input, lp1, 0);
+  return { input, output, sub, harmonics, gate };
 }
 
 /** Stereo width as an L/R matrix (equivalent to M/S with side gain = width). */
@@ -646,16 +703,21 @@ function createFxSends(ctx, input) {
   ir.copyToChannel(right, 1);
   convolver.buffer = ir;
   const reverbLowCut = biquad(ctx, 'highpass', 200); // no muddy reverb on kick/bass
-  chain(input, reverbSend, reverbLowCut, convolver, output);
+  chain(reverbSend, reverbLowCut, convolver, output);
+  // The sends start at 0: they are connected to the bus only while their level is above 0 (sendGate), so a
+  // switched-off reverb does not keep convolving silence-times-zero. The tail already in the reverb/delay still
+  // plays out, because only the input side is cut.
+  const reverbGate = sendGate(ctx, input, reverbSend, 0);
 
   const delaySend = gainNode(ctx, 0);
   const delay = ctx.createDelay(2);
   delay.delayTime.value = 0.375;
   const feedback = gainNode(ctx, 0);
   const damp = biquad(ctx, 'lowpass', 5000);
-  chain(input, delaySend, delay, damp, feedback, delay);
+  chain(delaySend, delay, damp, feedback, delay);
   damp.connect(output);
-  return { output, reverbSend, delaySend, delay, feedback };
+  const delayGate = sendGate(ctx, input, delaySend, 0);
+  return { output, reverbSend, delaySend, delay, feedback, reverbGate, delayGate };
 }
 
 function createMeterTap(ctx, input) {
@@ -795,6 +857,7 @@ export function createAudioEngine({
     settings = clampSettings({ ...settings, bassBoost: { ...settings.bassBoost, ...boost } });
     const { harmonics, subDb } = bassEnhancerGains(settings.bassBoost);
     smoothSet(ctx, enhancer.harmonics.gain, harmonics);
+    enhancer.gate.update(harmonics);
     smoothSet(ctx, enhancer.sub.gain, subDb);
     updateHeadroom();
   }
@@ -810,11 +873,16 @@ export function createAudioEngine({
   }
 
   const FX_APPLY = {
-    reverb: ({ enabled, amount }) => smoothSet(ctx, sends.reverbSend.gain, reverbWet(amount, enabled)),
+    reverb: ({ enabled, amount }) => {
+      const wet = reverbWet(amount, enabled);
+      smoothSet(ctx, sends.reverbSend.gain, wet);
+      sends.reverbGate.update(wet);
+    },
     delay: ({ enabled, amount }) => {
       const p = delayParams(amount, enabled);
       smoothSet(ctx, sends.delaySend.gain, p.wet);
       smoothSet(ctx, sends.feedback.gain, p.feedback);
+      sends.delayGate.update(p.wet);
     },
     width: ({ enabled, amount }) => width.set(widthFromAmount(amount, enabled)),
     compressor: applyCompressor,
@@ -868,6 +936,9 @@ export function createAudioEngine({
     return typeof r === 'number' ? r : (r?.value ?? 0);
   }
 
+  const setSafetyTrim = smoothSetter(ctx, safetyTrim.gain);
+  const setLoudnessGain = smoothSetter(ctx, loudness.gain);
+
   function meterTick() {
     const dt = METER_INTERVAL_MS / 1000;
     if (ctx.state !== 'running') return;
@@ -876,7 +947,7 @@ export function createAudioEngine({
     const rms = Math.max(...out.map((c) => c.rms));
     const clip = Math.max(...out.map((c) => c.clip));
     const safety = monitor.update({ peak, rms, clippedRatio: clip, dt });
-    smoothSet(ctx, safetyTrim.gain, dbToGain(safety.trimDb));
+    setSafetyTrim(dbToGain(safety.trimDb));
 
     const levelIn = Math.max(...readLevelIn(rmsDb));
     levelInDb = smoothDb(levelInDb, levelIn, dt, 3);
@@ -884,7 +955,7 @@ export function createAudioEngine({
     loudnessDb = enabled
       ? loudnessGainStep(loudnessDb, levelInDb, { dt, ...loudnessRange(amount) })
       : towardZero(loudnessDb, dt);
-    smoothSet(ctx, loudness.gain, dbToGain(loudnessDb));
+    setLoudnessGain(dbToGain(loudnessDb));
 
     meterState = {
       peakDb: peak, rmsDb: rms, clipping: safety.clipping,
@@ -909,7 +980,10 @@ export function createAudioEngine({
     const timer = setInterval(() => {
       if (!out.isPlaying() || !inc.isPlaying()) return;
       const err = beatPhaseError(out.position(), outBeat, inc.position(), inBeat);
-      inc.setRate(phaseCorrectionRate(baseRate, err));
+      const next = phaseCorrectionRate(baseRate, err);
+      // Locked (inside the dead-band) the rate does not change: skip the call (on a stream deck every setRate is a
+      // message to the performer tab, 20 per second otherwise).
+      if (inc.rate() !== next) inc.setRate(next);
     }, SYNC_INTERVAL_MS);
 
     let stopped = false;
@@ -1038,6 +1112,7 @@ export function createAudioEngine({
     dispose() {
       if (activeEngine === api) activeEngine = null;
       clearInterval(meterTimer);
+      for (const g of [enhancer.gate, sends.reverbGate, sends.delayGate]) g.dispose();
       for (const d of Object.values(decks)) {
         d._failRecordings(codedError('DISPOSED', 'audio engine disposed'));
         d.detachStream();

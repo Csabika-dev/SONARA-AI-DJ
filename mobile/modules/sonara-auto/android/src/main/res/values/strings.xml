@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="sonara_auto_moods">Moods</string>
+  <string name="sonara_auto_now_playing">Now playing</string>
+  <string name="sonara_auto_nothing_playing">Nothing is playing</string>
+  <string name="sonara_auto_open_app">Open SONARA on your phone</string>
+</resources>

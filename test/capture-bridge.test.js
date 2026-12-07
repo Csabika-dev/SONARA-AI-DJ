@@ -308,10 +308,19 @@ test('dispose: removes the listener and rejects pending requests', async () => {
   const bridge = createCaptureBridge({ window: win });
   assert.equal(win.listenerCount, before + 1);
   const p = bridge.status();
-  await tick(20);
+  await waitFor(() => bridge.available, 2000, 'available'); // the request is in flight (not timing-dependent)
+  await tick(5);
   bridge.dispose();
   await assert.rejects(p, (e) => e.code === 'DISPOSED');
   assert.equal(win.listenerCount, before);
+});
+
+test('dispose during the handshake: the pending request is rejected as DISPOSED, never posted', async () => {
+  const win = fakeWindow();
+  const bridge = createCaptureBridge({ window: win, timeouts: { handshake: 40 } });
+  const p = bridge.status();
+  bridge.dispose();
+  await assert.rejects(p, (e) => e.code === 'DISPOSED');
 });
 
 test('load: the page waits longer than the extension does for a load (timeoutMs + 125 s at the service worker)', async () => {

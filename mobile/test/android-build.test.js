@@ -207,6 +207,20 @@ describe('app.json for the APK', () => {
     assert.ok(mobilePkg.dependencies['expo-build-properties'], 'expo-build-properties is a dependency');
   });
 
+  test('packs only the llama.rn CPU variants a phone can pick, plus the generic fallback', () => {
+    const plugin = app.plugins.find((p) => (Array.isArray(p) ? p[0] : p) === 'expo-build-properties');
+    const excluded = plugin[1].android.packagingOptions.exclude;
+    for (const v of ['v8', 'v8_2', 'v8_2_i8mm']) {
+      assert.ok(excluded.includes(`**/librnllama_${v}.so`), v);
+      assert.ok(excluded.includes(`**/librnllama_jni_${v}.so`), v);
+    }
+    // RNLlama.java ends with System.loadLibrary("rnllama_jni") and ("rnllama"): the generic build must stay, and so
+    // must the variants modern phones load (dotprod, dotprod+i8mm, the Hexagon/OpenCL one).
+    for (const keep of ['', '_v8_2_dotprod', '_v8_2_dotprod_i8mm', '_v8_2_dotprod_i8mm_hexagon_opencl']) {
+      assert.ok(!excluded.some((e) => e === `**/librnllama${keep}.so` || e === `**/librnllama_jni${keep}.so`), keep || 'generic');
+    }
+  });
+
   test('uses the black-and-purple icons that exist in assets/', () => {
     assert.equal(app.backgroundColor, '#000000');
     assert.equal(app.android.adaptiveIcon.backgroundColor, '#000000');

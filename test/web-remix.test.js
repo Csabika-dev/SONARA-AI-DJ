@@ -11,7 +11,7 @@ import {
   anyActive, buildRemixRequest, buildVocalRemixRequest, filterSources, formatSize, gainLabel, jobStatusText, jobView,
   percentLabel, remixLabel, remixSources, runtimeView, serverError, styleChoices, tempoHint, JOB_ERRORS, MIX_BLOCKS, REMIX_MODES,
   SETUP_ERRORS, SETUP_STAGES, STYLE_IDS, AUTO_LEVELS, MASHUP_REASONS, ARRANGEMENT_SECTIONS, arrangementBlocks, assetDetails,
-  autoLevelOf, autoRows, buildMashupRequest, engineDeviceLine, mashupView, originalOf, reasonText, semitoneLabel, tempoChangeLabel,
+  autoLevelOf, autoRows, buildMashupRequest, engineDeviceLine, engineDeviceName, mashupView, originalOf, reasonText, semitoneLabel, tempoChangeLabel,
   jobStages, sourceFacts,
 } from '../web/remixStudio.js';
 import { MASHUP_ERRORS, MASHUP_REFUSALS } from '../src/remix/mashupPlan.js';
@@ -87,7 +87,7 @@ describe('remixStudio helpers', () => {
     assert.match(gpu.result, /graphics card, about 42× real time/);
     const cpu = runtimeView({ installed: true, device: 'cpu', setup: { state: 'done' } });
     assert.equal(cpu.cpu, true);
-    assert.match(cpu.result, /processor/);
+    assert.match(cpu.result, /Processor/);
   });
 
   test('jobStages: the job’s own plan and stage, never estimated; sourceFacts: tempo and beat grid of the chosen track', () => {
@@ -239,7 +239,21 @@ describe('remixStudio helpers', () => {
     assert.deepEqual(blocks, [{ section: 'intro', left: 0, width: 25 }, { section: 'drop', left: 25, width: 75 }]);
     assert.deepEqual(arrangementBlocks(null), []);
     assert.equal(engineDeviceLine({ installed: true, device: 'cuda', gpu: 'NVIDIA GeForce RTX 5070 Ti', speed: 42.4 }), 'Runs on: NVIDIA GeForce RTX 5070 Ti · about 42× real time');
-    assert.equal(engineDeviceLine({ installed: true, device: 'cpu', speed: null }), 'Runs on: processor');
+    assert.equal(engineDeviceLine({ installed: true, device: 'cpu', speed: null }), 'Runs on: Processor');
+    // Without a working NVIDIA card: the device the setup measured fastest, and what it measured.
+    const accel = { igpu: { ok: true, present: true, name: 'Intel Arc 140T GPU (16GB)', speed: 14.9 }, npu: { ok: true, present: true, name: 'Intel AI Boost', speed: 3.44, slower: false } };
+    assert.equal(engineDeviceLine({ installed: true, device: 'igpu', gpu: 'Intel Arc 140T GPU (16GB)', speed: 14.9, cpuSpeed: 2.64, accel }),
+      'Runs on: Intel Arc graphics · about 15× real time · measured: Intel Arc graphics 15×, NPU 3.4×, Processor 2.6×');
+    assert.equal(engineDeviceLine({ installed: true, device: 'npu', speed: 3.4, cpuSpeed: 2.6, accel: { igpu: { ok: false, present: true, name: 'Intel Iris Xe Graphics' }, npu: accel.npu } }),
+      'Runs on: NPU · about 3.4× real time · measured: Intel Iris graphics did not work, NPU 3.4×, Processor 2.6×');
+    assert.equal(engineDeviceName({ device: 'mps' }), 'Apple graphics');
+    assert.equal(engineDeviceName({ device: 'cuda' }), 'NVIDIA graphics card');
+    setLanguage('hu', { doc: null });
+    try {
+      assert.equal(engineDeviceName({ device: 'igpu', gpu: 'Intel Arc 140T GPU' }), 'Intel Arc grafika');
+      assert.equal(engineDeviceName({ device: 'cpu' }), 'Processzor');
+      assert.equal(engineDeviceName({ device: 'npu' }), 'NPU');
+    } finally { setLanguage('en', { doc: null }); }
     assert.equal(engineDeviceLine({ installed: false }), '');
     assert.equal(originalOf({ sources: [{ trackId: LOCAL2, role: 'instrumental' }, { trackId: LOCAL, role: 'vocals' }] }), LOCAL);
     assert.equal(originalOf({}), null);
@@ -353,7 +367,7 @@ describe('Remix Studio view (fake DOM, fake services)', () => {
       const text = view.el.textContent;
       assert.match(text, /Remix Studio/);
       // Ready: one device line (no second "ready … × real time" line) and a Ready badge.
-      assert.match(text, /Runs on: graphics card · about 30× real time/);
+      assert.match(text, /Runs on: NVIDIA graphics card · about 30× real time/);
       assert.doesNotMatch(text, /Remix engine ready/);
       assert.match(text, /personal use only/);
       const sourceSelect = find(view.el, (n) => n.getAttribute?.('id') === 'remix-source');

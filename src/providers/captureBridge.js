@@ -216,6 +216,8 @@ export function createCaptureBridge({
     if (disposed) throw new CaptureError('DISPOSED', 'capture bridge disposed');
     if (!available) {
       const found = gone ? null : await detect();
+      // Disposed while the handshake ran: say so (not "not found"), and never post into a dead bridge.
+      if (disposed) throw new CaptureError('DISPOSED', 'capture bridge disposed');
       if (!found) {
         throw new CaptureError(
           'EXTENSION_NOT_FOUND',

@@ -23,19 +23,50 @@ export const UV_ASSETS = Object.freeze({
   'win32-arm64': Object.freeze({ file: 'uv-aarch64-pc-windows-msvc.zip', sha256: 'c01879cbb34ff21add63abe9a3ff44ce164eebf630b559b9a0fc3776604a86b9' }),
   'win32-ia32': Object.freeze({ file: 'uv-i686-pc-windows-msvc.zip', sha256: 'f8be9a4d1ed5bd928eada85dbffe75a8b4acbc080716a8f0e1f492d9e0607c39' }),
   'linux-x64': Object.freeze({ file: 'uv-x86_64-unknown-linux-gnu.tar.gz', sha256: 'f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9' }),
+  'linux-arm64': Object.freeze({ file: 'uv-aarch64-unknown-linux-gnu.tar.gz', sha256: '0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e' }),
   'darwin-x64': Object.freeze({ file: 'uv-x86_64-apple-darwin.tar.gz', sha256: '3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5' }),
   'darwin-arm64': Object.freeze({ file: 'uv-aarch64-apple-darwin.tar.gz', sha256: '9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5' }),
 });
 export const uvUrl = (file) => `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${file}`;
 export const UV_MANUAL_URL = 'https://docs.astral.sh/uv/getting-started/installation/';
 export const PYTHON_VERSION = '3.12';
-/** PyTorch wheel indexes. cu128 (torch 2.7+) is the first build with Blackwell (sm_120) kernels. */
+/**
+ * PyTorch wheel indexes. cu128 (torch 2.7+) is the first build with Blackwell (sm_120) kernels; cu130 has the Linux
+ * ARM64 (aarch64) CUDA builds for NVIDIA DGX Spark (GB10, sm_121). The cpu index has Windows ARM64 builds too.
+ */
 export const TORCH_INDEX = Object.freeze({
+  cu130: 'https://download.pytorch.org/whl/cu130',
   cu128: 'https://download.pytorch.org/whl/cu128',
   cu126: 'https://download.pytorch.org/whl/cu126',
   cpu: 'https://download.pytorch.org/whl/cpu',
 });
+/**
+ * NVIDIA's own PyTorch builds for Windows on ARM64 (RTX Spark laptops): download.pytorch.org has no CUDA build for
+ * win_arm64. That index serves only a few projects, so it is an extra index next to PyPI (the dependencies).
+ */
+export const NVIDIA_WOA_INDEX = 'https://pypi.nvidia.com/nvtorch_oot/';
+export const NVIDIA_WOA_TORCH = 'torch==2.14.0+cu134';
 export const PACKAGES = Object.freeze(['demucs>=4.1,<5', 'soundfile>=0.12', 'pedalboard>=0.9', 'numpy']);
+/**
+ * Demucs' own dependencies without `sphn`, which has no ARM64 build for Windows or Linux (only demucs/api.py imports
+ * it; the worker never does, and reads audio with soundfile). Used with `--no-deps demucs` on ARM64.
+ */
+export const DEMUCS_DEPS = Object.freeze(['einops', 'huggingface-hub', 'julius>=0.2.3', 'lameenc>=1.2', 'pyyaml', 'safetensors', 'tqdm']);
+/** The ready-made Node.js for this machine, when an x64 one runs emulated on Windows on ARM. */
+export const NODE_DOWNLOAD_URL = 'https://nodejs.org/en/download';
+/**
+ * OpenVINO, installed only when the self-test found no working NVIDIA card: it runs the separation on the laptop's
+ * own graphics (Intel Arc / Iris) or its NPU, and the free AI planner (server/openvino-llm.js) on the same devices.
+ */
+export const OPENVINO_PACKAGES = Object.freeze(['openvino>=2026.5,<2027', 'openvino-genai>=2026.5,<2027', 'openvino-tokenizers>=2026.5,<2027']);
+/** Where OpenVINO is tried (the pip wheels exist for these; macOS uses Apple's GPU through PyTorch instead). */
+export const OPENVINO_PLATFORMS = Object.freeze(['win32-x64', 'linux-x64']);
+/** The OpenVINO devices, in the order they are preferred when each one is faster than the processor. */
+export const ACCEL_DEVICES = Object.freeze(['igpu', 'npu']);
+/** Seconds of synthetic music the self-test separates on every device. */
+export const SELFTEST_SECONDS = 10;
+/** The longest one device's self-test may take in the setup (model compile included): a hang counts as a failure. */
+export const ACCEL_TIMEOUT_MS = 5 * 60_000;
 /** Rough download sizes for the notice next to the button (torch CUDA wheels are big). */
 export const DOWNLOAD_BYTES = Object.freeze({ cuda: 3_800_000_000, cpu: 900_000_000, model: 84_000_000 });
 export const MODEL_NOTICE = Object.freeze({
@@ -50,10 +81,10 @@ export const PROTOCOL = 1;
 
 /** How much of the bar each stage fills (relative; only the stages this run needs count). */
 export const STAGE_WEIGHTS = Object.freeze({
-  check: 1, gpu: 1, 'download-uv': 3, python: 6, venv: 1, torch: 62, packages: 14, model: 6, selftest: 6,
+  check: 1, gpu: 1, 'download-uv': 3, python: 6, venv: 1, torch: 62, packages: 14, model: 6, selftest: 6, openvino: 8, accel: 6,
 });
 /** Typical seconds per stage, for a bar that keeps moving while a step reports nothing. */
-const EXPECTED_S = Object.freeze({ python: 40, venv: 5, torch: 420, packages: 90, model: 30, selftest: 30 });
+const EXPECTED_S = Object.freeze({ python: 40, venv: 5, torch: 420, packages: 90, model: 30, selftest: 30, openvino: 120 });
 const STEP_TIMEOUT_MS = Object.freeze({ python: 15 * 60_000, venv: 5 * 60_000, torch: 120 * 60_000, packages: 60 * 60_000, probe: 2 * 60_000 });
 const UV_MAX_BYTES = 200 * 1024 * 1024;
 const MAX_LINE = 1024 * 1024;
@@ -66,6 +97,28 @@ export function scrubPaths(text) {
     .replace(/[A-Za-z]:[\\/][^\s'",;)]*/g, '<path>')
     .replace(/\\\\[^\s'",;)]+/g, '<path>')
     .replace(/(?:^|(?<=[\s'"(=]))\/(?:home|Users|tmp|var|mnt|opt|root|private)\/[^\s'",;)]*/g, '<path>');
+}
+
+/** Where SONARA keeps models: <LOCALAPPDATA>/Sonara/models on Windows, <dataDir>/models elsewhere. */
+export function defaultModelsDir({ dataDir, platform = process.platform, env = process.env, homedir = os.homedir() } = {}) {
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || (homedir ? path.win32.join(homedir, 'AppData', 'Local') : null);
+    if (local) return path.win32.join(local, 'Sonara', 'models');
+  }
+  return path.join(dataDir, 'models');
+}
+
+/**
+ * The separation device after the setup measured them (pure, for tests). Graphics first: the laptop's graphics
+ * whenever they passed the quality check; else the NPU, only when it passed and was faster than the processor; else
+ * the processor. `accel`: { igpu?: { ok, speed }, npu?: { ok, speed } } → 'igpu' | 'npu' | 'cpu'
+ */
+export function chooseSeparationDevice(cpuSpeed, accel) {
+  const base = Number.isFinite(cpuSpeed) ? cpuSpeed : 0;
+  const works = (a) => a?.ok === true && Number.isFinite(a.speed) && a.speed > 0;
+  if (works(accel?.igpu)) return 'igpu';
+  if (works(accel?.npu) && accel.npu.speed > base) return 'npu';
+  return 'cpu';
 }
 
 /** Default runtime folder (see the header). */
@@ -101,10 +154,17 @@ export function parseNvidiaSmi(text) {
  * Which PyTorch build to install. NVIDIA GPU: cu128 (Blackwell sm_120 and everything from Volta on; also when the
  * compute capability is unknown), cu126 for older Maxwell/Pascal cards the cu128 builds dropped. Otherwise CPU
  * (macOS: the default PyPI wheels, which include Apple's GPU backend).
- * → { variant: 'cu128'|'cu126'|'cpu'|'default', index: url|null, gpu }
+ * ARM64: Windows (RTX Spark) gets NVIDIA's build from its own index (`extraIndex`, next to PyPI), Linux (DGX Spark)
+ * the cu130 aarch64 build; without an NVIDIA card both get the CPU build.
+ * → { variant: 'cu134-woa'|'cu130'|'cu128'|'cu126'|'cpu'|'default', index: url|null, extraIndex?: url, gpu }
  */
-export function torchVariant(gpu, platform = process.platform) {
+export function torchVariant(gpu, platform = process.platform, arch = 'x64') {
   if (platform === 'darwin') return { variant: 'default', index: null, gpu: null };
+  if (arch === 'arm64') {
+    if (!gpu) return { variant: 'cpu', index: TORCH_INDEX.cpu, gpu: null };
+    if (platform === 'win32') return { variant: 'cu134-woa', index: null, extraIndex: NVIDIA_WOA_INDEX, gpu };
+    return { variant: 'cu130', index: TORCH_INDEX.cu130, gpu };
+  }
   if (gpu) {
     if (gpu.computeCap !== null && gpu.computeCap < 5) return { variant: 'cpu', index: TORCH_INDEX.cpu, gpu };
     if (gpu.computeCap !== null && gpu.computeCap < 7) return { variant: 'cu126', index: TORCH_INDEX.cu126, gpu };
@@ -113,7 +173,39 @@ export function torchVariant(gpu, platform = process.platform) {
   return { variant: 'cpu', index: TORCH_INDEX.cpu, gpu: null };
 }
 
-export const torchPackages = (variant) => (variant === 'cu128' || variant === 'cu126' ? ['torch>=2.7'] : ['torch']);
+export function torchPackages(variant) {
+  if (variant === 'cu134-woa') return [NVIDIA_WOA_TORCH];
+  if (variant === 'cu130') return ['torch>=2.10'];
+  return variant === 'cu128' || variant === 'cu126' ? ['torch>=2.7'] : ['torch'];
+}
+
+/** `uv pip install` argument lists for the packages step (after `--python <venv>`). */
+export function packageInstalls(platform, arch) {
+  if (arch !== 'arm64') return [[...PACKAGES]];
+  // pedalboard has Linux ARM64 wheels but none for Windows on ARM (and no source package): studio effects are reduced there.
+  const rest = ['soundfile>=0.12', 'numpy', ...DEMUCS_DEPS, ...(platform === 'win32' ? [] : ['pedalboard>=0.9'])];
+  return [['--no-deps', 'demucs>=4.1,<5'], rest];
+}
+
+/** The import line that tells whether the packages step is done. */
+export const packagesProbe = (platform, arch) => (platform === 'win32' && arch === 'arm64'
+  ? 'import demucs, soundfile, numpy; print("ok")'
+  : 'import demucs, soundfile, pedalboard, numpy; print("ok")');
+
+/** Whether studio effects (pedalboard) are missing on this machine: Windows on ARM64 has no build. */
+export const effectsReduced = (platform, arch) => platform === 'win32' && arch === 'arm64';
+
+/** The `uv python install` request: Windows on ARM asks for the ARM64 interpreter by name (never an emulated x64 one). */
+export const pythonRequest = (platform, arch) => (platform === 'win32' && arch === 'arm64'
+  ? `cpython-${PYTHON_VERSION}-windows-aarch64-none` : PYTHON_VERSION);
+
+/** Variables that would send uv to another index or interpreter than the ones the setup names. */
+const UV_OVERRIDES = /^(UV_INDEX|UV_INDEX_URL|UV_EXTRA_INDEX_URL|UV_DEFAULT_INDEX|UV_FIND_LINKS|UV_PYTHON|UV_INDEX_STRATEGY|PIP_.*)$/i;
+
+/** `env` without the variables that could point uv at another package index or Python (every uv run uses this). */
+export function cleanUvEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !UV_OVERRIDES.test(k)));
+}
 
 /** SHA-256 of a file (hex). */
 export function sha256File(file) {
@@ -163,7 +255,7 @@ export function runCommand(spawnImpl, bin, args, { env, signal, timeoutMs = STEP
 export function idleRuntimeSetup() {
   return {
     state: 'idle', stage: null, plan: [], percent: 0, completed: 0, total: 0, cancellable: false,
-    variant: null, gpu: null, error: null, manual: null, test: null, startedAt: null, finishedAt: null,
+    variant: null, gpu: null, fallback: null, error: null, manual: null, test: null, startedAt: null, finishedAt: null,
   };
 }
 
@@ -346,6 +438,11 @@ export function createRemixRuntime({
   uvAssets = UV_ASSETS, // tests use their own archive + checksum
   stallMs,
   cpuThreads = () => null, // () => processor threads the worker may use (server/hardware.js), or null: PyTorch's default
+  modelsDir = null, // SONARA's models folder (defaultModelsDir): the OpenVINO separation model is cached in it
+  // async () => server/hardware.js profile | null: the machine's own architecture (an x64 Node.js under emulation on
+  // Windows on ARM is told to use the ARM64 one) and its graphics cards when nvidia-smi is missing.
+  hardwareProfile = null,
+  accelTimeoutMs = ACCEL_TIMEOUT_MS, // per device in the setup's OpenVINO self-tests
 } = {}) {
   const root = runtimeDir || defaultRuntimeDir({ dataDir, platform, env });
   const p = platform === 'win32' ? path.win32 : path;
@@ -359,16 +456,17 @@ export function createRemixRuntime({
     download: p.join(root, 'download'),
   };
   const markerFile = p.join(root, 'runtime.json');
+  const ovDir = p.join(modelsDir || defaultModelsDir({ dataDir: dataDir || root, platform, env }), 'openvino-demucs');
   const venvPython = platform === 'win32' ? p.join(dirs.venv, 'Scripts', 'python.exe') : p.join(dirs.venv, 'bin', 'python');
   const uvExe = platform === 'win32' ? 'uv.exe' : 'uv';
 
-  let marker = null; // runtime.json: { ok, variant, device, gpu, torch, cuda, speed, model, installedAt }
+  let marker = null; // runtime.json: { ok, variant, device, gpu, torch, cuda, speed, model, accel, openvino, installedAt }
   let markerLoaded = false;
   let gpuCache; // undefined = not probed
   let worker = null;
 
   const uvEnv = () => ({
-    ...env,
+    ...cleanUvEnv(env),
     UV_PYTHON_INSTALL_DIR: dirs.python,
     UV_CACHE_DIR: dirs.cache,
     UV_PYTHON_PREFERENCE: 'only-managed',
@@ -389,6 +487,8 @@ export function createRemixRuntime({
     TORCH_HOME: dirs.models,
     HF_HOME: p.join(dirs.models, 'hf'),
     HF_HUB_DISABLE_TELEMETRY: '1',
+    OPENVINO_TELEMETRY_OPTOUT: '1',
+    SONARA_OV_DIR: ovDir,
     PYTHONIOENCODING: 'utf-8',
     PYTHONNOUSERSITE: '1',
     PYTHONDONTWRITEBYTECODE: '1',
@@ -432,6 +532,22 @@ export function createRemixRuntime({
     const r = await runCommand(spawnImpl, 'nvidia-smi', ['--query-gpu=name,compute_cap,memory.total,driver_version', '--format=csv,noheader,nounits'], { env, timeoutMs: 8000 });
     gpuCache = r.code === 0 ? parseNvidiaSmi(r.stdout) : null;
     return gpuCache;
+  }
+
+  async function machine() {
+    if (typeof hardwareProfile !== 'function') return null;
+    try { return (await hardwareProfile()) || null; } catch { return null; }
+  }
+
+  /**
+   * nvidia-smi, else (Windows on ARM, where it may be missing) an NVIDIA card the system lists: PyTorch's self-test
+   * decides whether CUDA really works, and a failed CUDA install falls back to the processor build.
+   */
+  async function findGpu(hw, { refresh }) {
+    const gpu = await detectGpu({ refresh });
+    if (gpu || !(platform === 'win32' && arch === 'arm64')) return gpu;
+    const card = (hw?.gpus || []).find((g) => g?.vendor === 'nvidia');
+    return card ? { name: clip(card.name, 80), computeCap: null, memoryMb: null, driver: null } : null;
   }
 
   async function uvPath() {
@@ -531,7 +647,9 @@ export function createRemixRuntime({
     try { names = await readdir(dirs.python); } catch { return null; }
     const minor = String(PYTHON_VERSION).replace(/\./g, '\\.');
     const re = new RegExp(`^cpython-${minor}\\.(\\d+)-`);
-    const found = names.map((n) => ({ n, m: re.exec(n) })).filter((x) => x.m)
+    // Windows on ARM: only the ARM64 interpreter (an x64 one would run emulated, without the graphics).
+    const own = (n) => !(platform === 'win32' && arch === 'arm64') || /-aarch64-/.test(n);
+    const found = names.map((n) => ({ n, m: re.exec(n) })).filter((x) => x.m && own(x.n))
       .sort((a, b) => Number(b.m[1]) - Number(a.m[1]));
     for (const { n } of found) {
       const exe = platform === 'win32' ? p.join(dirs.python, n, 'python.exe') : p.join(dirs.python, n, 'bin', 'python3');
@@ -620,16 +738,26 @@ export function createRemixRuntime({
     enter(ctrl, 'check');
     await mkdir(root, { recursive: true });
     if (ctrl.signal.aborted) return;
+    const hw = await machine();
+    if (ctrl.signal.aborted) return;
+    // An x64 Node.js on Windows on ARM runs emulated: everything it installs would be x64 too, without the graphics.
+    if (hw?.emulated === true || (hw?.osArch === 'arm64' && arch !== 'arm64')) {
+      finishJob(ctrl, { state: 'manual', manual: { reason: 'native-node', url: NODE_DOWNLOAD_URL } });
+      return;
+    }
     enter(ctrl, 'gpu');
-    const gpu = await detectGpu({ refresh: true });
-    const tv = torchVariant(gpu, platform);
+    const gpu = await findGpu(hw, { refresh: true });
+    const tv = torchVariant(gpu, platform, arch);
     update(ctrl, { variant: tv.variant, gpu: gpu ? { name: gpu.name, computeCap: gpu.computeCap, memoryMb: gpu.memoryMb } : null });
     if (ctrl.signal.aborted) return;
+    // NVIDIA's Windows-on-ARM build did not install last time: the processor build is kept instead of retrying the
+    // big download on every press (a new setup after the marker is gone tries again).
+    const keptCpu = tv.variant === 'cu134-woa' && (await loadMarker())?.torchFallback === 'cpu';
     const haveVenv = await isFile(venvPython);
     const torchLine = haveVenv ? await probePython('import torch,sys; sys.stdout.write(torch.__version__ + " " + str(torch.version.cuda))') : null;
     // A CPU torch on a machine that now has a usable NVIDIA GPU (or the other way round) is replaced.
-    const torchOk = torchLine && (tv.variant.startsWith('cu') ? !/ None$/.test(torchLine) : true);
-    const pkgsOk = torchOk ? Boolean(await probePython('import demucs, soundfile, pedalboard, numpy; print("ok")')) : false;
+    const torchOk = torchLine && (tv.variant.startsWith('cu') && !keptCpu ? !/ None$/.test(torchLine) : true);
+    const pkgsOk = torchOk ? Boolean(await probePython(packagesProbe(platform, arch))) : false;
     if (ctrl.signal.aborted) return;
     let uv = haveVenv && torchOk && pkgsOk ? null : await uvPath();
     plan = ['check', 'gpu'];
@@ -651,7 +779,7 @@ export function createRemixRuntime({
       // cannot be followed (security software, policies), and uv then fails although Python is installed. So when
       // the install step fails, a working interpreter in the exact-version folder is used directly, and the venv is
       // always created from the interpreter's full path instead of the version name.
-      const installed = await step(ctrl, 'python', uv, ['python', 'install', PYTHON_VERSION], {
+      const installed = await step(ctrl, 'python', uv, ['python', 'install', pythonRequest(platform, arch)], {
         timeoutMs: STEP_TIMEOUT_MS.python, failMessage: 'Could not install Python', quiet: true,
       });
       if (ctrl.signal.aborted || jobCtrl !== ctrl) return;
@@ -664,13 +792,28 @@ export function createRemixRuntime({
       if (!installed) log('info', 'Remix engine: uv reported an error, but the installed Python works; continuing');
       if (!(await step(ctrl, 'venv', uv, ['venv', '--python', interpreter, '--allow-existing', dirs.venv], { timeoutMs: STEP_TIMEOUT_MS.venv, failMessage: 'Could not create the Python environment' }))) return;
     }
+    let torchFallback = keptCpu ? 'cpu' : null;
     if (!torchOk) {
-      const args = ['pip', 'install', '--python', venvPython, ...(tv.index ? ['--index-url', tv.index] : []), '--reinstall-package', 'torch', ...torchPackages(tv.variant)];
+      const torchArgs = (v) => ['pip', 'install', '--python', venvPython, ...(v.index ? ['--index-url', v.index] : []),
+        ...(v.extraIndex ? ['--extra-index-url', v.extraIndex] : []), '--reinstall-package', 'torch', ...torchPackages(v.variant)];
       log('info', `Remix engine: installing PyTorch (${tv.variant})`);
-      if (!(await step(ctrl, 'torch', uv, args, { timeoutMs: STEP_TIMEOUT_MS.torch, failMessage: 'Could not install PyTorch' }))) return;
+      const woa = tv.variant === 'cu134-woa';
+      const ok = await step(ctrl, 'torch', uv, torchArgs(tv), { timeoutMs: STEP_TIMEOUT_MS.torch, failMessage: 'Could not install PyTorch', quiet: woa });
+      if (ctrl.signal.aborted || jobCtrl !== ctrl) return;
+      if (!ok && !woa) return;
+      if (!ok) {
+        // Chosen here, at setup, and recorded: a job never switches device on its own.
+        log('warn', 'Remix engine: NVIDIA\'s PyTorch for Windows on ARM did not install; installing the processor build');
+        torchFallback = 'cpu';
+        update(ctrl, { fallback: 'cpu' });
+        const cpu = torchVariant(null, platform, arch);
+        if (!(await step(ctrl, 'torch', uv, torchArgs(cpu), { timeoutMs: STEP_TIMEOUT_MS.torch, failMessage: 'Could not install PyTorch' }))) return;
+      }
     }
     if (!pkgsOk) {
-      if (!(await step(ctrl, 'packages', uv, ['pip', 'install', '--python', venvPython, ...PACKAGES], { timeoutMs: STEP_TIMEOUT_MS.packages, failMessage: 'Could not install Demucs' }))) return;
+      for (const pkgs of packageInstalls(platform, arch)) {
+        if (!(await step(ctrl, 'packages', uv, ['pip', 'install', '--python', venvPython, ...pkgs], { timeoutMs: STEP_TIMEOUT_MS.packages, failMessage: 'Could not install Demucs' }))) return;
+      }
     }
     // Model download (first use) and the self-test both run in the worker; the self-test measures the speed.
     enter(ctrl, 'model');
@@ -679,7 +822,7 @@ export function createRemixRuntime({
     let result;
     try {
       await client.request('ping', {}, { signal: ctrl.signal });
-      result = await client.request('selftest', { model: 'htdemucs', seconds: 5 }, {
+      result = await client.request('selftest', { model: 'htdemucs', seconds: SELFTEST_SECONDS }, {
         signal: ctrl.signal,
         onProgress: ({ stage, frac }) => {
           // The percent comes from the stage that sent the message, before moving on: "model 1.0" fills the model
@@ -695,14 +838,91 @@ export function createRemixRuntime({
       return stepError(ctrl, err?.code === 'model' ? 'model' : 'selftest', err?.message || 'The self-test failed');
     }
     if (jobCtrl !== ctrl) return;
-    const test = {
+    let test = {
       ok: true, device: ['cuda', 'mps'].includes(result?.device) ? result.device : 'cpu', gpu: clip(result?.gpu || '', 80) || null,
       torch: clip(result?.torch || '', 30), cuda: result?.cuda ? clip(result.cuda, 10) : null,
       speed: Number.isFinite(result?.speed) ? result.speed : null, model: 'htdemucs', modelSource: clip(result?.modelSource || '', 60),
       cudaError: result?.cudaError ? clip(scrubPaths(result.cudaError), 160) : null,
     };
-    await saveMarker({ ok: true, variant: tv.variant, ...test, installedAt: new Date().toISOString(), uv: UV_VERSION });
+    // No working NVIDIA card (none, switched off, or no kernels for it): measure the laptop's own graphics and NPU.
+    if (test.device === 'cpu' && OPENVINO_PLATFORMS.includes(`${platform}-${arch}`)) {
+      const measured = await measureAccelerators(ctrl, client, test.speed);
+      if (!measured) return; // cancelled
+      const device = chooseSeparationDevice(test.speed, measured.accel);
+      test = {
+        ...test, device, accel: measured.accel, openvino: measured.openvino, cpuSpeed: test.speed,
+        ...(device !== 'cpu' ? { speed: measured.accel[device].speed, gpu: measured.accel[device].name } : {}),
+      };
+      log('info', `Remix engine: processor ${test.cpuSpeed ?? '?'}× real time; ${ACCEL_DEVICES.map((k) => `${k} ${measured.accel[k]?.ok ? `${measured.accel[k].speed}×` : measured.accel[k]?.error || 'not found'}`).join(', ')} → ${device}`);
+    }
+    if (effectsReduced(platform, arch)) test = { ...test, effects: 'reduced' };
+    await saveMarker({
+      ok: true, variant: tv.variant, ...test, ...(torchFallback ? { torchFallback } : {}), installedAt: new Date().toISOString(), uv: UV_VERSION,
+    });
     finishJob(ctrl, { state: 'done', stage: 'ready', percent: 100, test });
+  }
+
+  /**
+   * OpenVINO (installed when missing) and one self-test per OpenVINO device, compared with the processor's stems.
+   * A device that is missing, fails or returns wrong results is recorded with its reason and never chosen.
+   * → { accel: { igpu, npu }, openvino } | null (cancelled)
+   */
+  async function measureAccelerators(ctrl, client, cpuSpeed) {
+    const accel = {};
+    enter(ctrl, 'openvino');
+    const have = await probePython('import openvino, openvino_genai, openvino_tokenizers; print("ok")');
+    if (ctrl.signal.aborted || jobCtrl !== ctrl) return null;
+    if (!have) {
+      const uv = await uvPath();
+      const ok = uv && await step(ctrl, 'openvino', uv, ['pip', 'install', '--python', venvPython, ...OPENVINO_PACKAGES], {
+        timeoutMs: STEP_TIMEOUT_MS.packages, failMessage: 'Could not install OpenVINO', quiet: true,
+      });
+      if (ctrl.signal.aborted || jobCtrl !== ctrl) return null;
+      if (!ok) {
+        const error = uv ? clip(scrubPaths(lastStepFailure || 'Could not install OpenVINO'), 160) : 'uv was not found';
+        for (const kind of ACCEL_DEVICES) accel[kind] = { ok: false, error };
+        return { accel, openvino: null };
+      }
+    }
+    enter(ctrl, 'accel');
+    let devices = null;
+    try { devices = await client.request('devices', {}, { signal: ctrl.signal }); } catch (err) {
+      if (ctrl.signal.aborted || jobCtrl !== ctrl) return null;
+      devices = { openvinoError: err?.message || 'OpenVINO did not start' };
+    }
+    const openvino = typeof devices?.openvino === 'string' ? clip(devices.openvino, 20) : null;
+    const npuDriver = devices?.npu?.driver ? clip(devices.npu.driver, 30) : null;
+    for (const [i, kind] of ACCEL_DEVICES.entries()) {
+      const found = devices?.[kind];
+      if (!found) {
+        accel[kind] = { ok: false, present: false, error: devices?.openvinoError ? clip(scrubPaths(devices.openvinoError), 160) : 'not found' };
+        continue;
+      }
+      const name = clip(String(found.name || '').replace(/\((R|TM)\)/g, '').replace(/\s*\((?:i|d)GPU\)$/i, ''), 80) || null;
+      // Each device gets its own time limit: a hang (e.g. compiling for an NPU with an old driver) is recorded as a
+      // failure and the setup goes on; the aborted request stops the worker and the next one starts a fresh one.
+      const limit = AbortSignal.timeout(accelTimeoutMs);
+      try {
+        const r = await client.request('selftest', { model: 'htdemucs', seconds: SELFTEST_SECONDS, device: kind }, {
+          signal: AbortSignal.any([ctrl.signal, limit]),
+          onProgress: ({ frac }) => update(ctrl, { percent: Math.max(job.percent, progressOf('accel', (i + 0.9 * frac) / ACCEL_DEVICES.length)) }),
+        });
+        accel[kind] = {
+          ok: true, present: true, name, speed: Number.isFinite(r?.speed) ? r.speed : null,
+          minMixDb: Number.isFinite(r?.minMixDb) ? r.minMixDb : null, compileMs: Number.isFinite(r?.compileMs) ? r.compileMs : null,
+          ...(kind === 'npu' && npuDriver ? { driver: npuDriver } : {}),
+        };
+      } catch (err) {
+        if (ctrl.signal.aborted || jobCtrl !== ctrl) return null;
+        const error = limit.aborted ? 'timed out' : clip(scrubPaths(err?.message || 'the self-test failed'), 160);
+        accel[kind] = { ok: false, present: true, name, error, ...(kind === 'npu' && npuDriver ? { driver: npuDriver } : {}) };
+      }
+      update(ctrl, { percent: Math.max(job.percent, progressOf('accel', (i + 1) / ACCEL_DEVICES.length)) });
+    }
+    // Only the NPU has to beat the processor (the graphics are used whenever they work): mark it when it did not.
+    const n = accel.npu;
+    if (n?.ok && !(Number.isFinite(n.speed) && Number.isFinite(cpuSpeed) && n.speed > cpuSpeed)) n.slower = true;
+    return { accel, openvino };
   }
 
   function setup() {
@@ -756,8 +976,9 @@ export function createRemixRuntime({
   /** What the Remix Studio page shows. `probe`: look for an NVIDIA GPU (one nvidia-smi call, cached). */
   async function state({ probe = true } = {}) {
     await loadMarker();
-    const gpu = probe ? await detectGpu() : (gpuCache ?? null);
-    const tv = torchVariant(gpu, platform);
+    const hw = await machine();
+    const gpu = probe ? await findGpu(hw, { refresh: false }) : (gpuCache ?? null);
+    const tv = torchVariant(gpu, platform, arch);
     const cuda = tv.variant.startsWith('cu');
     return {
       installed: Boolean(marker),
@@ -765,12 +986,20 @@ export function createRemixRuntime({
       gpu: marker?.gpu || gpu?.name || null,
       variant: marker?.variant || tv.variant,
       speed: Number.isFinite(marker?.speed) ? marker.speed : null,
+      cpuSpeed: Number.isFinite(marker?.cpuSpeed) ? marker.cpuSpeed : null,
+      accel: marker?.accel && typeof marker.accel === 'object' ? structuredClone(marker.accel) : null,
       torch: marker?.torch || null,
       installedAt: marker?.installedAt || null,
       download: { bytes: (cuda ? DOWNLOAD_BYTES.cuda : DOWNLOAD_BYTES.cpu) + DOWNLOAD_BYTES.model, gpu: cuda },
       model: { ...MODEL_NOTICE },
       worker: { running: Boolean(worker?.running), busy: Boolean(worker?.busy) },
       platform,
+      arch,
+      // An x64 Node.js on Windows on ARM: the page asks for the ARM64 one before the setup can start.
+      emulated: hw?.emulated === true || (hw?.osArch === 'arm64' && arch !== 'arm64'),
+      // Windows on ARM: no studio effects build (pedalboard).
+      effects: effectsReduced(platform, arch) ? 'reduced' : 'full',
+      torchFallback: marker?.torchFallback || null,
       setup: snapshot(),
     };
   }
@@ -786,10 +1015,15 @@ export function createRemixRuntime({
       if (job.state === 'running') cancelSetup();
       stopWorker();
     },
-    /** 'cuda' | 'mps' | 'cpu' | null (not installed). */
+    /** 'cuda' | 'mps' | 'igpu' | 'npu' | 'cpu' | null (not installed). */
     get device() { return marker?.device || null; },
     get ready() { return Boolean(marker); },
     get speed() { return Number.isFinite(marker?.speed) ? marker.speed : null; },
+    /** What the setup measured on the OpenVINO devices ({ igpu, npu }), or null (a working NVIDIA card, or older setup). */
+    get accel() { return marker?.accel && typeof marker.accel === 'object' ? marker.accel : null; },
+    /** Whether OpenVINO is in the engine (the setup installed it, or found it). */
+    get openvino() { return typeof marker?.openvino === 'string' ? marker.openvino : null; },
+    get python() { return venvPython; },
     load: loadMarker,
     setPriority(level) { worker?.setPriority(level); },
   };

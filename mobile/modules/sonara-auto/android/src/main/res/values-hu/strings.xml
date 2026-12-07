@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="sonara_auto_moods">Hangulatok</string>
+  <string name="sonara_auto_now_playing">Most szól</string>
+  <string name="sonara_auto_nothing_playing">Most nem szól semmi</string>
+  <string name="sonara_auto_open_app">Nyisd meg a SONARA-t a telefonon</string>
+</resources>

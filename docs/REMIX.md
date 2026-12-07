@@ -66,14 +66,60 @@ jobs.js analyse stage ──► worker.py pcm (22.05 kHz mono float32) ──►
   (0.13.13, downloaded from its GitHub release and checked against the pinned SHA-256). `nvidia-smi` picks the PyTorch
   build: CUDA 12.8 (`cu128`, also Blackwell / RTX 50 series, compute capability 12.0) for compute capability 7.0 and
   newer, CUDA 12.6 for 5.x–6.x, CPU otherwise; macOS uses the default wheels (MPS). Packages: `demucs>=4.1,<5`,
-  `soundfile`, `pedalboard`, `numpy`. The last step is a self-test that reports the device and the speed (× real time).
+  `soundfile`, `pedalboard`, `numpy`. The last step is a self-test (10 s of synthetic music) that reports the device
+  and the speed (× real time).
   The runtime lives in `%LOCALAPPDATA%\Sonara\remix` on Windows and `data/remix-runtime` elsewhere (override:
   `remix.runtimeDir`). Setup steps: `check`, `gpu`, `download-uv` (only when uv is not found), `python`, `venv`,
-  `torch`, `packages`, `model`, `selftest`; each is skipped when its probe already passes.
+  `torch`, `packages`, `model`, `selftest`, and without a working NVIDIA card `openvino`, `accel` (below); each is
+  skipped when its probe already passes.
+- **Device order** (the same for every AI job): 1. a working NVIDIA card (CUDA), 2. the laptop's own graphics (Intel
+  Arc / Iris through OpenVINO, device `igpu`), 3. the NPU (Intel AI Boost through OpenVINO, `npu`) only when it was
+  measured faster than the processor, 4. the processor (`cpu`). When the self-test finds no working CUDA (no NVIDIA
+  card, switched off, or no kernels for it) on Windows / Linux x64, the setup installs OpenVINO
+  (`openvino`, `openvino-genai`, `openvino-tokenizers` 2026.5.x) into the same venv and runs the self-test again on
+  the Intel graphics and on the NPU. Each result is compared with the processor's stems: the worst stem's difference
+  against the mix must stay above 30 dB (`minMixDb`), or the device is not used. The winner (`chooseSeparationDevice`:
+  the graphics whenever they pass, so the processor stays free for the decks; else the NPU, only when faster than the
+  processor; else the processor) is stored in `runtime.json` (`device`,
+  `cpuSpeed`, `accel: { igpu, npu }` with speed, quality, compile time, the NPU driver build, or the reason it failed).
+  OpenVINO failing to install leaves the processor, with the reason recorded. Each device's self-test has a 5-minute
+  limit (`ACCEL_TIMEOUT_MS`, model compile included): a hang is recorded as `timed out` and the setup goes on. Measured on a Core Ultra 9 285H (10 s
+  signal, htdemucs): processor 2.6× real time (14 threads), Arc 140T 14.9× (FP16, 59 dB), NPU 3.4× (driver
+  32.0.100.3159, 45 dB): the Arc graphics are chosen.
+- **NVIDIA ARM machines.** RTX Spark laptops (N1/N1X, Windows on ARM64) and DGX Spark (Linux aarch64) need the ARM64
+  Node.js: an x64 Node.js on Windows on ARM runs emulated (`server/hardware.js` reads `Win32_Processor.Architecture`,
+  12 = ARM64, and reports `osArch` / `emulated`), would install x64 Python without the graphics, and the setup stops
+  with `manual: { reason: 'native-node' }` instead. PyTorch: Windows on ARM with an NVIDIA card gets
+  `torch==2.14.0+cu134` from NVIDIA's index (`https://pypi.nvidia.com/nvtorch_oot/`, passed as `--extra-index-url`
+  so PyPI keeps serving the dependencies); when that install fails the processor build is installed and recorded as
+  `torchFallback: 'cpu'` (kept on the next press; the page suggests the latest RTX Spark driver). Linux ARM64 with
+  NVIDIA gets `cu130`; without NVIDIA both get the CPU build. `sphn` (a demucs dependency used only by
+  `demucs/api.py`) has no ARM64 build, so on ARM64 demucs is installed with `--no-deps` plus its other dependencies;
+  `pedalboard` has no Windows-on-ARM build, so studio effects are reduced there (`effects: 'reduced'` on the
+  render result and the runtime state): the filters and the stereo width run as zero-phase numpy EQ, the compressor,
+  the reverb / delay returns and the high-pass sweep are left out, and a tempo change fails with the error code
+  `effects`. uv for Linux ARM64 is pinned like the others. On Linux the hardware profile finds NVIDIA cards in
+  `/proc/driver/nvidia/gpus/*/information`, so DGX Spark reaches the `high` tier. Not yet run on real hardware.
+- **NPU classes** (`server/hardware.js`): by PCI ID, never by name (Intel 37xx/40xx/50xx/60xx, AMD XDNA1 `1022:1502`,
+  XDNA2 `1022:17F0`, Qualcomm Hexagon). XDNA1 is reported as unsupported; an Intel driver older than 32.0.100.4841, an
+  AMD XDNA2 driver older than 32.0.203.280 and Windows older than 11 23H2 (build 22631) get hints. SONARA never
+  installs drivers. On Linux the PCI ID comes from `/sys/class/accel/accel*/device/{vendor,device}` (no program is
+  started).
+- **Benchmark** (`npm run benchmark:ai`, `scripts/benchmark-ai.js`): times the separation self-test on NVIDIA CUDA,
+  the integrated graphics, the NPU and the processor (speed, quality against the processor's stems, compile time) and
+  the planner model on the same devices plus Ollama, and prints a table (`--json` for the raw numbers, `--only
+  separation|llm`, `--devices cuda,igpu,npu,cpu`, `--seconds`). It loads the accelerators for minutes, so SONARA
+  never runs it: run it yourself when no set is playing. It downloads nothing and skips what is not set up.
+- **OpenVINO separation** (`worker.py`). PyTorch keeps the STFT, the normalisation, the mask and the inverse STFT on
+  the processor; the HTDemucs core (both encoders/decoders and the cross-transformer) is one OpenVINO model with a
+  static 7.8 s segment, converted once from the loaded weights and saved as IR (FP16 weights) under
+  `<models dir>/openvino-demucs` (`%LOCALAPPDATA%\Sonara\models` on Windows), keyed by model, bag index, segment,
+  split version, OpenVINO version and device; compiled blobs are cached there too. The integrated GPU is the OpenVINO
+  `GPU.n` whose type is integrated (OpenVINO also lists an NVIDIA card as a GPU; it is never used this way).
 - **Worker** (`server/remix/worker.py`). Long-lived (stopped after 60 s idle), started with `-u -X utf8`. No network
   port. Library output goes to stderr; stdout carries the protocol only. Before a separation on the GPU it checks that
-  at least 1.5 GB of graphics memory is free. It separates on the device the setup tested and fails with `cuda`
-  instead of silently falling back to the processor. It refuses sources over 20 minutes (`too-long`) from the file
+  at least 1.5 GB of graphics memory is free. It separates on the device the setup tested and fails with `cuda`,
+  `igpu` or `npu` instead of silently falling back to the processor. It refuses sources over 20 minutes (`too-long`) from the file
   header and again after decoding. Stems are written as 24-bit FLAC; the remix as 16-bit FLAC, matched in
   integrated loudness (ITU-R BS.1770: K-weighted, gated) to the sum of the stems (which equals the source) and limited
   at −1 dBFS. Output files are written to `.part`, flushed, then renamed.
@@ -121,7 +167,7 @@ All `/api/remix/*` routes need the host token and a loopback client (`401`/`403`
 
 | Route | Answer |
 |---|---|
-| `GET /api/remix/runtime` | `{ runtime: { installed, device, gpu, variant, speed, torch, installedAt, download: { bytes, gpu }, model, worker, platform, setup } }` (no paths) |
+| `GET /api/remix/runtime` | `{ runtime: { installed, device: 'cuda'\|'mps'\|'igpu'\|'npu'\|'cpu', gpu, variant, speed, cpuSpeed, accel, torch, installedAt, download: { bytes, gpu }, model, worker, platform, setup } }` (no paths) |
 | `POST /api/remix/runtime/setup` | `202 { setup }`; `409` while a job runs |
 | `POST /api/remix/runtime/cancel` | `{ ok, setup }` |
 | `POST /api/remix` `{ trackId, preset, quality?, gains?, introBars? }` | `202 { job }`. `400` for YouTube ids, remix ids, bad input, tracks over 20 min; `404` unknown track; `409` engine not set up, beat grid missing (extended intro), queue full |
@@ -136,7 +182,7 @@ All `/api/remix/*` routes need the host token and a loopback client (`401`/`403`
 
 Job: `{ id, state: 'queued'|'running'|'done'|'error'|'cancelled', stage, percent, waiting?, title, spec, assetId,
 existing?, error?: { code, message }, createdAt, startedAt?, finishedAt? }`. Error codes: `low-vram`, `low-memory`,
-`decode`, `cuda`, `worker-crashed`, `spawn`, `not-installed`, `source-missing`, `source-changed`, `needs-analysis`,
+`decode`, `cuda`, `igpu`, `npu`, `openvino`, `worker-crashed`, `spawn`, `not-installed`, `source-missing`, `source-changed`, `needs-analysis`,
 `too-long`, `model`, and for vocal remixes `drift`, `meter-uncertain`, `style-tempo`, `no-vocals`, `stretch` (the
 installed worker cannot time-stretch: set the engine up again); anything else (`internal`) is shown as a generic message (the details stay in the server log).
 

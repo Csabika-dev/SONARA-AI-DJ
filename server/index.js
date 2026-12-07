@@ -156,19 +156,25 @@ export async function createServer({
   const version = await packageVersion();
   // Remix Studio (docs/REMIX.md): nothing is installed or started here; the queue resumes after the first scan.
   // Hardware profile (server/hardware.js): probed in the background, never blocks the start.
-  const hardware = remixOptions.hardware ?? createHardware();
+  let remixRuntime = null; // set below: the NPU counts as usable only when the remix engine's setup measured it
+  const hardware = remixOptions.hardware ?? createHardware({ measured: () => ({ npu: remixRuntime?.accel?.npu ?? null, device: remixRuntime?.device ?? null }) });
   let hwProfile = null;
   hardware.profile().then((p) => {
     hwProfile = p;
-    log('info', `Hardware: ${p.cpu.threads} threads, ${p.ramGB} GB RAM${p.gpus.length ? `, ${p.gpus.map((g) => g.name).join(' + ')}` : ''}${p.npu ? `, NPU: ${p.npu.name}` : ''} -> ${p.tier} tier`);
+    log('info', `Hardware: ${p.cpu.threads} threads, ${p.ramGB} GB RAM${p.gpus.length ? `, ${p.gpus.map((g) => g.name).join(' + ')}` : ''}${p.npu ? `, NPU: ${p.npu.name}${p.npu.driverOutdated ? ` (driver ${p.npu.driver}; ${p.npu.minDriver} or newer recommended)` : ''}` : ''} -> ${p.tier} tier`);
   }).catch(() => {});
   const remix = createRemix({
     dataDir, library, hub, log, version, config: remixOptions.config ?? config.remix,
     runtime: remixOptions.runtime ?? null,
-    runtimeOptions: { cpuThreads: () => hwProfile?.settings.remixThreads ?? null, ...(remixOptions.runtimeOptions ?? {}) },
+    runtimeOptions: {
+      cpuThreads: () => hwProfile?.settings.remixThreads ?? null,
+      hardwareProfile: () => hardware.profile(), // the machine's architecture (emulated x64 Node on ARM64) and cards
+      ...(remixOptions.runtimeOptions ?? {}),
+    },
     jobOptions: remixOptions.jobOptions ?? {},
   });
   await remix.init();
+  remixRuntime = remix.runtime ?? null;
   // Self-updater: a set counts as playing while the host page reports `running` (the same signal Remix Studio uses).
   const updater = createUpdater({
     rootDir,
@@ -247,6 +253,7 @@ export async function createServer({
     aiAutostarted,
     async close() {
       updater.stop();
+      try { handleApi.openvino?.stop(); } catch { /* already stopped */ } // cancels its setup, stops the planner worker
       await remix.close().catch(() => {});
       hub.closeAll();
       for (const socket of upgradedSockets) socket.destroy();

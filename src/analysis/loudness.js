@@ -40,17 +40,23 @@ export function integratedLoudness(samples, sampleRate) {
   // a 400 ms block is then the sum of 4 consecutive steps (75 % overlap).
   const steps = Math.floor(len / step);
   const stepMs = new Float64Array(steps);
+  // The signal is walked 100 ms step by step so the inner loop needs no division to find its step (same
+  // arithmetic in the same order as a per-sample `stepMs[i / step | 0] += e`, so the result is bit-identical).
   let x1 = 0, x2 = 0, y1 = 0, y2 = 0, z1 = 0, z2 = 0, total = 0;
-  for (let i = 0; i < len; i++) {
-    const x0 = samples[i];
-    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-    x2 = x1; x1 = x0;
-    const z0 = c0 * y0 + c1 * y1 + c2 * y2 - d1 * z1 - d2 * z2;
-    y2 = y1; y1 = y0; z2 = z1; z1 = z0;
-    const e = z0 * z0;
-    total += e;
-    const s = (i / step) | 0;
-    if (s < steps) stepMs[s] += e;
+  for (let s = 0, i = 0; i < len; s++) {
+    const end = s < steps ? i + step : len;  // the tail after the last full step only counts towards `total`
+    let acc = 0;
+    for (; i < end; i++) {
+      const x0 = samples[i];
+      const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = x0;
+      const z0 = c0 * y0 + c1 * y1 + c2 * y2 - d1 * z1 - d2 * z2;
+      y2 = y1; y1 = y0; z2 = z1; z1 = z0;
+      const e = z0 * z0;
+      total += e;
+      acc += e;
+    }
+    if (s < steps) stepMs[s] = acc;
   }
   const blocks = [];
   if (len < block) {
@@ -77,7 +83,7 @@ export function measureLoudness(samples, sampleRate) {
   for (let i = 0; i < samples.length; i++) {
     const v = samples[i];
     sum += v * v;
-    const a = v < 0 ? -v : v;
+    const a = Math.abs(v);
     if (a > peak) peak = a;
   }
   const ms = samples.length ? sum / samples.length : 0;
