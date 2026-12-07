@@ -366,6 +366,7 @@ async function boot() {
       output,
       setOutput: (deviceId) => controller.dispatch('setOutput', { deviceId }),
       aiStatus: (refresh) => api.get(refresh ? '/api/ai?refresh=1' : '/api/ai'),
+      aiGpu: () => api.get('/api/ai/gpu'),
       setAiSettings: (patch) => api.post('/api/ai/settings', patch),
       testAi: (text) => postSlow('/api/ai/test', text ? { text } : {}, PLAN_TIMEOUT_MS),
     },

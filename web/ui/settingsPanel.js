@@ -16,6 +16,7 @@ import { L, getLanguage, lm, onLanguageChange, t } from '../i18n/index.js';
  *    forgetPhones(), libraryProgress() -> { total, analysed },
  *    output: the output device manager (web/output.js) or null, setOutput(deviceId) -> Promise<{ ok, error? }>,
  *    aiStatus(refresh) -> GET /api/ai, setAiSettings(patch) -> POST /api/ai/settings, testAi(text) -> POST /api/ai/test,
+ *    aiGpu()? -> GET /api/ai/gpu ("Check again" for the graphics card warning; falls back to aiStatus(true)),
  *    ollama? -> { info, start, pull, pullState, cancelPull } (optional; defaults to createOllamaClient(hostInfo)),
  *    openvino? -> createOpenvinoClient(hostInfo) shape (optional; the "Run the free AI on this laptop’s graphics" box,
  *    web/ui/openvinoAiSetup.js) }
@@ -90,6 +91,10 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     h('div.inline-form', {}, modelSelect, refreshAiBtn, testAiBtn),
     testLine, ollamaBox, localHelp);
   const advanced = h('details.ai-advanced', {}, h('summary', {}, L('ai.free.advanced')), localBox);
+  // Ollama on the processor although this computer has an NVIDIA card (server/ollama-gpu.js): say why and what to do.
+  const gpuText = h('p', {});
+  const gpuCheckBtn = h('button.btn-secondary.small', { type: 'button', onclick: checkGpu }, L('ai.gpu.checkAgain'));
+  const gpuBox = h('div.setup-ad.ai-gpu-warning', { role: 'status', hidden: true }, gpuText, h('div.button-row', {}, gpuCheckBtn));
   let aiInfo = null;
 
   const code = h('p.pair-code', { 'aria-live': 'polite' }, '······');
@@ -120,6 +125,7 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     section('ai', L('settings.sec.ai'), L('settings.aiHint'),
       field(L('settings.ai'), 'ai-provider', providerSelect),
       h('p.ai-status', {}, plannerDot, activeLine),
+      gpuBox,
       ollamaApi ? freeAi.el : null,
       ovApi ? ovAi.el : null,
       advanced,
@@ -548,9 +554,29 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     localHelp.hidden = Boolean(status.local.ollama.running || status.local.lmstudio.running);
     if (!localHelp.hidden && status.local.ollama.error === 'forbidden (403)') localHelp.hidden = true;
     renderClaude(status.claude);
+    renderGpu();
     renderOllama();
     freeAi.setReady(freeAiReady(status.active, status.local.selected));
     ovAi.setReady(status.active === 'local' && status.local.selected?.backend === 'openvino');
+  }
+
+  function renderGpu() {
+    const text = gpuWarningText(aiInfo?.gpu);
+    gpuBox.hidden = !text;
+    setText(gpuText, text || '');
+  }
+
+  /** "Check again": asks Ollama once more where the model runs (after the user restarted Ollama). */
+  async function checkGpu() {
+    gpuCheckBtn.disabled = true;
+    try {
+      const gpu = services.aiGpu ? (await services.aiGpu()).gpu : (await services.aiStatus(true)).gpu;
+      aiInfo = { ...aiInfo, gpu: gpu ?? null };
+      renderGpu();
+      toast(gpuCheckToast(gpu));
+    } catch (err) {
+      toast(t('ai.statusFailed', { error: lm(err.message) }), { error: true });
+    } finally { gpuCheckBtn.disabled = false; }
   }
 
   async function saveAi(patch, what) {
@@ -742,6 +768,25 @@ export function aiSummary(status) {
   if (status.provider === 'local') return t('ai.summary.noLocal');
   if (status.provider === 'claude') return t('ai.summary.noClaude');
   return t('ai.summary.none');
+}
+
+/** The graphics card warning for a /api/ai `gpu` value ('cpu' | 'partial'), or null when there is nothing to say. */
+export function gpuWarningText(gpu) {
+  if (gpu?.warning === 'cpu') return t('ai.gpu.cpu');
+  if (gpu?.warning === 'partial') return t('ai.gpu.partial');
+  return null;
+}
+
+/**
+ * The toast after "Check again" for a GET /api/ai/gpu `gpu` value: still slow, fixed, no model loaded yet (stale or
+ * unknown: the check cannot confirm anything until a plan loads the model), or Ollama is not the planner in use.
+ */
+export function gpuCheckToast(gpu) {
+  if (!gpu) return t('ai.gpu.notInUse');
+  if (gpu.stale || gpu.placement === 'unknown') return t('ai.gpu.loadFirst');
+  if (gpu.warning === 'cpu' || gpu.warning === 'partial') return t('ai.gpu.still');
+  if (gpu.placement === 'gpu') return t('ai.gpu.nowGpu');
+  return t('ai.gpu.noWarning');
 }
 
 /** Result of POST /api/ai/test as a sentence. */

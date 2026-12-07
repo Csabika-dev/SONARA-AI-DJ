@@ -202,6 +202,7 @@ export async function createServer({
     ollamaOptions,
     hardware,
     updater,
+    fetchImpl,
   });
 
   const httpServer = http.createServer(async (req, res) => {

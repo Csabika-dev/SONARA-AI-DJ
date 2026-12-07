@@ -8,6 +8,7 @@ import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, mergeStoredA
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import { MAX_TASTE_BYTES } from './taste.js';
 import { createOpenvinoLlm } from './openvino-llm.js';
+import { createOllamaGpuCheck } from './ollama-gpu.js';
 import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
 import { MAX_STEM_CACHE_GB, MIN_STEM_CACHE_GB, REMIX_AUTO_LEVELS } from './remix/index.js';
 import { JOB_ID_RE } from './remix/jobs.js';
@@ -95,7 +96,7 @@ function requireAnalysisId(id) {
 }
 
 /** Builds the API request handler over the server's services. */
-export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null, hardware = null, updater = null, openvinoOptions = {} }) {
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null, hardware = null, updater = null, openvinoOptions = {}, fetchImpl = globalThis.fetch, gpuCheck = null }) {
   // ---- guards ----
   const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
 
@@ -294,6 +295,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     const text = typeof body.text === 'string' ? body.text.slice(0, MAX_TEXT_LENGTH) : '';
     if (typeof planner.plan === 'function') {
       const { spec, source } = await planner.plan({ moodId, text, signal: clientGone(res) });
+      if (source === 'local') checkGpuAfterPlan();
       if (res.writableEnded || res.destroyed) return;
       return sendJson(res, 200, { spec, source: spec ? source : null });
     }
@@ -304,11 +306,39 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
   // ---- AI planner settings (docs/FREE-AI.md 2.3; host only) ----
   let aiTestRunning = false;
 
+  // Is Ollama running the planner on the NVIDIA card? (server/ollama-gpu.js: a read-only GET /api/ps, ≤ 1.5 s)
+  const ollamaGpuCheck = gpuCheck || createOllamaGpuCheck({ fetchImpl, hardware, log });
+
+  /** → GpuInfo when Ollama is the planner in use (Auto or Local, backend Ollama, running), else null. Never throws. */
+  async function ollamaGpu(status) {
+    const selected = status?.local?.selected;
+    if (!status || status.active !== 'local' || selected?.backend !== 'ollama' || !status.local?.ollama?.running) return null;
+    try {
+      return await ollamaGpuCheck.check({ url: planner.getSettings?.().local?.ollamaUrl, model: selected.model });
+    } catch {
+      return null;
+    }
+  }
+
+  /** After a plan by Ollama the model is loaded: look where it runs (in the background, logged once if slow). */
+  function checkGpuAfterPlan() {
+    if (planner.lastPlan?.backend !== 'ollama' || typeof planner.peekStatus !== 'function') return;
+    ollamaGpu(planner.peekStatus()).catch(() => {});
+  }
+
   async function aiInfo(req, res, url) {
     requireHost(req, url);
     const refresh = url.searchParams.get('refresh') === '1';
     const status = await planner.status({ refresh });
-    sendJson(res, 200, { settings: planner.getSettings(), status, lastPlan: planner.lastPlan ?? null });
+    const gpu = await ollamaGpu(status);
+    sendJson(res, 200, { settings: planner.getSettings(), status, lastPlan: planner.lastPlan ?? null, gpu });
+  }
+
+  /** Settings → "Check again": only the graphics card check (host only). */
+  async function aiGpu(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    sendJson(res, 200, { gpu: await ollamaGpu(await planner.status()) });
   }
 
   async function aiSettings(req, res, url) {
@@ -331,6 +361,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     aiTestRunning = true;
     try {
       const result = await planner.test({ text: body.text, signal: clientGone(res) });
+      if (result?.backend === 'ollama') checkGpuAfterPlan();
       if (!res.writableEnded && !res.destroyed) sendJson(res, 200, result);
     } finally {
       aiTestRunning = false;
@@ -719,6 +750,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/yt\/search$/, ytSearch],
     ['POST', /^\/api\/plan$/, plan],
     ['GET', /^\/api\/ai$/, aiInfo],
+    ['GET', /^\/api\/ai\/gpu$/, aiGpu],
     ['POST', /^\/api\/ai\/settings$/, aiSettings],
     ['POST', /^\/api\/ai\/test$/, aiTest],
     ['GET', /^\/api\/ai\/ollama$/, ollamaGet],
