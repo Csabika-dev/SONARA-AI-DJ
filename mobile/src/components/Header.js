@@ -22,7 +22,8 @@ export function LevelDot({ meters }) {
   );
 }
 
-export function Header() {
+/** `onDrive` (optional) shows the Drive button, which opens the big-button screen for the car. */
+export function Header({ onDrive }) {
   const { snapshot, forget, pairing } = useRemote();
   const [, setTick] = useState(0);
   const t = useT();
@@ -63,6 +64,19 @@ export function Header() {
         </View>
       </View>
       <LevelDot meters={snapshot.state?.meters} />
+      {onDrive ? (
+        <PressableScale
+          onPress={onDrive}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={t('drive.openA11y')}
+          style={styles.driveWrap}
+          contentStyle={[styles.forget, styles.drive]}
+        >
+          <GlassLayers caustic={false} specularInset={10} rounded={radius.pill} lite />
+          <Text style={styles.driveText}>{t('drive.open')}</Text>
+        </PressableScale>
+      ) : null}
       <PressableScale onPress={onForget} hitSlop={6} accessibilityRole="button" contentStyle={styles.forget}>
         <GlassLayers body="regular" caustic={false} specularInset={10} rounded={radius.pill} lite />
         <Text style={styles.forgetText}>{local ? t('phone.leaveShort') : t('header.forget')}</Text>
@@ -113,4 +127,7 @@ const styles = StyleSheet.create({
     borderBottomColor: glass.strokeBottom,
   },
   forgetText: { color: ink.secondary, fontSize: 12, fontWeight: '600' },
+  driveWrap: { marginRight: space(2) },
+  drive: { backgroundColor: glass.selectFill, borderColor: glass.selectStroke, borderTopColor: colors.accentLight },
+  driveText: { color: colors.text, fontSize: 13, fontWeight: '800', letterSpacing: 0.5 },
 });

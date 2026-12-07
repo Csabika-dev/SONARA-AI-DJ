@@ -11,6 +11,7 @@ import { MoodScreen } from './src/screens/MoodScreen';
 import { SoundScreen } from './src/screens/SoundScreen';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { AiSetupScreen } from './src/screens/AiSetupScreen';
+import { DriveScreen } from './src/screens/DriveScreen';
 import { StandaloneProvider } from './src/standalone/StandaloneProvider';
 import { loadMode, saveMode } from './src/storage';
 import { Header } from './src/components/Header';
@@ -291,6 +292,10 @@ function Main({ update, tabs = REMOTE_TABS }) {
   );
   const toMood = useCallback(() => setTab('mood'), []);
   const toPlay = useCallback(() => setTab('play'), []);
+  // Drive: the big-button screen for the car. It covers the header, the tabs and the bar until Exit.
+  const [driving, setDriving] = useState(false);
+  const openDrive = useCallback(() => setDriving(true), []);
+  const closeDrive = useCallback(() => setDriving(false), []);
 
   const chromeValue = useMemo(() => ({ bottomSpace: BAR_SPACE, onScroll }), [onScroll]);
   const rise = fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
@@ -301,12 +306,15 @@ function Main({ update, tabs = REMOTE_TABS }) {
       <View style={{ flex: 1 }}>
         <MediaBridge />
         <CarBridge />
-        <Header />
-        <View style={{ paddingHorizontal: space(5) }}>
-          <ConnectionBanners />
-          <UpdateBanner update={update} />
-        </View>
-        <View style={{ flex: 1 }}>
+        {driving ? <DriveScreen onExit={closeDrive} /> : null}
+        {driving ? null : <Header onDrive={openDrive} />}
+        {driving ? null : (
+          <View style={{ paddingHorizontal: space(5) }}>
+            <ConnectionBanners />
+            <UpdateBanner update={update} />
+          </View>
+        )}
+        <View style={driving ? styles.hidden : { flex: 1 }}>
           <Animated.View
             needsOffscreenAlphaCompositing={fading}
             renderToHardwareTextureAndroid={fading}
@@ -321,7 +329,7 @@ function Main({ update, tabs = REMOTE_TABS }) {
           {/* Scroll-edge effect: content fades out under the header instead of being cut off. */}
           <LinearGradient pointerEvents="none" colors={glass.edgeFadeTop} style={styles.topFade} />
         </View>
-        <BottomChrome tabs={tabs} tab={tab} onChange={setTab} compactStore={compactStore} />
+        {driving ? null : <BottomChrome tabs={tabs} tab={tab} onChange={setTab} compactStore={compactStore} />}
       </View>
     </ChromeContext.Provider>
   );
@@ -431,6 +439,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: aurora.base },
   safe: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  hidden: { display: 'none' },
   connectUpdate: { paddingHorizontal: space(5), paddingTop: space(3) },
   connectUpdateCard: { marginBottom: 0 },
   topFade: { position: 'absolute', left: 0, right: 0, top: 0, height: space(5) },

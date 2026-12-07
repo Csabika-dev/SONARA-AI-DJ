@@ -14,6 +14,7 @@ import {
   shouldPushPlayback,
 } from '../src/carMap.js';
 import { resolveArtwork } from '../src/client.js';
+import { LABEL_KEYS, nextMoodId } from '../modules/sonara-auto/src/core.js';
 import en from '../src/i18n/en.js';
 import hu from '../src/i18n/hu.js';
 
@@ -163,15 +164,29 @@ describe('wiring', () => {
   });
   test('car.js uses the module API and never throws on a missing native side', () => {
     const src = read('src', 'car.js');
-    for (const name of ['setMoods', 'setNowPlaying', 'setPlaybackState', 'setLabels']) assert.match(src, new RegExp(`call\\('${name}'`));
+    for (const name of ['setMoods', 'setNowPlaying', 'setPlaybackState', 'setLabels', 'setCurrentMood']) {
+      assert.match(src, new RegExp(`call\\('${name}'`));
+    }
+    // Every car label the module accepts is sent in the app's language.
+    for (const k of LABEL_KEYS) assert.match(src, new RegExp(`${k}: t\\('car\\.${k}'\\)`), k);
     assert.match(src, /addListener\('command'/);
     assert.match(src, /from '\.\.\/modules\/sonara-auto'/);
   });
   test('the media session runs in phone mode too (keeps the engine alive with the screen off)', () => {
     assert.match(read('src', 'media.js'), /pairing\.host \|\| pairing\.local/);
   });
+  test('Change mood after a mood picked on the phone moves on from it (not to the first preset again)', () => {
+    const ids = carMoods(MOODS).map((m) => m.id);
+    // The phone or the Drive screen started the first preset; nothing was picked in the car.
+    const next = nextMoodId(ids, ids[0], null);
+    assert.equal(next, ids[1]);
+    assert.deepEqual(carCommandToRemote({ type: 'mood', moodId: next }, { running: true, mood: { id: ids[0] } }, ids), {
+      cmd: 'setMood',
+      args: { mood: ids[1] },
+    });
+  });
   test('car labels exist in English and Hungarian', () => {
-    for (const k of ['car.moods', 'car.nowPlaying', 'car.nothingPlaying', 'car.openApp']) {
+    for (const k of LABEL_KEYS.map((x) => `car.${x}`)) {
       assert.equal(typeof en[k], 'string', k);
       assert.equal(typeof hu[k], 'string', k);
       assert.notEqual(en[k], hu[k], k);

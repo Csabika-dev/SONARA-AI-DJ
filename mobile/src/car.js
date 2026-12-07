@@ -2,7 +2,7 @@
 // Pure mapping lives in ./carMap.js (tested); this file wires it to the remote context and the native module.
 //
 // The native side is the local Android Auto module (Media3 MediaLibraryService) with the JS API
-// setMoods(list), setNowPlaying(meta), setPlaybackState({ playing, position }), setLabels?(labels) and
+// setMoods(list), setNowPlaying(meta), setPlaybackState({ playing, position }), setLabels?(labels), setCurrentMood?(id) and
 // addListener('command', fn). It is autolinked from mobile/modules/ (no app.json plugin needed: its own
 // AndroidManifest.xml declares the service and the com.google.android.gms.car.application meta-data). Without the
 // native module (Expo Go, iOS, an older APK) the module's JS fallback keeps every call a harmless no-op.
@@ -72,9 +72,16 @@ export function CarBridge() {
       nowPlaying: t('car.nowPlaying'),
       nothingPlaying: t('car.nothingPlaying'),
       openApp: t('car.openApp'),
+      changeMood: t('car.changeMood'),
     });
     call('setMoods', moods);
   }, [moods, locale]);
+
+  // The mood SONARA is on, chosen anywhere (phone tabs, Drive, computer, car): the car's Change mood moves on from it.
+  const currentMood = state && state.mood && typeof state.mood.id === 'string' ? state.mood.id : '';
+  useEffect(() => {
+    call('setCurrentMood', currentMood || null);
+  }, [currentMood]);
 
   // Now playing: only when the track (or what it shows) changes.
   const nowPlaying = useMemo(
@@ -125,6 +132,7 @@ export function CarBridge() {
     () => () => {
       call('setNowPlaying', null);
       call('setPlaybackState', { playing: false, positionMs: 0 });
+      call('setCurrentMood', null);
     },
     []
   );

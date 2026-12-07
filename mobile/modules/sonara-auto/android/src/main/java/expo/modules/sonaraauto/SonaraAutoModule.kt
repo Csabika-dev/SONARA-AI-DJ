@@ -35,5 +35,9 @@ class SonaraAutoModule : Module() {
     Function("setLabels") { labels: Map<String, Any?> ->
       SonaraAutoBus.setLabels(labels)
     }
+
+    Function("setCurrentMood") { id: String? ->
+      SonaraAutoBus.setCurrentMood(id)
+    }
   }
 }

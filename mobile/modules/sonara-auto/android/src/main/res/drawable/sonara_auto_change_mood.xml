@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Change mood" button in the car: two sparkles (a new vibe). One solid white glyph: Android Auto draws
+     custom-action icons in its own tint, so a colour here would not show. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="24"
+  android:viewportHeight="24">
+  <path
+    android:fillColor="#FFFFFFFF"
+    android:pathData="M10,3l2.1,6.4L18.5,11.5l-6.4,2.1L10,20l-2.1,-6.4L1.5,11.5l6.4,-2.1zM19,13.5l1,3l3,1l-3,1l-1,3l-1,-3l-3,-1l3,-1z" />
+</vector>

@@ -10,6 +10,9 @@ export const MAX_URL = 2048;
 // Upper bound for durations and positions (one week): keeps junk numbers out of the native session.
 export const MAX_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Car texts JS may set (the car's "Change mood" button included). Missing ones use the module's en/hu strings. */
+export const LABEL_KEYS = Object.freeze(['moods', 'nowPlaying', 'nothingPlaying', 'openApp', 'changeMood']);
+
 const NOOP_SUBSCRIPTION = Object.freeze({ remove() {} });
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -105,7 +108,7 @@ export function normalizeCommand(event) {
 export function normalizeLabels(labels) {
   const l = isObj(labels) ? labels : {};
   const out = {};
-  for (const k of ['moods', 'nowPlaying', 'nothingPlaying', 'openApp']) {
+  for (const k of LABEL_KEYS) {
     const v = cleanText(l[k], 80);
     if (v) out[k] = v;
   }
@@ -113,9 +116,23 @@ export function normalizeLabels(labels) {
 }
 
 /**
+ * The mood the car's Change mood button starts (mirrors SonaraAutoBus.nextMood in Kotlin): the one after the
+ * current mood (`currentId`, reported by JS), else after the last mood chosen in the car (`lastId`), else the
+ * first. Never the mood that is already on. `ids` is the car's mood list in order. -> id or null.
+ */
+export function nextMoodId(ids, currentId, lastId) {
+  const list = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id) : [];
+  if (!list.length) return null;
+  const current = currentId || lastId || null;
+  const i = list.indexOf(current);
+  const next = list[(i + 1) % list.length];
+  return next === current ? null : next;
+}
+
+/**
  * Build the API around a native module object (or null for the pure JS fallback).
  * Native functions used: setMoods(list), setNowPlaying(meta|null), setPlaybackState(state), setLabels(labels),
- * addListener('onCommand', fn).
+ * setCurrentMood(id|null), addListener('onCommand', fn).
  */
 export function createSonaraAuto(native) {
   const Native = native && typeof native === 'object' ? native : null;
@@ -129,7 +146,7 @@ export function createSonaraAuto(native) {
     }
   };
 
-  const state = { moods: [], nowPlaying: null, playback: { playing: false, positionMs: 0 }, labels: {} };
+  const state = { moods: [], nowPlaying: null, playback: { playing: false, positionMs: 0 }, labels: {}, currentMoodId: null };
   const local = new Set();
   let lastMoodsKey = '';
 
@@ -167,6 +184,14 @@ export function createSonaraAuto(native) {
     state.labels = l;
     call('setLabels', l);
     return l;
+  }
+
+  /** The mood SONARA is on (chosen anywhere), or null: the car's Change mood button moves on from it. */
+  function setCurrentMood(id) {
+    const moodId = cleanText(id, MAX_ID) || null;
+    state.currentMoodId = moodId;
+    call('setCurrentMood', moodId);
+    return moodId;
   }
 
   /** Deliver a command to the JS listeners (fallback path, tests, or an in-app control reusing the handler). */
@@ -230,6 +255,7 @@ export function createSonaraAuto(native) {
       nowPlaying: state.nowPlaying ? { ...state.nowPlaying } : null,
       playback: { ...state.playback },
       labels: { ...state.labels },
+      currentMoodId: state.currentMoodId,
     };
   }
 
@@ -239,6 +265,7 @@ export function createSonaraAuto(native) {
     setNowPlaying,
     setPlaybackState,
     setLabels,
+    setCurrentMood,
     addListener,
     dispatchCommand,
     getState,

@@ -18,6 +18,8 @@ import com.google.common.util.concurrent.ListenableFuture
 @OptIn(UnstableApi::class)
 class SonaraAutoPlayer(looper: Looper) : SimpleBasePlayer(looper) {
   companion object {
+    // Few, big controls for driving: play/pause and next. No previous (a DJ set only goes forward; its slot shows
+    // the "Change mood" button instead), no seeking, no shuffle, no repeat, no thumbs/rating.
     private val COMMANDS: Player.Commands = Player.Commands.Builder()
       .addAll(
         Player.COMMAND_PLAY_PAUSE,
@@ -25,8 +27,6 @@ class SonaraAutoPlayer(looper: Looper) : SimpleBasePlayer(looper) {
         Player.COMMAND_STOP,
         Player.COMMAND_SEEK_TO_NEXT,
         Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-        Player.COMMAND_SEEK_TO_PREVIOUS,
-        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
         Player.COMMAND_SET_MEDIA_ITEM,
         Player.COMMAND_CHANGE_MEDIA_ITEMS,
         Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
@@ -93,15 +93,15 @@ class SonaraAutoPlayer(looper: Looper) : SimpleBasePlayer(looper) {
   override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
     when (seekCommand) {
       Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> SonaraAutoBus.command("next")
-      Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> SonaraAutoBus.command("previous")
       else -> {}
     }
     return Futures.immediateVoidFuture()
   }
 }
 
-// The player given to the session. With a one-item playlist BasePlayer would ignore next/previous (there is
-// no next item), so they are forwarded to JS here instead of reaching SimpleBasePlayer's seek logic.
+// The player given to the session. With a one-item playlist BasePlayer would ignore next (there is no next item),
+// so it is forwarded to JS here instead of reaching SimpleBasePlayer's seek logic. Previous is not an available
+// command; a controller that sends it anyway still reaches JS, which ignores it (src/carMap.js).
 @OptIn(UnstableApi::class)
 class SonaraAutoForwardingPlayer(player: SonaraAutoPlayer) : ForwardingPlayer(player) {
   override fun seekToNext() {

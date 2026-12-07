@@ -14,8 +14,10 @@ export const setMoods = api.setMoods;
 export const setNowPlaying = api.setNowPlaying;
 /** { playing, position (s) | positionMs }. */
 export const setPlaybackState = api.setPlaybackState;
-/** { moods, nowPlaying, nothingPlaying, openApp } in the app's language (defaults follow the phone: en/hu). */
+/** { moods, nowPlaying, nothingPlaying, openApp, changeMood } in the app's language (defaults follow the phone: en/hu). */
 export const setLabels = api.setLabels;
+/** The id of the mood SONARA is on (or null): the car's Change mood button moves on from it. */
+export const setCurrentMood = api.setCurrentMood;
 /** addListener('command', ({ type, moodId }) => ...) -> { remove() }. */
 export const addListener = api.addListener;
 export const dispatchCommand = api.dispatchCommand;

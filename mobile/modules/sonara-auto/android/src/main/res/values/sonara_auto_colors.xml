@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SONARA brand colours for the Android Auto module (mobile/src/theme.js): black + purple, no pink. -->
+<resources>
+  <color name="sonara_auto_black">#FF000000</color>
+  <color name="sonara_auto_purple">#FF8B5CF6</color>
+  <color name="sonara_auto_purple_soft">#FFA78BFA</color>
+  <color name="sonara_auto_purple_deep">#FF6D28D9</color>
+</resources>

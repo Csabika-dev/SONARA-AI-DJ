@@ -4,4 +4,5 @@
   <string name="sonara_auto_now_playing">Most szól</string>
   <string name="sonara_auto_nothing_playing">Most nem szól semmi</string>
   <string name="sonara_auto_open_app">Nyisd meg a SONARA-t a telefonon</string>
+  <string name="sonara_auto_change_mood">Hangulatváltás</string>
 </resources>

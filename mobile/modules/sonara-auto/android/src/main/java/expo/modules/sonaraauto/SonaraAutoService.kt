@@ -1,23 +1,29 @@
 package expo.modules.sonaraauto
 
 import android.app.PendingIntent
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
 // Android Auto entry point: a Media3 MediaLibraryService with a mirror player (SonaraAutoPlayer).
-// The car browses Moods / Now playing and sends play, pause, next, previous and mood choices, which go to JS.
+// The car browses Moods (a grid of glass tiles) / Now playing and sends play, pause, next, mood choices and the
+// Change mood button, which go to JS. Artwork tiles come from SonaraAutoArtProvider (read access granted here).
 // The phone's own notification and lock-screen controls stay with the sonara-media module, so this service
 // posts no notification of its own; it lives while the car is bound to it.
 @OptIn(UnstableApi::class)
@@ -33,7 +39,14 @@ class SonaraAutoService : MediaLibraryService(), SonaraAutoBus.Listener {
       controller: MediaSession.ControllerInfo
     ): MediaSession.ConnectionResult =
       if (isTrustedController(controller)) {
-        MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+        grantArtwork(controller.packageName)
+        MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+          .setAvailableSessionCommands(
+            MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+              .add(SonaraAutoItems.CHANGE_MOOD_COMMAND)
+              .build()
+          )
+          .build()
       } else {
         MediaSession.ConnectionResult.reject()
       }
@@ -43,7 +56,44 @@ class SonaraAutoService : MediaLibraryService(), SonaraAutoBus.Listener {
       browser: MediaSession.ControllerInfo,
       params: LibraryParams?
     ): ListenableFuture<LibraryResult<MediaItem>> =
-      Futures.immediateFuture(LibraryResult.ofItem(SonaraAutoItems.root(), params))
+      Futures.immediateFuture(LibraryResult.ofItem(SonaraAutoItems.root(), rootParams(params)))
+
+    // The car's search screen and "search SONARA for ..." show the matching mood tiles.
+    override fun onSearch(
+      session: MediaLibrarySession,
+      browser: MediaSession.ControllerInfo,
+      query: String,
+      params: LibraryParams?
+    ): ListenableFuture<LibraryResult<Void>> {
+      session.notifySearchResultChanged(browser, query, SonaraAutoBus.searchMoods(query).size, params)
+      return Futures.immediateFuture(LibraryResult.ofVoid())
+    }
+
+    override fun onGetSearchResult(
+      session: MediaLibrarySession,
+      browser: MediaSession.ControllerInfo,
+      query: String,
+      page: Int,
+      pageSize: Int,
+      params: LibraryParams?
+    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+      val found = SonaraAutoBus.searchMoods(query).map { SonaraAutoItems.mood(it) }
+      return Futures.immediateFuture(LibraryResult.ofItemList(pageOf(found, page, pageSize), params))
+    }
+
+    // The Change mood button.
+    override fun onCustomCommand(
+      session: MediaSession,
+      controller: MediaSession.ControllerInfo,
+      customCommand: SessionCommand,
+      args: Bundle
+    ): ListenableFuture<SessionResult> {
+      if (customCommand.customAction == SonaraAutoItems.ACTION_CHANGE_MOOD) {
+        SonaraAutoBus.changeMood()
+        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+      }
+      return super.onCustomCommand(session, controller, customCommand, args)
+    }
 
     override fun onGetItem(
       session: MediaLibrarySession,
@@ -69,8 +119,9 @@ class SonaraAutoService : MediaLibraryService(), SonaraAutoBus.Listener {
       return Futures.immediateFuture(LibraryResult.ofItemList(pageOf(all, page, pageSize), params))
     }
 
-    // A tap on a mood or on the current track, or a voice search. Moods go to JS right away; the play()
-    // that Media3 sends next is folded into the mood choice by SonaraAutoBus.
+    // A tap on a mood or on the current track, or a voice search ("play chill on SONARA", English or
+    // Hungarian mood names). Moods go to JS right away; the play() that Media3 sends next is folded into the
+    // mood choice by SonaraAutoBus. A search that names no mood just plays (resumes the set).
     override fun onAddMediaItems(
       mediaSession: MediaSession,
       controller: MediaSession.ControllerInfo,
@@ -98,10 +149,12 @@ class SonaraAutoService : MediaLibraryService(), SonaraAutoBus.Listener {
 
   override fun onCreate() {
     super.onCreate()
+    SonaraAutoArt.init(packageName)
     val mirror = SonaraAutoPlayer(Looper.getMainLooper())
     player = mirror
     val builder = MediaLibrarySession.Builder(this, SonaraAutoForwardingPlayer(mirror), callback)
       .setId("sonara-auto")
+      .setMediaButtonPreferences(buttons())
     launchIntent()?.let { builder.setSessionActivity(it) }
     session = builder.build()
     SonaraAutoBus.addListener(this)
@@ -142,12 +195,42 @@ class SonaraAutoService : MediaLibraryService(), SonaraAutoBus.Listener {
 
   override fun onLabelsChanged() {
     val s = session ?: return
+    s.setMediaButtonPreferences(buttons())
     s.notifyChildrenChanged(SonaraAutoItems.ROOT_ID, 2, null)
     s.notifyChildrenChanged(SonaraAutoItems.MOODS_ID, children(SonaraAutoItems.MOODS_ID)?.size ?: 0, null)
     s.notifyChildrenChanged(SonaraAutoItems.NOW_ID, 1, null)
   }
 
   // ---- browse tree ----
+
+  private fun buttons(): ImmutableList<CommandButton> = ImmutableList.of(
+    SonaraAutoItems.changeMoodButton(label(SonaraAutoBus.labels.changeMood, R.string.sonara_auto_change_mood))
+  )
+
+  // Root hints: grids by default (Moods), search supported. The caller's own flags and extras are kept.
+  private fun rootParams(params: LibraryParams?): LibraryParams {
+    val extras = Bundle()
+    params?.extras?.let { extras.putAll(it) }
+    extras.putAll(SonaraAutoItems.rootExtras())
+    return LibraryParams.Builder()
+      .setOffline(params?.isOffline ?: false)
+      .setRecent(params?.isRecent ?: false)
+      .setSuggested(params?.isSuggested ?: false)
+      .setExtras(extras)
+      .build()
+  }
+
+  // The car draws artwork from content:// URIs it was granted. Read access to the /art/ prefix of
+  // SonaraAutoArtProvider (generated tiles only) goes to each verified car host; never to other apps.
+  private fun grantArtwork(pkg: String) {
+    if (pkg == packageName || pkg !in CAR_HOSTS) return
+    val base = SonaraAutoArt.baseUri() ?: return
+    try {
+      grantUriPermission(pkg, base, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+    } catch (e: Exception) {
+      // the host is gone or not installed: no artwork, everything else still works
+    }
+  }
 
   private fun label(fromJs: String?, res: Int): String = fromJs ?: getString(res)
 

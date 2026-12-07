@@ -23,5 +23,14 @@
         <action android:name="android.media.browse.MediaBrowserService" />
       </intent-filter>
     </service>
+    <!-- Glass artwork tiles for the car (generated in memory, read-only). Not exported: SonaraAutoService grants
+         read access to the /art/ prefix to verified car hosts only. -->
+    <provider
+      android:name="expo.modules.sonaraauto.SonaraAutoArtProvider"
+      android:authorities="${applicationId}.sonaraauto.art"
+      android:exported="false"
+      android:grantUriPermissions="false">
+      <grant-uri-permission android:pathPrefix="/art/" />
+    </provider>
   </application>
 </manifest>
