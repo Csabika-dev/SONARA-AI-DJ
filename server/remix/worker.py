@@ -1435,6 +1435,9 @@ def cmd_selftest(req_id, args):
             raise WorkerError(device, "%s could not compile the separation model: %s" % (OV_LABEL[device][0].upper() + OV_LABEL[device][1:], str(exc)[:200]))
         compile_ms = round((time.monotonic() - started) * 1000)
     if device == "cuda":
+        # The first CUDA call loads cuDNN/cuFFT and picks kernels (seconds). OpenVINO's compile is not timed either,
+        # so warm up on a short clip first: the measurement is the steady speed a real separation gets.
+        separate_tensor(model, synth_signal(1.0, model.samplerate), device, req_id, stage="warmup")
         torch.cuda.synchronize()
     start = time.monotonic()
     if device in OV_KINDS:
