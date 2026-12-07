@@ -1,145 +1,410 @@
 # SONARA
 
-**One button. One mood. An entire DJ performance.**
+[![Android APK](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/android.yml/badge.svg)](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/android.yml)
+[![Firefox add-on](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/firefox-addon.yml/badge.svg)](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/firefox-addon.yml)
+[![Latest release](https://img.shields.io/github/v/release/Csabika-dev/SONARA-AI-DJ)](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest)
 
-SONARA is an autonomous AI DJ. Pick a mood (or describe one in your own words), press START, and it plays a whole
-set: it plans an energy journey, chooses every track, and mixes from one into the next the way a DJ would, with
-tempo-matched blends, bass swaps, filter sweeps and echo-outs. You control it from the desktop app or from your
-Android phone.
+**🌐 Website:** [csabika-dev.github.io/SONARA-AI-DJ](https://csabika-dev.github.io/SONARA-AI-DJ/) · **Found a bug?** [Open an issue](https://github.com/Csabika-dev/SONARA-AI-DJ/issues/new)
 
-It runs on your own computer: a small Node server, a desktop web app in your browser, and an optional phone remote.
+<img alt="SONARA logo" src="site/assets/logo.svg" width="96">
 
-## Features
+**One button. One mood. An entire DJ performance - an AI DJ that runs on your own computer and mixes a whole set for you.**
 
-- **16 moods**, from Club, Techno and Deep House to Chill, Late Night and Focus, plus **Describe a vibe**
-  ("start melodic, build into peak-time techno, never lose momentum").
-- **Energy journeys**: every mood has an energy and tempo curve over the set; an intensity slider pushes it up or down.
-- **Track selection** with a 2-step look-ahead: tempo, harmonic (Camelot) compatibility, energy, genre, artist
-  variety and flow are all weighed, and every pick comes with its reasons.
-- **Real DJ transitions** (your own music): phrase-aligned blends with tempo matching and a bass swap so two bass lines
-  never play together, short bass-swap mixes for clashing keys, filter sweeps, echo-outs and hard cuts into drops.
-  Beat phase is kept locked during the overlap.
-- **Local audio analysis**: BPM, key, energy, danceability, intro/outro, drops and breakdowns, meter (4/4 or 3/4) and
-  labelled sections (intro, verse, chorus, build, breakdown, drop, outro) are computed in your browser by SONARA's own
-  signal processing and cached on disk. Nothing is uploaded. Tracks analysed by an older SONARA are re-analysed
-  quietly in the background.
-- **Sound shaping**: 8 sound profiles (Club, Hard Bass, Subwoofer, Techno, Festival, Studio, Balanced, Night) and your
-  own custom ones, bass/mid/treble, bass boost, 10-band graphic EQ, 2 parametric bands, reverb, delay, stereo width,
-  compressor, loudness normaliser and filter. A limiter, a safety monitor and a soft clipper protect your speakers.
-- **Phone remote** (Android): start/stop, pause, skip, mood, volume, intensity and sound settings over your Wi-Fi,
-  secured with a 6-digit pairing code.
-- **Self-healing playback**: unplayable or broken tracks are skipped without interrupting the music; a session
-  survives a browser reload for two hours (it remembers what it played). Small libraries keep playing: when every
-  track has been heard, the least recently played ones come back.
-- **Remix Studio** (your own music): instrumentals, acapellas, rebalanced mixes and extended drums-only intros, made
-  on your computer by stem separation (Demucs) and played in sets like any other track. See [Remix Studio](#remix-studio).
+Pick a mood (or describe one in your own words) and press **START**. SONARA plans an energy journey, chooses every track and mixes from one into the next the way a DJ would: tempo-matched blends, bass swaps, filter sweeps and echo-outs. It plays your own music files or YouTube Music. You control it from the desktop page in your browser, from your Android phone, or from the Claude app.
+
+> Not affiliated with or endorsed by YouTube, Google, Anthropic, NVIDIA or Intel. YouTube, YouTube Music and the music you play belong to their rights holders. SONARA does not include or redistribute any music.
+
+**About the labels below:** the latest release is **0.6.0**. Items marked **(next release)** are already in the code on `main` and arrive with the next release. Items marked **(experimental)** are built but not yet confirmed on real hardware, so expect rough edges. Items marked **(off by default)** have to be switched on.
+
+## What you get (30-second version)
+
+- **🎧 One-tap moods** - 16 moods, from Club, Techno, Hard Techno and Deep House to Chill, Late Night, Melancholic and Focus. Each one sets genres, tempo and energy for the set.
+- **💬 Describe a vibe** - type what you want ("start melodic, build into peak-time techno, never lose momentum") in English or Hungarian. Seasonal and occasion themes (Christmas, Halloween, a wedding) pick well-known songs instead of a club style.
+- **📈 Energy journeys** - every set follows a planned energy and tempo curve. The **Intensity** slider pushes it softer or harder, and the Live view draws the curve with a dot for every played track.
+- **🎚️ Real DJ transitions** - six mixing styles (smooth blend, bass swap, filter sweep, echo out, cut on the drop, crossfade) placed on 32-beat phrases, with tempo matching and locked beats. Key-compatible (Camelot) tracks are preferred.
+- **🧠 Smart track picks** - genre, tempo, key, energy, artist variety and your taste are weighed with a look-ahead, and no track repeats within 20 tracks. Every pick comes with its reasons.
+- **🔬 Local audio analysis** - BPM, key, beat grid, sections, drops, energy, loudness and vocals are measured in your browser and cached on disk. Nothing is uploaded. About 2x faster with identical results (next release).
+- **🎵 Three music sources** - your own music folder, YouTube Music (official embedded players), or YouTube Music with full mixing through the SONARA Capture extension for Chrome.
+- **👍 Learns your taste** - Like, Dislike and Ban the playing track. Early skips count too.
+- **🔊 Sound shaping** - 8 sound profiles plus your own, bass boost, a 10-band EQ, 2 parametric bands, reverb, delay, width, compressor and filter. A limiter and a safety monitor protect your speakers. Pick the output device (Chrome and Edge).
+- **⏺️ Record and save the set** - record exactly what you hear (WebM/Opus or WAV) with a cue-sheet tracklist, or save the tracklist as text, `.m3u8` or `.json`.
+- **🤖 AI planner of your choice** - free local AI (Ollama or LM Studio, one-click setup on Windows), the Claude API, or SONARA's own built-in planner. If anything fails, the built-in planner takes over, so the music always starts.
+- **🧩 DJ from the Claude app** - an MCP server lets Claude Desktop or Claude Code run SONARA with your normal Claude plan, no API key.
+- **🎛️ Remix Studio** - instrumentals, acapellas, rebalanced mixes, extended intros, vocal remixes with a new beat, and key- and tempo-matched mashups of your own tracks, made on your computer with Demucs. **Auto remix** prepares remixes during a set.
+- **⚡ Graphics first** - remixes and the free AI run on an NVIDIA card first, then Intel Arc/Iris graphics (OpenVINO), then the NPU only when it is faster than the processor, then the processor (next release, experimental on Intel graphics and NPUs).
+- **🖥️ Performance tiers** - SONARA looks at your processor, memory and graphics and picks High, Balanced or Low, so playback always gets enough of the processor (next release).
+- **🔄 Automatic updates** - checks GitHub for a new release, never installs while a set plays, rolls back if something goes wrong (next release).
+- **📱 Android phone remote** - pair with a QR code, then start, stop, skip, change mood, volume, intensity and sound over your Wi-Fi. Lock-screen controls and hardware volume keys work too.
+- **📴 Phone on its own** - the phone mixes a set by itself, from its own music folder or YouTube Music, with an optional on-device AI planner. No computer needed (next release, experimental).
+- **🚗 Drive screen and Android Auto** - a big-button screen for a car mount, and SONARA moods and controls in Android Auto, with voice search (next release, experimental).
+- **🦊 SONARA for YouTube Music** - a separate Chrome and Firefox extension that turns music.youtube.com itself into a two-deck DJ. No server, no account.
+- **🌍 English and Hungarian** - the whole desktop page and the phone app, switchable at any time.
+- **💸 Free** - open source (GPL-3.0), no ads, no account. Everything runs at home.
+
+Details for every item are further down.
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 22 or newer and a Chromium-based browser (Chrome, Edge) or Firefox.
+1. **Install [Node.js](https://nodejs.org) 22 or newer**, and use Chrome, Edge or Firefox.
+2. **Download SONARA** (the green **Code** button → **Download ZIP**, or `git clone https://github.com/Csabika-dev/SONARA-AI-DJ.git`), then in the folder run:
+   ```bash
+   npm install
+   npm start
+   ```
+   **Windows:** after `npm install` you can double-click **`start-sonara.cmd`** instead.
+3. **Open http://localhost:4870**, click the page once (browsers only play sound after a click), set your music folder in **Settings**, pick a mood and press **START**.
 
-```bash
-npm install
-npm start
-```
+Then work through the [guides](#-guides) below - start with [Start your first set](#start-your-first-set).
 
-Then open **http://localhost:4870** on the same computer.
+## Contents
 
-1. Open **Settings** (gear icon) and set your **music folder** (SONARA uses your `Music` folder if it exists). It
-   scans MP3, FLAC, WAV, OGG, M4A, AAC and Opus files and analyses them in the background; the status line shows the
-   progress.
-2. Pick a mood, press **START**.
+- [What you get (30-second version)](#what-you-get-30-second-version)
+- [SONARA at a glance](#️-sonara-at-a-glance)
+- [Installing](#installing) - [Windows](#windows) · [Mac](#mac) · [Linux](#linux) · [Phone](#phone) · [Browser extensions](#browser-extensions)
+- [📖 Guides](#-guides) - step by step for every feature
+- [Feature reference](#feature-reference) - music sources, AI planner, Claude app, Remix Studio, devices and performance, updates, phone app, keys and settings
+- [Privacy](#-privacy) · [Security](#how-its-built-security)
+- [Roadmap](#️-roadmap) · [Development](#development) · [Credits](#-credits) · [License](#license)
 
-Keys: **Space** pauses or resumes, **→** skips, **Esc** closes the Sound drawer.
+---
 
-Settings live in `data/` (git-ignored): `config.json` (music folder, AI planner), `tokens.json` (paired phones) and
-`analysis/` (the analysis cache). Set `PORT` to use another port.
+## 🖥️ SONARA at a glance
 
-### AI planner for "Describe a vibe": free local AI, Claude, or built-in
+| Page / Part | What you can do |
+|---|---|
+| **Start** | Pick the music source, one of 16 **moods** or **Describe a vibe**, set **Intensity**, press **START**. The first-run **welcome guide** (music source, AI planner, phone remote) can be reopened from Settings |
+| **Live** | On-air and next deck, the coming transition and its harmonic fit, transport (pause, skip, stop), the **energy journey** curve, what the AI DJ is doing, **Listening ahead** (analysis of the next track), the queue, **Like / Dislike / Ban**, a beat-reactive **visualizer**, **Record this mix** and **Save this set** |
+| **Sound drawer** | Master meter with clip LED and limiter meter, **sound profiles** (pick or save), bass / mid / treble, **bass boost**, **10-band EQ**, 2 parametric bands, reverb, delay, width, compressor, loudness and filter. Not available in plain YouTube mode |
+| **Remix Studio** (Remix tab) | Engine setup, **Instrumental**, **Acapella**, **Rebalance**, **Extended intro**, **Vocal remix**, **Mashup** with **Suggest pairs**, **Automatic** (Off / Suggest / Auto), the job queue and your finished remixes with an Original / Remix A/B toggle |
+| **Settings** | Remix, **Library** (music folder), **AI planner**, **Audio output**, **Phone remote** (QR, pairing code, forget phones), Language, Appearance (liquid glass Full / Lite / Off), **Performance** (next release), **Updates** (next release) |
+| **Phone app** (SONARA Remote) | **Play** (transport, now playing, countdown to the next transition, energy, volume, intensity, bass boost, quick EQ, coming up), **Mood**, **Sound**, lock-screen controls. On this phone (next release, experimental): **Library** and **AI** tabs too |
+| **Drive screen** (phone, next release, experimental) | Now playing in large type, a big play/pause circle, **Next**, a grid of mood tiles and **Exit**. Opened with the **Drive** button in the phone's header |
+| **Android Auto** (next release, experimental) | A **Moods** grid, **Now playing**, play/pause, next and **Change mood**; voice search such as "Play chill on SONARA" (Hungarian mood names work too) |
+| **SONARA Capture** (Chrome extension) | Opens and controls two pinned YouTube Music tabs (**SONARA Deck A / B**) and passes their live audio to SONARA for full mixing |
 
-When you describe a vibe in your own words, an AI turns it into an energy journey (genres, tempo and energy per
-phase, search queries). **Settings → AI planner** chooses who does that:
+---
+
+## Installing
+
+**System requirements**
+
+- Windows, macOS or Linux with **Node.js 22 or newer**.
+- **Chrome, Edge or Firefox** for the desktop page. Full YouTube Music mixing needs **Chrome 116+**. The output device picker needs Chrome or Edge.
+- Optional, for Remix Studio: a download of about 3.9 GB with an NVIDIA graphics card (about 1 GB on the processor only), plus room for the stem cache (up to 10 GB by default).
+- Phone: an Android phone (64-bit or 32-bit ARM). The on-device AI needs a 64-bit (arm64) phone with at least 5 GB of RAM.
+
+SONARA keeps its settings in `data/` inside the SONARA folder (`config.json`, `tokens.json`, `taste.json`, the analysis cache and stems). On Windows the remix engine and the AI models are in `%LOCALAPPDATA%\Sonara` instead. None of it is sent anywhere.
+
+### Windows
+
+1. Install [Node.js](https://nodejs.org) 22 or newer (the LTS installer is fine).
+2. Download SONARA: the green **Code** button → **Download ZIP**, and extract it. Or clone it with git (then updates are a simple fast-forward).
+3. Open a terminal in the SONARA folder and run `npm install` once.
+4. Double-click **`start-sonara.cmd`**. It starts SONARA and opens http://localhost:4870 after 2 seconds. Close its window to stop SONARA.
+5. The first time, Windows asks whether Node.js may use the network. Allow it for **Private networks** (the phone needs this).
+
+| File | What it does |
+|---|---|
+| `start-sonara.cmd` | Starts SONARA through the launcher and opens the page in your browser |
+| `npm start` | Same, from a terminal (`node server/launcher.js`; restarts SONARA after an update) |
+| `node server/index.js` | Starts SONARA without the launcher (no automatic restart after an update) |
+| `npm run mcp` | Starts the MCP server for the Claude app by hand |
+| `npm run benchmark:ai` | Times the remix engine and the AI planner on each device (next release) |
+
+### Mac
+
+1. Install [Node.js](https://nodejs.org) 22 or newer.
+2. Download or clone SONARA, open **Terminal** in its folder and run `npm install`.
+3. Run `npm start` and open http://localhost:4870.
+
+Good to know: the one-click free AI setup can't install Ollama on a Mac. Install it from [ollama.com/download](https://ollama.com/download) first, then press **Set up free AI**. Remix Studio uses Apple's graphics (MPS) on a Mac when PyTorch finds them, otherwise the processor. CUDA and OpenVINO (Intel graphics, NPUs) are for Windows and Linux only.
+
+### Linux
+
+1. Install Node.js 22 or newer (from [nodejs.org](https://nodejs.org) or your distribution, if it is new enough).
+2. Clone or download SONARA and run `npm install` in its folder.
+3. Run `npm start` and open http://localhost:4870.
+
+For free local AI, install Ollama yourself first (`curl -fsSL https://ollama.com/install.sh | sh`). SONARA never runs that command for you. Remix Studio uses an NVIDIA card through CUDA when one works, otherwise the processor. Intel graphics and NPUs through OpenVINO (next release, experimental) are supported on x64 Linux.
+
+**NVIDIA ARM (DGX Spark, Linux aarch64)** (next release, experimental): use a native ARM64 Node.js. Setup installs a CUDA 13 build of PyTorch. Not yet run on real hardware.
+
+### Phone
+
+The Android app is **SONARA Remote**. Every release has a ready-to-install `sonara-remote.apk`.
+
+1. On the phone, open https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest and tap **sonara-remote.apk** under *Assets* (direct link: [sonara-remote.apk](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest/download/sonara-remote.apk)).
+2. Open the file. Android asks whether your browser may **install unknown apps**: tap *Settings*, turn on *Allow from this source*, go back and tap *Install*.
+3. If Play Protect warns about an unknown developer, tap *More details → Install anyway*. The app isn't in the Play Store.
+4. Pair it with SONARA on your computer: see [Pair your phone](#pair-your-phone).
+
+The 0.6.0 APK is the remote only. Phone-only mode, the Drive screen, Android Auto and the update card come with the next release.
+
+**Updating:** install the newer APK over the old one; the pairing is kept. If Android refuses ("App not installed"), uninstall SONARA Remote first and pair again. Each release also has `sonara-remote.apk.sha256` to check the download.
+
+**Battery settings (HyperOS, MIUI, OxygenOS and similar).** Some phones stop background apps aggressively, which can cut the lock-screen controls or a phone-only set. If that happens:
+
+- **Xiaomi HyperOS / MIUI:** long-press SONARA Remote → **App info** → **Battery saver** (or **Battery**) → **No restrictions**, and turn on **Autostart**.
+- **OnePlus OxygenOS:** **App info** → **Battery** → **Unrestricted** (or **Don't optimise**).
+- Other phones: look for the app's battery setting and pick the unrestricted option.
+
+**Android Auto with a sideloaded APK** (next release, experimental). Android Auto only shows apps from the Play Store unless you allow others:
+
+1. Open the **Android Auto** settings on the phone.
+2. Scroll down and tap **Version** about 10 times until it asks to turn on developer settings. Allow it.
+3. Open the three-dot menu → **Developer settings** and turn on **Unknown sources**.
+4. Reconnect the phone to the car. SONARA appears with the other media apps.
+
+More detail (building the APK yourself, signing, firewall notes): [mobile/README.md](mobile/README.md).
+
+### Browser extensions
+
+There are two separate extensions.
+
+**SONARA Capture** (Chrome 116+ only) - needed for **YouTube Music (full mixing)**:
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. **Load unpacked** → pick the `extension/` folder inside SONARA.
+3. Reload the SONARA page.
+
+It doesn't work in Firefox or Safari. Details and privacy notes: [extension/README.md](extension/README.md).
+
+**SONARA for YouTube Music** (Chrome 121+, Firefox 140+) - a standalone DJ panel on music.youtube.com, no SONARA server needed:
+
+1. Run `npm run build:ytm`.
+2. **Chrome / Edge:** `chrome://extensions` → Developer mode → **Load unpacked** → `extension-ytm/dist/chrome`.
+3. **Firefox:** `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → `extension-ytm/dist/firefox/manifest.json` (allow music.youtube.com, www.youtube.com and www.youtube-nocookie.com when asked). Releases also carry a Firefox zip; signing is described in [docs/FIREFOX-SIGNING.md](docs/FIREFOX-SIGNING.md).
+4. Open music.youtube.com and use the **SONARA** button.
+
+More: [extension-ytm/README.md](extension-ytm/README.md).
+
+---
+
+## 📖 Guides
+
+Click a guide to open it. A path like **Settings → AI planner** means: open **Settings** (gear icon), then the **AI planner** section.
+
+### Getting started
+
+<details>
+<summary id="start-your-first-set"><b>Start your first set</b></summary>
+
+1. Start SONARA (`npm start` or `start-sonara.cmd`) and open http://localhost:4870. Click anywhere in the page once.
+2. **Settings → Library**: set your **music folder** (SONARA uses your `Music` folder if it exists). It scans MP3, FLAC, WAV, OGG, M4A, AAC and Opus files, reads their tags and artwork, and analyses them in the background. The status line shows the progress.
+3. On **Start**, keep **Your music** as the source, pick a mood and press **START**.
+4. The **Live** view shows what plays now, what comes next and how the DJ will mix into it. Press **Space** to pause, **→** to skip.
+5. Like or dislike tracks as they play. SONARA remembers it for the next sets.
+</details>
+
+<details>
+<summary><b>Plan a journey with AI ("Describe a vibe")</b></summary>
+
+1. On **Start**, choose **Describe a vibe** and type what you want, for example "Sunset to midnight: deep house, then melodic techno, peak at the end". Hungarian works too.
+2. Press **START**. The AI planner turns it into phases with genres, tempo and energy. Which planner does this is chosen in **Settings → AI planner** (see the next guide).
+3. Move **Intensity** if the whole set should be softer or harder.
+4. Themes such as "Christmas party" or "wedding" pick well-known songs with a wide tempo window instead of a club style.
+
+If the planner is slow or fails, SONARA uses its built-in planner, so the music always starts.
+</details>
+
+<details>
+<summary><b>Set up free AI in one click</b></summary>
+
+1. Open **Settings → AI planner** (or the welcome guide's AI step) and press **Set up free AI**.
+2. **Windows:** if Ollama is missing, SONARA downloads the official installer, checks its signature and installs it for your user (no admin rights). **Mac / Linux:** install Ollama yourself first.
+3. SONARA starts Ollama on this computer only (`127.0.0.1`) and downloads the recommended model, `qwen2.5:3b` (about 2 GB), unless you already have a chat model.
+4. It selects the model, runs **Test** and shows **Free AI is ready ✓**.
+
+You can cancel the download or the model pull (not the short install step itself); pressing the button again continues where it stopped. Closing the page doesn't stop the setup.
+
+**Intel laptops** (next release, experimental): when SONARA finds Intel graphics or an NPU, **Settings → AI planner** also offers a small model that runs on them through OpenVINO. A short self-test at setup picks the device.
+
+Doing it by hand, LM Studio, and the time limits: see [AI planner](#ai-planner) below.
+</details>
+
+<details>
+<summary id="pair-your-phone"><b>Pair your phone</b></summary>
+
+1. Phone and computer on the **same Wi-Fi**. On Windows, Node.js must be allowed on **Private networks**.
+2. On the computer, open **Settings → Phone remote**. It shows a QR code, the address (for example `192.168.1.20:4870`) and a 6-digit **pairing code**.
+3. Scan the QR code with the phone camera or in the app. It opens a small `/link` page that hands the code to SONARA Remote (or offers the APK if the app isn't installed). Or type the address and the code in the app.
+4. The phone remembers the pairing and reconnects by itself. **Forget** in the app removes it. **Forget paired phones** in Settings revokes every phone.
+
+From the next release the pairing code changes after each successful pairing, so a used code can't be used again.
+</details>
+
+### Phone and car
+
+<details>
+<summary><b>Use the phone on its own (no computer)</b> (next release, experimental)</summary>
+
+1. Install the new APK. On the **Connect** screen choose **On this phone** instead of **Remote for my computer**. The choice is remembered.
+2. **Library** tab: pick a music folder with Android's folder picker (SONARA asks for no all-files permission). Tracks are analysed on the phone. Or choose **YouTube Music**: whole songs one after another, without beatmatching.
+3. Optional **AI** tab: download the on-device planner (Qwen2.5 1.5B, about 1.07 GB, checked after download). A self-test picks the graphics, the NPU (only when faster) or the processor. It needs a 64-bit phone with at least 5 GB of RAM. Without it, the built-in planner plans the set.
+4. **Play**, **Mood** and **Sound** work as in remote mode.
+</details>
+
+<details>
+<summary><b>Drive mode and Android Auto</b> (next release, experimental)</summary>
+
+1. On the phone, tap **Drive** in the header. You get very large buttons: play/pause, **Next** and mood tiles. The screen stays on. **Exit** goes back.
+2. For Android Auto with the APK from GitHub, turn on **Unknown sources** first: see [Phone](#phone).
+3. In the car, open SONARA from the media apps. Pick a mood tile, or say "Play chill on SONARA". **Change mood** moves to the next mood.
+
+Both work in remote mode and in phone-only mode. The look in a real car has not been checked yet.
+</details>
+
+### More
+
+<details>
+<summary><b>Make a remix in Remix Studio</b></summary>
+
+1. Open the **Remix** tab and press **Set up remix engine**. The page shows the download size first (about 3.9 GB with an NVIDIA card, about 1 GB on the processor only). You need no Python of your own.
+2. Pick one of your tracks and a recipe: **Instrumental**, **Acapella**, **Rebalance**, **Extended intro** or **Vocal remix**.
+3. For a vocal remix, pick a style (house, deep house, tech house, techno, melodic techno, progressive house, drum and bass, hip-hop, R&B) and adjust the sliders.
+4. Wait for the job in the queue to finish, listen with the **Original / Remix** toggle, and add it to the running set if you like.
+5. **Mashup → Suggest pairs** ranks pairs from your library with the key shift and tempo change each needs.
+
+YouTube tracks can't be remixed. More in [Remix Studio](#remix-studio).
+</details>
+
+<details>
+<summary><b>Let Claude DJ (Claude Desktop or Claude Code)</b></summary>
+
+1. Run `npm install` in the SONARA folder (again after every update).
+2. Start SONARA, open http://localhost:4870 and click the page once.
+3. Add the MCP server (see [Claude app](#claude-app-mcp) for Claude Desktop):
+   ```bash
+   claude mcp add sonara --scope user -e SONARA_URL=http://127.0.0.1:4870 -- node /path/to/Sonara/server/mcp.js
+   ```
+4. Ask Claude, for example: "Plan a 60-minute sunset set that starts with deep house and peaks with melodic techno, then start it."
+</details>
+
+<details>
+<summary><b>Keep SONARA up to date</b> (next release)</summary>
+
+1. Start SONARA with `npm start` or `start-sonara.cmd` (both use the launcher, which restarts SONARA after an update).
+2. **Settings → Updates**: **Install automatically** (default), **Only tell me** or **Off**.
+3. SONARA checks about 30 seconds after start and then every 6 hours. It never installs while a set is playing. Afterwards the page reloads by itself, and so does the Capture extension.
+4. The phone app shows a card with a **Download** button when a newer APK is out. **Later** hides that version.
+
+Until then, update by hand: `git pull` (or download the new ZIP), then `npm install`.
+</details>
+
+<details>
+<summary id="pick-a-performance-tier"><b>Pick a performance tier</b> (next release)</summary>
+
+1. Open **Settings → Performance**.
+2. **Auto** (default) reads your processor threads, memory and graphics: **Low** with 4 or fewer threads or less than 8 GB of RAM, **High** with 8 or more threads, 16 GB or more and a strong graphics card, otherwise **Balanced**.
+3. Or choose **High**, **Balanced** or **Low** yourself. Low uses the Lite glass look and waits longer between background analyses, so playback keeps the processor.
+</details>
+
+<details>
+<summary><b>Benchmark the AI devices at home</b> (next release)</summary>
+
+1. Make sure no set is playing, and set up the remix engine first.
+2. Run `npm run benchmark:ai`. It times stem separation and the planner model on CUDA, Intel graphics, the NPU and the processor (and Ollama, if it runs) and prints a table. It keeps the graphics and the NPU busy for a few minutes.
+3. Options go after `--`, for example `npm run benchmark:ai -- --only llm --seconds 10`: `--only separation` or `--only llm`, `--devices`, `--seconds 1-30`, `--ollama-model`, `--json`.
+
+It downloads nothing, and SONARA never runs it by itself.
+</details>
+
+### When something goes wrong
+
+<details>
+<summary><b>No sound after START</b></summary>
+
+Browsers only play audio after you click the page. Open http://localhost:4870 and click anywhere in it once. The same applies when Claude or the phone starts a set.
+</details>
+
+<details>
+<summary><b>The phone can't connect</b></summary>
+
+1. Phone and computer must be on the **same Wi-Fi** (not a guest network).
+2. On Windows, allow Node.js on **Private networks** in the firewall, and make sure your Wi-Fi is set to **Private**.
+3. Check the address and the 6-digit code in **Settings → Phone remote**, or scan the QR code again. More in [mobile/README.md](mobile/README.md).
+</details>
+
+<details>
+<summary><b>The SONARA MCP server shows as failed in Claude</b></summary>
+
+Run `npm install` again in the SONARA folder and check `node --version` (Node 22 or newer). If Claude finds an old `node`, put the full path in `command`. Details in [Claude app](#claude-app-mcp).
+</details>
+
+<details>
+<summary><b>The Capture decks don't connect</b></summary>
+
+Follow the checklist under the source switch: install the extension, **Open decks**, then **Connect decks** (SONARA icon, **Alt+Shift+S**, or right-click each deck tab). The SONARA page must stay open: about a second after it closes, both decks pause.
+</details>
+
+<details>
+<summary><b>Android stops the app in the background</b></summary>
+
+Some phones (HyperOS, MIUI, OxygenOS) stop background apps, which cuts the lock-screen controls or a phone-only set. Set the app's battery use to unrestricted: see [Phone](#phone).
+</details>
+
+---
+
+## Feature reference
+
+### Music sources
+
+Choose the source on the **Start** screen.
+
+| | Your music | YouTube Music | YouTube Music (full mixing) |
+|---|---|---|---|
+| Where the music comes from | Files in your music folder, streamed by the local server | YouTube Music songs in the official YouTube player | Two YouTube Music tabs (**SONARA Deck A / B**) whose live audio the SONARA Capture extension passes to SONARA |
+| Needs | Nothing extra | Nothing extra | Chrome 116+ with [SONARA Capture](extension/README.md), one click per deck each session; YouTube Premium recommended |
+| Beatmatching and tempo change | Yes (pitch-preserving: blends beatmatch over tempo gaps up to about 6 %, the deck rate stays within ±8 %) | No | Yes (the tab's own pitch-preserving rate) |
+| BPM, key and structure | Measured by SONARA | Estimated from the genre (marked as estimated) | Measured by a fast "pre-listen" of the next track on the idle deck |
+| Transitions | Blend, bass swap, filter, echo out, cut | Volume crossfade | Blend, bass swap, filter, echo out, cut |
+| EQ, effects, profiles, recording | Yes | No (the Sound drawer explains why) | Yes |
+
+- **Your music:** the folder is scanned recursively; ID3 and FLAC tags, artwork and duration are read. Files are only reachable by their id, never by path.
+- **YouTube search:** with `YOUTUBE_API_KEY` set, discovery uses the official YouTube Data API v3 (10,000 quota units a day; a search costs 100). Without it, SONARA uses YouTube Music's own web search, which is unofficial and may change.
+- **Plain YouTube mode** limits are on purpose: YouTube's terms forbid taking the audio out of its player, so SONARA only sets each player's volume and timing. The two players stay visible (at least 200×200) in a small dock in a bottom corner. You can **minimise**, **expand** or **move** the dock. Videos that refuse embedding are skipped.
+- **Full mixing:** pick **YouTube Music (full mixing)** and follow the checklist under the source switch: install the extension → **Open decks** → **Connect decks** (click the SONARA icon, press **Alt+Shift+S**, or right-click each deck tab). Ads are detected: SONARA never mixes into an ad, but ads still interrupt the flow. Nothing is downloaded or saved. Both decks pause about a second after the SONARA page closes. Known limits: [docs/ARCHITECTURE.md §6](docs/ARCHITECTURE.md#6-known-limitations).
+
+### The DJ engine
+
+- **Moods:** Club, Techno, Hard Techno, House, Deep House, Progressive House, EDM, R&B, Hip-Hop, Chill, Late Night, Summer, Melancholic, High Energy, Focus and Custom.
+- **Track selection** weighs genre, tempo, key (Camelot), energy, artist variety, flow and your taste, with a look-ahead. No repeats within 20 tracks. Small libraries keep playing: when every track has been heard, the least recently played come back.
+- **Transitions** are placed on 32-beat phrases with tempo matching up to about 6 %. A bass swap keeps two bass lines from playing together. FX automation adds drop builds and checks for low-end clashes.
+- **Queue:** specific tracks can be queued to play next (up to 50 waiting), for example by Claude.
+- **Self-healing playback:** broken tracks are skipped without stopping the music. After a page reload, SONARA remembers for two hours what it played and where the journey was, so starting the same mood again carries on without repeats.
+- **Analysis** runs in a Web Worker in your browser and is cached per track on the computer. Tracks analysed by an older SONARA are re-analysed quietly. The next release does the same work in about half the time, with identical results.
+
+### Sound
+
+- **8 sound profiles:** Club, Hard Bass, Subwoofer, Techno, Festival, Studio, Balanced, Night Mode, and your own saved ones.
+- Bass / mid / treble, **bass boost**, **10-band graphic EQ**, 2 parametric bands, reverb, delay, stereo width, compressor, loudness normaliser, filter.
+- A **limiter**, a **safety monitor** that trims the level when it gets too hot, and a soft clipper protect your speakers.
+- **Settings → Audio output** picks the speakers or headphones (for example a USB DJ interface). The choice is remembered. If the device is unplugged, SONARA falls back to the system default and switches back when it returns. If names show as "Output device 1, 2…", click **Show device names** (Chrome only reveals names after a one-time microphone permission, which SONARA stops immediately). Phones can switch it too.
+- **Record this mix** records exactly what you hear, as WebM/Opus or WAV, plus a cue-sheet tracklist. Nothing is uploaded. Not available in plain YouTube mode.
+- **Save this set** copies or downloads the played tracklist as text, `.m3u8` or `.json`, or opens the YouTube tracks as a playlist.
+
+### AI planner
+
+**Settings → AI planner** chooses who turns a described vibe into an energy journey:
 
 | Planner | Cost | What it needs |
 |---|---|---|
-| **Auto** (default) | free when a local model runs | a described vibe goes to the local model, then Claude (if configured), then the built-in parser; presets use Claude if configured, else their built-in shapes (they never wait for a local model) |
-| **Local AI** | free, private: nothing leaves your computer | [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) running on this computer |
-| **Claude API** | paid API usage | `ANTHROPIC_API_KEY`, or `ant auth login` once (the Anthropic CLI profile is picked up automatically); restart the server after setting it |
-| **Built-in** | free | nothing: SONARA's own mood parser, which understands phrases such as "start X … build into Y", "gradually", "never lose momentum" and "late-night drive" |
+| **Auto** (default) | free when a local model runs | a described vibe goes to the local model, then Claude (if set up), then the built-in planner |
+| **Local AI** | free, private | [Ollama](https://ollama.com) (port 11434) or [LM Studio](https://lmstudio.ai) (port 1234) on this computer |
+| **Claude API** | paid API usage | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`), or `ant auth login` once; restart the server after setting it |
+| **Built-in** | free | nothing: SONARA's own parser, which understands phrases such as "start X … build into Y", "gradually" and "never lose momentum" |
 
-Whatever goes wrong (no model running, a slow or confused model, no credentials), SONARA quietly falls back to the
-built-in parser, so the music always starts.
+- **By hand:** install Ollama and pull a model (`ollama pull qwen3:8b`; any 7-14B instruct model works). Or in LM Studio, load a model and **Developer → Start server**. Then **Settings → AI planner → Refresh**, pick a **Model** and press **Test**.
+- **Time limits:** the first request can take 10-60 s while the model loads. A plan gets at most 140 s: up to 120 s for the local model, and Claude only gets what is left (skipped below 20 s). Then the built-in planner takes over.
+- Local AI is only ever contacted on this computer (`127.0.0.1`, `localhost`, `[::1]`). Ollama "cloud" models (names ending in `-cloud`) are marked "(cloud)" and never picked automatically.
+- **OpenVINO on Intel graphics or NPU** (next release, experimental): a pinned Qwen2.5 1.5B Instruct INT4 model (0.92 GB) from huggingface.co, checked by size and SHA-256. Setup measures the Intel graphics, the NPU and the processor and keeps the best. In Auto it is preferred over Ollama when no NVIDIA card works. Measured on one Intel laptop only.
+- The choice is saved in `data/config.json` (key `ai`); `SONARA_AI_PROVIDER=auto|local|claude|builtin` overrides it at start. Routing details: [docs/FREE-AI.md](docs/FREE-AI.md).
 
-**Free local AI in one click**
+### Claude app (MCP)
 
-Open **Settings → AI planner** in SONARA (or the welcome guide's AI step) and press **Set up free AI**. One progress
-bar walks through the steps in plain words:
+SONARA includes an MCP server, so Claude Desktop or Claude Code can DJ with your normal Claude plan and no API key. Its 17 tools read the status and moods, search your library and YouTube, start, stop, pause, resume and skip, set the vibe, intensity, volume and sound, queue tracks, hand over a complete journey that Claude designs, and control auto remix and remixes. This is separate from the **Describe a vibe** box, which never uses the Claude app.
 
-1. Windows, if Ollama is missing: SONARA downloads the official installer (`https://ollama.com/download/OllamaSetup.exe`),
-   checks its Authenticode signature (it must be valid and signed by Ollama), and installs it silently for your Windows
-   user (no admin rights). If the check or the install fails, SONARA doesn't run it and links to ollama.com/download
-   instead. On macOS, install Ollama from ollama.com/download first. On Linux, run
-   `curl -fsSL https://ollama.com/install.sh | sh` first. SONARA never runs that command for you.
-2. SONARA starts Ollama on this computer only (`127.0.0.1`). It also allows the SONARA browser extension's origins, so
-   the extension can use the same model. On Windows it saves that for your user (`OLLAMA_ORIGINS`), so it still
-   works after a restart. If Ollama was already running without them, SONARA restarts it once. If the extension
-   says Ollama blocks it, press **Set up free AI** again: the button stays until that is fixed.
-3. If the recommended model (`qwen2.5:3b`, about 2 GB) is missing, SONARA downloads it. If you already have another
-   chat model, SONARA uses that one instead.
-4. SONARA selects it (**Local AI**, Ollama, that model), saves the setting, runs **Test** and shows
-   **Free AI is ready ✓**.
-
-You can cancel at any time. Pressing the button again continues where it stopped, and a partly downloaded installer or
-model is resumed. The server runs the setup, so closing or reloading the page doesn't stop it, and the page picks the
-progress up again. After a reboot, SONARA starts the installed Ollama when SONARA itself starts, but only when the saved
-setting uses Ollama. It never downloads anything by itself. The separate **Start Ollama** / **Download recommended
-model** buttons and the model list are under **Advanced**.
-
-**Free local AI by hand**
-
-1. Install [Ollama](https://ollama.com) and download a model: `ollama pull qwen3:8b` (any 7-14B instruct model works,
-   for example `llama3.1:8b` or `qwen2.5:7b`; the one-click `qwen2.5:3b` is faster but plans a little less carefully).
-   Ollama serves on port 11434 by itself.
-   Or use LM Studio: download a model, then **Developer → Start server** (port 1234).
-2. In SONARA open **Settings → AI planner**, keep **Auto** (or pick **Local AI**) and press **Refresh**. SONARA finds
-   what is running and picks a model; choose another one in the **Model** list if you like.
-3. Press **Test**. It shows something like `Planned "Sunset to midnight" in 8.4 s with qwen3:8b`, or why it failed.
-
-The first request can take 10-60 s while the model loads from disk. A plan gets at most 140 s in total: the local
-model gets up to 120 s, and in Auto, Claude (if configured) only gets the time that is left (it is
-skipped when less than 20 s remain); after that SONARA uses the built-in parser. If you leave the page, the
-request is cancelled. Local AI is only ever contacted on this computer (`127.0.0.1`, `localhost` or `[::1]`).
-Ollama "cloud" models (names ending in `-cloud`) run on ollama.com, so SONARA marks them "(cloud)" and never picks
-one automatically; embedding models are not listed, since they cannot plan. The choice is saved in
-`data/config.json` (key `ai`); `SONARA_AI_PROVIDER=auto|local|claude|builtin` overrides it at startup.
-`/api/health` reports which planner is active (the model name only to this computer and paired devices). How the
-planner routing works is described in [docs/FREE-AI.md](docs/FREE-AI.md).
-
-### Control SONARA from Claude (Claude Desktop or Claude Code, no API key)
-
-SONARA includes an MCP server, so the Claude app can DJ with your normal Claude subscription: read what is playing,
-start, stop, pause and skip, set the vibe, set intensity, volume and sound, queue specific tracks, and hand SONARA a
-complete journey that Claude designs itself (Claude designs the arc; SONARA picks, beat-matches and mixes the tracks).
-It uses your Claude plan's normal limits and needs no API key.
-
-This is separate from SONARA's own "Describe a vibe" box, which never uses the Claude app: here you ask Claude, and
-Claude hands the plan to SONARA.
-
-Before you connect Claude:
-
-1. Use **Node.js 22 or newer** and run `npm install` in the Sonara folder (again after every update: the MCP server
-   needs `@modelcontextprotocol/sdk`, which `npm start` does not).
-2. Start SONARA (`npm start`), open http://localhost:4870 (the DJ runs in that page) and **click anywhere in the
-   SONARA page once**. Browsers only play sound after a click on the page; until then Claude can start a set but you
-   hear nothing, and Claude tells you to click.
-
-The MCP server only talks to SONARA on this computer. If Claude can't find `node` (or finds an older one), put the
-full path to a Node 22+ `node` in `command` (e.g. `"C:\\Program Files\\nodejs\\node.exe"`; `which node` shows it on
-macOS/Linux). If you changed `PORT`, set `SONARA_URL` to the same port.
-
-**Claude Desktop:** edit `claude_desktop_config.json` (Windows: `%APPDATA%\Claude\claude_desktop_config.json`, macOS:
-`~/Library/Application Support/Claude/claude_desktop_config.json`; or **Settings → Developer → Edit Config**), add
-the `sonara` entry with the real path to your Sonara folder, then fully quit and reopen Claude Desktop:
+**Claude Desktop:** edit `claude_desktop_config.json` (Windows: `%APPDATA%\Claude\claude_desktop_config.json`, macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`, or **Settings → Developer → Edit Config**), add the `sonara` entry with the real path to your SONARA folder, then fully quit and reopen Claude Desktop:
 
 ```json
 {
@@ -153,191 +418,145 @@ the `sonara` entry with the real path to your Sonara folder, then fully quit and
 }
 ```
 
-**Claude Code:**
+- SONARA must already run with the page open and clicked once; until then Claude can start a set but you hear nothing, and Claude tells you to click.
+- If Claude can't find `node` (or finds an old one), put the full path to a Node 22+ `node` in `command`. If you changed `PORT`, change `SONARA_URL` to match.
+- The server shows as failed? Run `npm install` again and check `node --version`. To try it without Claude: `npx @modelcontextprotocol/inspector node server/mcp.js`.
 
-```bash
-claude mcp add sonara --scope user -e SONARA_URL=http://127.0.0.1:4870 -- node /path/to/Sonara/server/mcp.js
-```
+### Remix Studio
 
-Then ask Claude, for example: "Plan a 60-minute sunset set that starts with deep house and peaks with melodic techno,
-then start it." `npm run mcp` starts the same server by hand; to try it without Claude, run
-`npx @modelcontextprotocol/inspector node server/mcp.js`.
+- **Recipes:** Instrumental, Acapella, Rebalance (vocals, drums, bass and other louder or quieter) and Extended intro (8 to 64 bars of the track's own drums).
+- **Vocal remix** keeps the vocals and builds a new club version: a generated beat in one of nine styles, a beat-only DJ intro and outro, builds, drops and a breakdown on the track's phrases, and a mix chain that ends at club loudness. Sliders for intensity, vocal level, beat, effects and energy; more under **Advanced**.
+- **Mashup** puts the vocals of one track over the music of another. **Suggest pairs** shows a compatibility meter, the key shift, the tempo change and the reasons. Pairs that would clash are never offered.
+- **Automatic** (during a set): **Off**, **Suggest** (default: prepares remixes, you add them) or **Auto** (prepares and plays ready ones).
+- Remixes stay on your computer and keep a beat grid. Stems are cached (10 GB by default, oldest removed first). Jobs can be cancelled or run now; finished remixes can be deleted.
+- **Engine:** one click installs a private Python 3.12 with PyTorch and Demucs (Windows: `%LOCALAPPDATA%\Sonara\remix`, other systems: `data/remix-runtime` in the SONARA folder). The engine runs at lower priority so the decks come first. The separation model is downloaded from its original source on first use; its author has stated no licence, so it is for personal use only and never bundled.
+- Settings `remix.enabled`, `remix.stemCacheGB` and `remix.runtimeDir` in `data/config.json`. Details: [docs/REMIX.md](docs/REMIX.md).
 
-If Claude shows the `sonara` server as failed, run `npm install` again and check `node --version` (22+). Each Claude
-session keeps a connection to SONARA while it uses it and closes it after a few idle minutes (at most 4 at once).
+### Graphics, NPUs and performance (next release)
 
-### Optional: YouTube Data API key
+- **Device order** for remixes and the free AI planner: an NVIDIA card (CUDA) → Intel Arc / Iris graphics (OpenVINO) → the NPU, only when a test at setup shows it is faster than the processor → the processor. The device is chosen once at setup and never changes mid-job. OpenVINO runs on Windows x64 and Linux x64 only. *Experimental* on Intel graphics and NPUs: measured on one Intel laptop so far.
+- **NVIDIA ARM laptops** (Windows on ARM) and **DGX Spark** (Linux ARM64): *experimental*, not yet run on real hardware. Use a native ARM64 Node.js: under an emulated x64 Node.js the remix engine setup stops and asks for the ARM64 one. Studio effects are reduced on Windows on ARM.
+- **NPU hints:** SONARA tells you when the Intel or AMD NPU driver, or Windows, is too old, or when an NPU isn't supported. It never installs drivers.
+- **Performance tiers:** see [Pick a performance tier](#pick-a-performance-tier). On the processor, the remix engine leaves 2 threads for the decks (1 on machines with 4 or fewer), at most 16.
+- **Hardware detection** runs once per start, with one fixed query on Windows and `/proc` and `/sys` on Linux. No paths, user names or serial numbers are kept. Only the desktop page can read it, not paired phones.
 
-```bash
-YOUTUBE_API_KEY=... npm start        # PowerShell: $env:YOUTUBE_API_KEY="..."; npm start
-```
+### Updates (next release)
 
-With a key, YouTube discovery uses the official YouTube Data API v3 (10,000 quota units a day; a search costs 100).
-Without one it uses YouTube Music's own web search, which is unofficial and may change without notice.
+- **A git checkout** is updated with a fast-forward to the release tag. It is skipped if you edited tracked files or have your own commits; then run `git pull` yourself.
+- **A downloaded copy** gets the release archive, checked and copied over the SONARA folder with a backup. `data/`, `node_modules/` and `.git/` are never touched; keep more paths with `"update": { "keep": ["web/my.css"] }` in `data/config.json`. If a file can't be replaced, everything is put back.
+- When `package.json` changed, SONARA runs `npm install` for you. The launcher then restarts SONARA (at most 5 restarts in 10 minutes). Started with `node server/index.js`? Close and start it again to finish.
 
-## Three sources: Your music, YouTube Music, YouTube Music (full mixing)
+### Phone app
 
-Choose the source on the Start screen.
+- **Remote mode** (released): Play, Mood (15 ready-made moods or **Describe a vibe**) and Sound screens; Like / Dislike; **Listening ahead**; lock-screen and notification controls (can be turned off); hardware volume keys change SONARA's volume on the computer (option; in phone mode they stay with Android).
+- **Banners** tell you when the computer can't be reached, the SONARA page is closed, or too many remotes are connected, and, in phone mode, while the engine starts.
+- **Rear-screen remote** (experimental): a **Show on rear screen** button for phones with a second rear display.
+- Black and purple liquid glass look, English or Hungarian (starts in the phone's language).
+- **On this phone**, **Drive screen**, **Android Auto** and the **update card**: next release, experimental (see the [guides](#-guides)).
 
-| | Your music | YouTube Music | YouTube Music (full mixing) |
-|---|---|---|---|
-| Where the music comes from | Files in your music folder, streamed by the local server | YouTube Music songs played in the official YouTube IFrame player | Two YouTube Music tabs ("SONARA Deck A/B") whose live audio is captured by the SONARA Capture extension |
-| Needs | Nothing extra | Nothing extra | Chrome 116+ with the [SONARA Capture extension](extension/README.md), one click per deck each session; YouTube Premium recommended |
-| Beatmatching and tempo change | Yes (pitch-preserving, about ±8 %) | No | Yes (the tab's own pitch-preserving playback rate) |
-| BPM, key and structure | Measured by SONARA's analysis | Estimated from the genre (flagged as estimated) | Measured by a 2× "pre-listen" of each next track on the idle deck (or a partial first/last 60 s pass when time is short) |
-| Transitions | Blend, bass swap, filter, echo out, cut | Equal-power volume crossfade | Blend, bass swap, filter, echo out, cut |
-| EQ, bass boost, effects, profiles | Yes | No (the Sound drawer explains why) | Yes |
+### Keys, settings and environment
 
-The limits of the plain YouTube mode are deliberate. YouTube's terms forbid extracting or modifying the audio outside
-its player, and the player is cross-origin, so its audio can't be routed through Web Audio. SONARA can only set each
-player's volume and timing. Some videos refuse embedding; SONARA skips them automatically.
+Keys on the desktop page: **Space** pauses or resumes, **→** skips, **Esc** closes the Sound drawer.
 
-While a plain YouTube set plays, the two YouTube players (they are the decks: the music comes from them) sit in a
-small dock in a bottom corner. YouTube's terms require them to stay visible and at least 200×200 pixels, so they can't
-be hidden, but they never cover anything: the page scrolls in the area above the dock's strip, and dialogs, drawers and
-messages stop above it. Use the buttons beside the players to **minimise** them (both shrink to 200×200) or **expand** them
-again, and to **move** the dock to the other bottom corner. SONARA remembers the choice on this computer, and the music
-keeps playing while you change it. On a phone, or in a short window such as a phone turned sideways, the players sit at the end of the page
-instead; when the Sound drawer or a dialog opens there, the page scrolls so it doesn't cover them.
+| Setting | What it does |
+|---|---|
+| `PORT` | Server port (default 4870). The server listens on your network so the phone can reach it |
+| `MUSIC_DIR` | Music folder, if none is set in Settings |
+| `YOUTUBE_API_KEY` | Use the official YouTube Data API v3 for search |
+| `SONARA_AI_PROVIDER` | `auto`, `local`, `claude` or `builtin`, overrides the saved planner |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | For the Claude API planner (or `ant auth login`) |
+| `SONARA_URL` | Where the MCP server finds SONARA (default `http://127.0.0.1:4870`) |
 
-**Full mixing** works differently: YouTube Music plays in its own tabs, and Chrome's tab capture (which you allow
-with one click on the SONARA icon per deck tab) hands their live audio to SONARA's mixer. Nothing is downloaded or
-saved. To set it up, pick "YouTube Music (full mixing)" and follow the checklist under the source switch:
-install the extension → **Open decks** → **Connect decks** (click the SONARA icon, press **Alt+Shift+S**, or use the
-right-click menu on each deck tab when Chrome brings it to the front). Ads in a deck tab are detected: SONARA never
-mixes into an ad and moves away from a deck that starts one, but ads still interrupt the flow, so Premium is
-recommended. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §6 for all known limitations.
+PowerShell example: `$env:YOUTUBE_API_KEY="..."; npm start`.
 
-## Audio output
+---
 
-**Settings → Audio output** picks the speakers or headphones SONARA plays through (for example a USB DJ interface),
-separately from your system default. The choice is remembered and re-applied on every start; if the device is
-unplugged SONARA falls back to the system default with a notice and switches back when it returns. If the list
-shows "Output device 1, 2…", click **Show device names**: Chrome only reveals device names after a one-time
-microphone permission, which SONARA uses for nothing else (it stops the microphone immediately). Works in Chrome and Edge
-(other browsers show the picker only if they support choosing an output); the plain YouTube mode can't be routed (its players are outside SONARA's mixer). Phones can switch it too
-(`setOutput`).
+## 🔐 Privacy
 
-## Phone app
+- Your music, the analysis, your taste, recordings and remixes stay on your computer (or your phone, in phone-only mode).
+- Local AI is only contacted on this computer. Claude is only used if you set it up.
+- The MCP server only talks to SONARA on this computer.
+- The pairing code travels in the QR link's fragment (after `#`), so it never reaches a server log ([docs/QR-LINKING.md](docs/QR-LINKING.md)).
+- Downloads happen only when you ask: the Ollama installer, AI models, the remix engine and its model. The OpenVINO and on-device phone models come only from huggingface.co and are checked by size and SHA-256 (next release). Ollama downloads its models from Ollama's own registry.
+- AI worker processes run with OpenVINO and Hugging Face telemetry turned off (next release).
+- Update checks (next release) contact GitHub, which sees your IP address, as for any download.
 
-The Android remote lives in [`mobile/`](mobile/README.md): build or install instructions, how to pair, and firewall
-notes. In short: phone and computer on the same Wi-Fi, then scan the QR code in **Settings → Phone remote** with the
-phone camera (or in the app), or type the address shown there (for example `192.168.1.20:4870`) and the pairing code.
-The QR opens a small `/link` page that hands the code to SONARA Remote; the code stays in the URL fragment, so it never
-reaches a server log ([docs/QR-LINKING.md](docs/QR-LINKING.md)). "Forget paired phones" in Settings revokes every phone.
+## How it's built (security)
 
-The server is meant for your home network. For access from outside, use a VPN such as Tailscale; don't expose the
-port to the internet.
+- The server is meant for your home network. For access from outside, use a VPN such as Tailscale; don't open the port to the internet.
+- The desktop page uses a per-run host token. Phones pair with a 6-digit code and get their own token, stored only as a SHA-256 hash. **Forget paired phones** revokes all of them. From the next release a pairing code works only once.
+- The Capture extension controls the decks for one local page only; other pages are refused. From the next release it pairs by itself only with SONARA's own port (4870); any other local page needs a click on the icon.
+- Music files are served by id only, never by a path from the request. Hardware details are readable by the desktop page only.
+- The Ollama installer is run only after its Windows signature checks out as Ollama's. The remix engine's `uv` download is pinned by SHA-256.
+- In the car, artwork is served by a read-only, non-exported provider, granted only to verified Android Auto hosts.
 
-## SONARA for YouTube Music (Chrome and Firefox extension)
+**Found a security bug?** Please don't post the details publicly. [Open an issue](https://github.com/Csabika-dev/SONARA-AI-DJ/issues/new) that only says you found a security problem, and we will agree on a private way to send the details.
 
-[`extension-ytm/`](extension-ytm/README.md) is a standalone extension that turns YouTube Music itself into a two-deck
-DJ: real tempo matching (pitch-preserving), beat-locked blends, bass swaps and EQ, track picks from your likes, your
-playlists or a mood. Build it with `npm run build:ytm`, then:
+## 🗺️ Roadmap
 
-- **Chrome / Edge:** `chrome://extensions` → Developer mode → Load unpacked → `extension-ytm/dist/chrome`
-- **Firefox:** `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `extension-ytm/dist/firefox/manifest.json`
-  (grant access to music.youtube.com, www.youtube.com and www.youtube-nocookie.com when asked)
+In the code on `main`, coming with the next release:
 
-Open music.youtube.com and use the SONARA button. `npm run test:ytm` runs its tests and `npm run lint:ytm` checks the
-Firefox build.
+- Automatic updates, performance tiers, graphics-first AI and remixes, about 2x faster analysis
+- The phone mixing on its own, the Drive screen, Android Auto, the phone update card (experimental)
+- NVIDIA ARM laptops and DGX Spark (experimental, not yet tested on real hardware)
 
-## Chrome extensions
+Ideas and suggestions are welcome; open an issue.
 
-[`extension/`](extension/README.md) holds the SONARA Capture extension used by "YouTube Music (full mixing)" (install
-steps and privacy notes in its README). The original "YT Music Auto DJ" Chrome extension,
-which mixed directly inside the YouTube Music tab, is kept in [`extension/legacy/`](extension/legacy/README.md).
-
-## Remix Studio
-
-The **Remix** tab makes new versions of your own music files: Instrumental, Acapella, Rebalance (each of vocals,
-drums, bass and other sounds louder or quieter) and Extended intro (8 to 64 bars of the track's own drums before the
-whole track). **Vocal remix** keeps the track's vocals and builds a new club version around them: a generated beat in
-one of nine styles (house, deep house, tech house, techno, melodic techno, progressive house, drum and bass, hip-hop,
-R&B), a beat-only DJ intro and outro, builds, drops and a breakdown on the track's phrases, and a mix chain that ends
-at club loudness (sliders for intensity, vocal level, beat, effects and energy; drum mode and mix blocks under
-Advanced). Remixes stay on your computer, keep a beat grid (the source's, or the vocal remix's exact tempo), and you
-can add them to the running set.
-While making a remix, SONARA also finds where the vocals are (from the separated vocal stem) and stores these vocal
-regions with the source track's analysis.
-**Mashup** puts the vocals of one of your tracks over the music of another: **Suggest pairs** ranks pairs from your
-analysed library with a compatibility meter, the key shift and tempo change it needs, and the reasons in plain words
-(pairs that would clash are never offered). **Automatic** chooses whether SONARA prepares remixes during a set by
-itself: Off, Suggest (the default: prepares them, you add them) or Automatic. Finished remixes have an Original / Remix
-A/B toggle for listening and, for vocal remixes, a coloured arrangement strip.
-
-The first time, press **Set up remix engine**: SONARA installs a private Python with PyTorch and Demucs in your user
-folder (about 3.9 GB with an NVIDIA graphics card, about 1 GB on the processor only; the page shows the size first).
-The separation model is downloaded from its original source on first use: its author has stated no licence for it, so
-it is for personal use only and never bundled with SONARA. YouTube tracks can't be remixed.
-
-SONARA uses the fastest part of your computer that works, measured once during the setup: an NVIDIA graphics card
-first, else the laptop's own Intel graphics (through OpenVINO), else its NPU when it is faster than the processor, else
-the processor. The same order applies to the free AI planner (Settings → AI planner). To compare the devices yourself,
-run `npm run benchmark:ai` when no set is playing (it keeps the graphics and the NPU busy for a few minutes).
-
-Details, routes and settings (`remix.enabled`, `remix.stemCacheGB`, `remix.runtimeDir` in `data/config.json`):
-[docs/REMIX.md](docs/REMIX.md). With the engine set up, `npm run remix:check` renders a short synthetic vocal remix
-with the real engine and checks its tempo, loudness and true peak. `npm run remix:eval` renders a fixed listening-evaluation set of your own tracks
-and writes a blind rating sheet ([docs/remix-eval.md](docs/remix-eval.md)).
-
-## Updates
-
-SONARA updates itself from the [GitHub releases](https://github.com/Csabika-dev/SONARA-AI-DJ/releases). Start it with
-`npm start` or `start-sonara.cmd`: both run a small launcher (`server/launcher.js`) that starts SONARA again after an
-update. About 30 seconds after start, and then every 6 hours, SONARA checks for a newer release.
-
-- **A git checkout** is updated with `git fetch` of the release tag and a fast-forward merge. It is not updated when
-  you have edited tracked files or have your own commits; then run `git pull` yourself.
-- **A downloaded copy** gets the release archive, which is checked and copied over the SONARA folder. `data/`,
-  `node_modules/` and `.git/` are never touched, and you can keep more paths with `"update": { "keep": ["web/my.css"] }`
-  in `data/config.json`. If a file cannot be replaced, every file is put back.
-- When `package.json` changed, SONARA runs `npm install` for you.
-
-**Settings → Updates** chooses what happens: **Install automatically** (the default), **Only tell me** or **Off**.
-Nothing is installed while a set is playing: SONARA waits until the set stops, then restarts, and the open page
-reloads by itself (and reloads the Capture extension). If you started SONARA with `node server/index.js`, close and
-start it again to finish an update. The phone app: download the newest `sonara-remote.apk` from the latest release.
-
-## Tests
+## Development
 
 ```bash
 npm test
 ```
 
-Runs every `test/*.test.js` and `mobile/test/*.test.js` file with Node's built-in test runner (`node:test`). One area
-at a time: `node --test test/engine-*.test.js` (also `audio-`, `analysis-`, `capture-` (the extension), `providers-`, `remix-`, `server-`, `web-`).
-The Remix Studio tests use a fake Python worker, so no Python is needed.
+Runs every `test/**/*.test.js` and `mobile/test/**/*.test.js` with Node's built-in test runner. One area at a time: `node --test test/engine-*.test.js` (also `audio-`, `analysis-`, `capture-`, `providers-`, `remix-`, `server-`, `web-`). The Remix Studio tests use a fake Python worker, so no Python is needed.
 
-## Project layout
+| Script | What it does |
+|---|---|
+| `npm start` | Starts SONARA through the launcher |
+| `npm run mcp` | MCP server for the Claude app |
+| `npm run remix:check` | Renders a short synthetic vocal remix with the real engine and checks tempo, loudness and true peak |
+| `npm run remix:eval` | Renders a listening set of your own tracks and writes a blind rating sheet ([docs/remix-eval.md](docs/remix-eval.md)) |
+| `npm run benchmark:ai` | Times the AI devices (next release) |
+| `npm run build:ytm` / `test:ytm` / `lint:ytm` | Builds, tests and lints SONARA for YouTube Music |
+| `npm run run:ytm:firefox` / `package:ytm` / `export:ytm` / `icons:ytm` | Runs it in Firefox, packages, exports and makes its icons |
+
+**Phone app:** `cd mobile && npm install`, then `npx expo start` for Expo Go (the native parts - QR scan, media session, Android Auto, on-device AI - don't work there). Build an APK yourself with JDK 17 and the Android SDK: `npx expo prebuild --platform android --no-install`, then `./gradlew assembleRelease` in `mobile/android`. GitHub Actions builds the APK for every `v*` tag (`.github/workflows/android.yml`). See [mobile/README.md](mobile/README.md).
+
+**Project layout**
 
 ```
-server/            Node HTTP + WebSocket server (no framework): REST API, library scan and tags, pairing/auth,
-                   YouTube search, AI planner (local model / Claude), MCP server for the Claude app, phone hub;
-                   updater.js (self-update from GitHub releases) and launcher.js (`npm start`, restarts after updates);
-                   server/remix/ = Remix Studio (Python runtime setup, worker.py, job queue, stem cache, remixes, worker_thread analysis)
-web/               Desktop app (the "host"): index.html, app.js (bootstrap), controller.js (every command), ui/ views,
-                   analysis-worker.js
-src/remix/         Remix Studio recipes (pure): presets, recipe ids, render plans, the remix's beat grid; vocal remix:
-                   beats.js (styles, patterns), kit.js (drum synth), arrange.js (phrases, sections), mix.js (mix
-                   chain), vocalRemix.js (settings, RenderPlan)
-scripts/           remix-sidecar-check.mjs (manual check of the real remix engine, `npm run remix:check`)
-src/ai/            Journey-plan schema and the local AI client (Ollama, LM Studio), shared by server, web and extension
-src/engine/        The DJ brain (pure JS, Node-testable): moods, journeys, track selection, transitions, FX automation,
-                   the DJSession
-src/audio/         Web Audio engine (two decks, EQ, effects, limiter, safety) and its pure helpers (profiles, curves)
-src/analysis/      Offline signal analysis: tempo, meter, key, energy, loudness, structure, section labels, vocal regions
-src/providers/     Catalogs (discovery) and performers (playback) for local files, YouTube and YouTube capture
-                   (captureBridge/capturePerformer/captureCatalog), API client, analyzer
-mobile/            Android remote (Expo / React Native)
-extension/         SONARA Capture Chrome extension; extension/legacy/ = the old auto-DJ extension
-site/              Project website
-docs/              ARCHITECTURE.md (design, protocol, limitations), CONTRACTS.md (module interfaces), REMIX.md
-                   (Remix Studio), FREE-AI.md
-test/              node:test suites, one file per area
+server/          Node HTTP + WebSocket server (no framework): API, library, pairing, YouTube search, AI planner,
+                 MCP server, phone hub, updater and launcher; server/remix/ = Remix Studio engine
+web/             The desktop page (the "host"): app.js, controller.js, ui/ views, analysis worker
+src/engine/      The DJ brain (pure JS): moods, journeys, track selection, transitions, FX automation, session
+src/audio/       Web Audio engine: two decks, EQ, effects, limiter, safety, recording
+src/analysis/    Signal analysis: tempo, meter, key, energy, loudness, structure, vocals
+src/ai/          Journey-plan schema and the local AI client
+src/export/      Set list export (text, .m3u8, .json)
+src/remix/       Remix Studio recipes and the vocal remix
+src/providers/   Music sources: local files, YouTube, YouTube capture
+mobile/          Android app (Expo / React Native)
+extension/       SONARA Capture (Chrome); extension/legacy/ = the old auto-DJ extension
+extension-ytm/   SONARA for YouTube Music (Chrome and Firefox)
+scripts/         remix:check, remix:eval and benchmark:ai scripts
+site/            Project website
+docs/            ARCHITECTURE.md, CONTRACTS.md, REMIX.md, FREE-AI.md and more
+test/            node:test suites, one file per area
 ```
 
-Plain JavaScript ES modules, no build step. Runtime dependencies: `@anthropic-ai/sdk`, `@modelcontextprotocol/sdk` (the Claude app bridge) and `zod`, server only.
+Plain JavaScript ES modules, no build step for the desktop app. Runtime dependencies: `@anthropic-ai/sdk`, `@modelcontextprotocol/sdk` and `zod`, server only.
+
+## 🙏 Credits
+
+SONARA stands on other people's great work. Thank you to:
+
+- **[Demucs](https://github.com/facebookresearch/demucs)** (MIT) - stem separation in Remix Studio, running on **[PyTorch](https://pytorch.org)**, with **[pedalboard](https://github.com/spotify/pedalboard)** (Spotify) for studio effects and **[soundfile](https://github.com/bastibe/python-soundfile)**. Installed with **[uv](https://github.com/astral-sh/uv)** from Astral.
+- **[OpenVINO](https://github.com/openvinotoolkit/openvino)** (Apache-2.0) with OpenVINO GenAI and Tokenizers - Intel graphics and NPU support.
+- **[Ollama](https://ollama.com)** and **[LM Studio](https://lmstudio.ai)** - free local AI. **[Qwen2.5](https://github.com/QwenLM/Qwen2.5)** (Apache-2.0) - the recommended and pinned planner models.
+- **[llama.rn](https://github.com/mybigday/llama.rn)** and **[llama.cpp](https://github.com/ggml-org/llama.cpp)** (MIT) - the on-device AI on the phone.
+- **[Expo](https://expo.dev)** and **[React Native](https://reactnative.dev)** (MIT), with react-native-webview - the phone app.
+- **[Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript)**, **[Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk)** and **[Zod](https://zod.dev)** - the Claude planner and the MCP server.
+- **[esbuild](https://esbuild.github.io)** and **[web-ext](https://github.com/mozilla/web-ext)** - building and checking the browser extension.
 
 ## License
 
