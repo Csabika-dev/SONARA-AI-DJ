@@ -93,7 +93,7 @@ function requireAnalysisId(id) {
 }
 
 /** Builds the API request handler over the server's services. */
-export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null }) {
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null, hardware = null }) {
   // ---- guards ----
   const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
 
@@ -581,6 +581,13 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, { ok: true });
   }
 
+  /** This computer's processor, memory, graphics, NPU and the quality tier SONARA picked (server/hardware.js). Host only. */
+  async function systemProfile(req, res, url) {
+    requireHost(req, url);
+    if (!hardware) throw new HttpError(404, 'Not available');
+    sendJson(res, 200, { system: await hardware.profile() });
+  }
+
   function remixSettingsGet(req, res, url) {
     const r = requireRemix(req, url);
     const { enabled, stemCacheGB, auto } = r.config;
@@ -647,6 +654,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['DELETE', /^\/api\/remix\/assets\/([^/]+)$/, remixAssetDelete],
     ['GET', /^\/api\/remix\/mashup\/candidates$/, remixMashupCandidates],
     ['GET', /^\/api\/remix\/mashup\/score$/, remixMashupScore],
+    ['GET', /^\/api\/system$/, systemProfile],
     ['GET', /^\/api\/remix\/settings$/, remixSettingsGet],
     ['POST', /^\/api\/remix\/settings$/, remixSettingsSet],
   ];

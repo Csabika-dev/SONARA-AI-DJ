@@ -14,6 +14,7 @@ import { createAuth } from './auth.js';
 import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.js';
 import { CLOSE_CODES, createHub } from './hub.js';
 import { createLibrary } from './library.js';
+import { createHardware } from './hardware.js';
 import { createRemix } from './remix/index.js';
 import { LINK_PATHS, serveLinkPage, serveStatic } from './static.js';
 import { DEFAULT_MAX_PAYLOAD, acceptWebSocket, rejectUpgrade } from './ws.js';
@@ -150,9 +151,18 @@ export async function createServer({
   const youtube = createYouTubeSearch({ fetchImpl, apiKey: youtubeApiKey });
   const version = await packageVersion();
   // Remix Studio (docs/REMIX.md): nothing is installed or started here; the queue resumes after the first scan.
+  // Hardware profile (server/hardware.js): probed in the background, never blocks the start.
+  const hardware = remixOptions.hardware ?? createHardware();
+  let hwProfile = null;
+  hardware.profile().then((p) => {
+    hwProfile = p;
+    log('info', `Hardware: ${p.cpu.threads} threads, ${p.ramGB} GB RAM${p.gpus.length ? `, ${p.gpus.map((g) => g.name).join(' + ')}` : ''}${p.npu ? `, NPU: ${p.npu.name}` : ''} -> ${p.tier} tier`);
+  }).catch(() => {});
   const remix = createRemix({
     dataDir, library, hub, log, version, config: remixOptions.config ?? config.remix,
-    runtime: remixOptions.runtime ?? null, runtimeOptions: remixOptions.runtimeOptions ?? {}, jobOptions: remixOptions.jobOptions ?? {},
+    runtime: remixOptions.runtime ?? null,
+    runtimeOptions: { cpuThreads: () => hwProfile?.settings.remixThreads ?? null, ...(remixOptions.runtimeOptions ?? {}) },
+    jobOptions: remixOptions.jobOptions ?? {},
   });
   await remix.init();
   const handleApi = createApi({
@@ -167,6 +177,7 @@ export async function createServer({
     taste: createTasteFile({ dataDir, log }), // data/taste.json (Like / Dislike / Ban, host only)
     saveConfig: async (patch) => writeConfig(dataDir, { ...(await readConfig(dataDir)), ...patch }),
     ollamaOptions,
+    hardware,
   });
 
   const httpServer = http.createServer(async (req, res) => {

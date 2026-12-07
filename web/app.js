@@ -25,6 +25,7 @@ import { L, applyDocumentLabels, initLanguage, lm, onLanguageChange, t, tFor } f
 import { createLanguageSwitch } from './ui/languageSwitch.js'; // i18n
 import { createYouTubeDock } from './ui/ytDock.js';
 import { createGlassSwitch, initGlass } from './ui/glass.js'; // liquid glass: Full / Lite / Off, nav glider, lens
+import { createPerformance, createPerformanceSwitch } from './ui/performance.js'; // Auto / High / Balanced / Low
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -110,7 +111,10 @@ async function boot() {
   setArtworkResolver((src) => (src.startsWith('/api/') ? api.withToken(src) : src));
 
   const engine = mods.createAudioEngine();
-  const analyzer = mods.createAnalyzer({ api });
+  // Performance tier (web/ui/performance.js): this computer's hardware profile from the server, or the user's choice.
+  const perf = createPerformance({ storage, glass, fetchSystem: () => api.get('/api/system') });
+  perf.load();
+  const analyzer = mods.createAnalyzer({ api, backgroundGapMs: () => perf.settings().analysisGapMs });
   // AI calls can take a while (a local model may load from disk first): they get a longer, still bounded timeout.
   // A timeout or any error returns null, and the session uses its built-in planner.
   const postSlow = async (path, body, timeout) => {
@@ -343,6 +347,7 @@ async function boot() {
   const settings = createSettingsPanel({
     languageSwitch: createLanguageSwitch({ storage }).el, // i18n
     appearanceSwitch: createGlassSwitch(glass).el, // liquid glass
+    performanceSwitch: createPerformanceSwitch(perf).el, // hardware tier
     services: {
       openSound: () => { if (!sound.isOpen()) sound.open(); syncSoundExpanded(); },
       openRemix: () => { if (remixOff) return; showView('remix'); tabRemix?.focus?.(); },

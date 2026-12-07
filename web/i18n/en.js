@@ -23,6 +23,17 @@ export default {
   'glass.full': 'Full',
   'glass.lite': 'Lite',
   'glass.off': 'Off',
+  // ---- performance (web/ui/performance.js, server/hardware.js)
+  'perf.title': 'Performance',
+  'perf.hint': 'Auto picks settings from this computer’s hardware. Low keeps glass in Lite and gives the decks more room while the library is analysed.',
+  'perf.label': 'Performance',
+  'perf.auto': 'Auto',
+  'perf.high': 'High',
+  'perf.balanced': 'Balanced',
+  'perf.low': 'Low',
+  'perf.now': 'Now: {tier}',
+  'perf.threads': '{n} threads',
+  'perf.npu': 'An NPU was found. Stem separation and the free AI can’t use it yet, so they run on the graphics card or the processor.',
 
   // ---- page frame (index.html, app.js)
   'app.skip': 'Skip to content',

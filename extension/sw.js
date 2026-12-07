@@ -439,6 +439,11 @@ async function onInvoke(tab) {
 }
 
 // ------------------------------------------------------------------------------------------------ page requests
+// SONARA's own port (origins come from P.localPageOrigin: 'http://localhost:4870' form).
+function isDefaultSonaraOrigin(origin) {
+  return /^http:\/\/(localhost|127\.0\.0\.1):4870\/?$/.test(String(origin || ''));
+}
+
 async function handlePageRequest(pagePort, msg) {
   if (msg && msg.type === 'keepalive') return;
   const parsed = P.parsePageRequest(msg);
@@ -451,7 +456,8 @@ async function handlePageRequest(pagePort, msg) {
     await ready;
     if (req.type !== 'status') {
       const origin = pagePorts.get(pagePort);
-      if (req.type === 'openDecks' && pairedOrigin == null && origin) await pairWith(origin);
+      // Automatic first pairing only for SONARA's own port; any other local page needs the icon click.
+      if (req.type === 'openDecks' && pairedOrigin == null && origin && isDefaultSonaraOrigin(origin)) await pairWith(origin);
       if (pairedOrigin == null) {
         return answerError(pagePort, req.id, ERR.DECK_NOT_OPEN, 'no decks are open: call openDecks first');
       }

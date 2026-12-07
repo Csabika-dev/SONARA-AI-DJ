@@ -171,6 +171,8 @@ export function createAuth({
       remotes = remotes.filter((entry) => entry.hash !== hash);
       throw err;
     }
+    // One code, one phone: someone who saw the code (terminal banner, QR on screen) can't pair later on.
+    replaceCode('paired');
     return { ok: true, token };
   }
 

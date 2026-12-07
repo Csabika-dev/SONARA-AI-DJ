@@ -345,6 +345,7 @@ export function createRemixRuntime({
   findUv = null, // async () => absolute uv path | null (default: the runtime's own bin/, then PATH)
   uvAssets = UV_ASSETS, // tests use their own archive + checksum
   stallMs,
+  cpuThreads = () => null, // () => processor threads the worker may use (server/hardware.js), or null: PyTorch's default
 } = {}) {
   const root = runtimeDir || defaultRuntimeDir({ dataDir, platform, env });
   const p = platform === 'win32' ? path.win32 : path;
@@ -375,8 +376,16 @@ export function createRemixRuntime({
     UV_LINK_MODE: 'copy',
     UV_NO_PROGRESS: '1',
   });
+  const threadEnv = () => {
+    let n = null;
+    try { n = cpuThreads(); } catch { /* no profile yet */ }
+    if (!Number.isInteger(n) || n < 1) return {};
+    // Read by PyTorch at import: on the processor the separation leaves a core or two for the decks.
+    return { OMP_NUM_THREADS: String(n), MKL_NUM_THREADS: String(n) };
+  };
   const workerEnv = () => ({
     ...env,
+    ...threadEnv(),
     TORCH_HOME: dirs.models,
     HF_HOME: p.join(dirs.models, 'hf'),
     HF_HUB_DISABLE_TELEMETRY: '1',
@@ -570,7 +579,9 @@ export function createRemixRuntime({
     await rm(out, { recursive: true, force: true }).catch(() => {});
     await mkdir(out, { recursive: true });
     // tar ships with Windows 10+ (bsdtar, reads zip too), macOS and Linux.
-    const r = await runCommand(spawnImpl, 'tar', ['-xf', archive, '-C', out], { env, signal: ctrl.signal, timeoutMs: STEP_TIMEOUT_MS.probe });
+    // On Windows by full path: a bare 'tar' could resolve to a tar.exe in the working folder.
+    const tarBin = platform === 'win32' && env.SystemRoot ? p.join(env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+    const r = await runCommand(spawnImpl, tarBin, ['-xf', archive, '-C', out], { env, signal: ctrl.signal, timeoutMs: STEP_TIMEOUT_MS.probe });
     if (ctrl.signal.aborted || jobCtrl !== ctrl) return null;
     if (r.code !== 0) {
       stepError(ctrl, 'extract', 'Could not unpack uv');

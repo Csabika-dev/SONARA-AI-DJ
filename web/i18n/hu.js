@@ -24,6 +24,17 @@ export default {
   'glass.full': 'Teljes',
   'glass.lite': 'Könnyített',
   'glass.off': 'Ki',
+  // ---- teljesítmény (web/ui/performance.js, server/hardware.js)
+  'perf.title': 'Teljesítmény',
+  'perf.hint': 'Az Auto a gép hardvere alapján választ beállításokat. Az Alacsony Lite üveget használ, és a könyvtár elemzése közben több helyet hagy a deckeknek.',
+  'perf.label': 'Teljesítmény',
+  'perf.auto': 'Auto',
+  'perf.high': 'Magas',
+  'perf.balanced': 'Kiegyensúlyozott',
+  'perf.low': 'Alacsony',
+  'perf.now': 'Most: {tier}',
+  'perf.threads': '{n} szál',
+  'perf.npu': 'Találtunk NPU-t. A sávszétválasztás és az ingyenes AI még nem tudja használni, ezért a videokártyán vagy a processzoron fut.',
 
   // ---- keret
   'app.skip': 'Ugrás a tartalomra',

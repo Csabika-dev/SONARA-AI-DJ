@@ -109,7 +109,7 @@ export function lensMap(w, h, { radius = h / 2, band = Math.min(w, h) * 0.32 } =
 // ---------------------------------------------------------------- the page
 
 /**
- * initGlass({ doc, win, storage }) -> { mode(), setMode(mode), onChange(fn), dispose() }
+ * initGlass({ doc, win, storage }) -> { mode(), setMode(mode), suggest(mode), onChange(fn), dispose() }
  * Reads the remembered mode, wires the glider, pointer light, compact tab bar and (Chromium) refraction.
  */
 export function initGlass({ doc = globalThis.document, win = globalThis.window, storage = null } = {}) {
@@ -305,6 +305,15 @@ export function initGlass({ doc = globalThis.document, win = globalThis.window, 
       if (m === mode) return;
       mode = m;
       storage?.set?.(GLASS_KEY, m);
+      apply();
+      for (const fn of listeners) fn(m);
+    },
+    /** The hardware tier's default (web/ui/performance.js): applied only while the user never picked one, not saved. */
+    suggest(next) {
+      if (storage?.get?.(GLASS_KEY) != null) return;
+      const m = glassMode(next);
+      if (m === mode) return;
+      mode = m;
       apply();
       for (const fn of listeners) fn(m);
     },

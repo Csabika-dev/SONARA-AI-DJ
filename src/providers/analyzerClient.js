@@ -85,6 +85,7 @@ export function createWorkerRunner({
  *   timers?: { setTimeout, clearTimeout },
  *   jobTimeoutMs?: number,      // the worker step
  *   decodeTimeoutMs?: number,   // download + decode + downmix
+ *   backgroundGapMs?: () => number, // pause before each background job
  * }} deps
  */
 export function createAnalyzer({
@@ -95,6 +96,7 @@ export function createAnalyzer({
   timers = globalThis,
   jobTimeoutMs = JOB_TIMEOUT_MS,
   decodeTimeoutMs = DECODE_TIMEOUT_MS,
+  backgroundGapMs = () => 0, // pause before the next background job (ms): slower computers give the decks room
 } = {}) {
   if (!api) throw new Error('createAnalyzer: api is required');
 
@@ -194,8 +196,11 @@ export function createAnalyzer({
     } finally {
       jobsById.delete(String(job.track.id));
       running = false;
-      // Yield to the event loop between jobs so the UI stays responsive during a library scan.
-      timers.setTimeout(pump, 0);
+      // Yield to the event loop between jobs so the UI stays responsive during a library scan; before another
+      // background job, a slower computer also pauses (web/ui/performance.js) so playback keeps the processor.
+      let gap = 0;
+      if (!foreground.length) { try { gap = Math.max(0, Math.min(60_000, Number(backgroundGapMs()) || 0)); } catch { gap = 0; } }
+      timers.setTimeout(pump, gap);
     }
   }
 
