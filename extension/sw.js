@@ -34,6 +34,7 @@ const TIMING = Object.assign(
 );
 const PAGE_GONE_GRACE_MS = TIMING.pageGoneGraceMs;
 const DECK_LOST_MS = TIMING.deckLostMs;
+const RELOAD_DELAY_MS = 200; // reloadExtension: let the answer reach the page before the extension goes away
 const DECK_LOST_MAX_WAITS = 3; // … waiting at most this many times while the tab is still loading
 
 let registry = P.createRegistry();
@@ -479,6 +480,18 @@ async function handlePageRequest(pagePort, msg) {
         // Unpaired pages learn nothing about the decks (tab ids, capture state).
         if (!isPaired(pagePort)) return answer(pagePort, req.id, { version: P.VERSION, paired: false, decks: await describeDecks(false) });
         return answer(pagePort, req.id, { version: P.VERSION, paired: true, decks: await describeDecks() });
+      case 'reloadExtension':
+        // After a SONARA update replaced the extension's files: answer first, then reload (the page bridge then
+        // reports 'gone' and the page's content scripts come back fresh on its next load).
+        answer(pagePort, req.id, { reloading: true });
+        setTimeout(() => {
+          try {
+            chrome.runtime.reload();
+          } catch {
+            /* not available: the user reloads it from chrome://extensions */
+          }
+        }, RELOAD_DELAY_MS);
+        return;
       case 'focusDeck': {
         await ready;
         const e = registry.get(req.deck);

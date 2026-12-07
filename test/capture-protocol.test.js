@@ -30,6 +30,13 @@ test('parsePageRequest: valid requests are normalised', () => {
   assert.deepEqual(P.parsePageRequest({ id: 'x', type: 'deck', deck: 'B', cmd: 'play' }).req.args, {});
 });
 
+test('parsePageRequest: reloadExtension is a plain request with the short timeout', () => {
+  assert.ok(P.PAGE_REQUESTS.includes('reloadExtension'));
+  const r = P.parsePageRequest({ id: 'r1', type: 'reloadExtension', extra: 'ignored' });
+  assert.deepEqual(r, { ok: true, req: { id: 'r1', type: 'reloadExtension' } });
+  assert.equal(P.timeoutFor(r.req), 8000);
+});
+
 test('parsePageRequest: invalid requests are rejected with a code and keep the id when it is valid', () => {
   const cases = [
     [null, 'BAD_REQUEST', null],

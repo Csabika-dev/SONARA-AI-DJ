@@ -276,6 +276,24 @@ Details, routes and settings (`remix.enabled`, `remix.stemCacheGB`, `remix.runti
 with the real engine and checks its tempo, loudness and true peak. `npm run remix:eval` renders a fixed listening-evaluation set of your own tracks
 and writes a blind rating sheet ([docs/remix-eval.md](docs/remix-eval.md)).
 
+## Updates
+
+SONARA updates itself from the [GitHub releases](https://github.com/Csabika-dev/SONARA-AI-DJ/releases). Start it with
+`npm start` or `start-sonara.cmd`: both run a small launcher (`server/launcher.js`) that starts SONARA again after an
+update. About 30 seconds after start, and then every 6 hours, SONARA checks for a newer release.
+
+- **A git checkout** is updated with `git fetch` of the release tag and a fast-forward merge. It is not updated when
+  you have edited tracked files or have your own commits; then run `git pull` yourself.
+- **A downloaded copy** gets the release archive, which is checked and copied over the SONARA folder. `data/`,
+  `node_modules/` and `.git/` are never touched, and you can keep more paths with `"update": { "keep": ["web/my.css"] }`
+  in `data/config.json`. If a file cannot be replaced, every file is put back.
+- When `package.json` changed, SONARA runs `npm install` for you.
+
+**Settings → Updates** chooses what happens: **Install automatically** (the default), **Only tell me** or **Off**.
+Nothing is installed while a set is playing: SONARA waits until the set stops, then restarts, and the open page
+reloads by itself (and reloads the Capture extension). If you started SONARA with `node server/index.js`, close and
+start it again to finish an update. The phone app: download the newest `sonara-remote.apk` from the latest release.
+
 ## Tests
 
 ```bash
@@ -291,6 +309,7 @@ The Remix Studio tests use a fake Python worker, so no Python is needed.
 ```
 server/            Node HTTP + WebSocket server (no framework): REST API, library scan and tags, pairing/auth,
                    YouTube search, AI planner (local model / Claude), MCP server for the Claude app, phone hub;
+                   updater.js (self-update from GitHub releases) and launcher.js (`npm start`, restarts after updates);
                    server/remix/ = Remix Studio (Python runtime setup, worker.py, job queue, stem cache, remixes, worker_thread analysis)
 web/               Desktop app (the "host"): index.html, app.js (bootstrap), controller.js (every command), ui/ views,
                    analysis-worker.js

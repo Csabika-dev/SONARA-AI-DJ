@@ -15,14 +15,20 @@ function fakeChrome({ session = {} } = {}) {
   let nextTab = 100;
   let nextStream = 0;
   const invoked = new Set(); // tabs with an activeTab-style grant
-  const log = { created: [], updated: [], minted: [], badges: [], reloaded: [] };
+  const log = { created: [], updated: [], minted: [], badges: [], reloaded: [], runtimeReloads: [] };
   const addTab = (t) => {
     tabs.set(t.id, { windowId: 1, active: false, pinned: false, title: '', ...t });
     return tabs.get(t.id);
   };
   addTab({ id: 1, url: PAGE_URL, active: true, title: 'SONARA' });
   const chrome = {
-    runtime: { id: 'sonara-ext', onConnect: chromeEvent(), onInstalled: chromeEvent(), lastError: undefined },
+    runtime: {
+      id: 'sonara-ext',
+      onConnect: chromeEvent(),
+      onInstalled: chromeEvent(),
+      lastError: undefined,
+      reload: () => log.runtimeReloads.push(Date.now()),
+    },
     storage: {
       session: {
         get: async (k) => ({ [k]: session[k] === undefined ? undefined : structuredClone(session[k]) }),
@@ -524,5 +530,30 @@ test('captureDeck before openDecks answers DECK_NOT_OPEN; a second capture reque
   page.send({ type: 'captureDeck', deck: 'A', focus: false });
   const r = await waitFor(() => page.received.find((x) => x.id === first), 1000, 'superseded');
   assert.equal(r.error.code, 'SUPERSEDED');
+  timers.clearAll();
+});
+
+test('reloadExtension: only the paired page may ask; the answer goes out before chrome.runtime.reload', async () => {
+  const fake = fakeChrome();
+  const { timers } = startSw(fake);
+  const page = connectPage(fake);
+  // nothing paired yet: refused like every other non-status request
+  const early = await page.request({ type: 'reloadExtension' });
+  assert.equal(early.ok, false);
+  assert.equal(early.error.code, 'DECK_NOT_OPEN');
+  await openTwoDecks(fake, page);
+
+  const OTHER = 'http://localhost:3000/';
+  fake.addTab({ id: 2, url: OTHER, title: 'other' });
+  const other = connectPage(fake, { tabId: 2, url: OTHER });
+  const refused = await other.request({ type: 'reloadExtension' });
+  assert.equal(refused.error.code, 'NOT_PAIRED');
+
+  const res = await page.request({ type: 'reloadExtension' });
+  assert.equal(res.ok, true);
+  assert.equal(fake.log.runtimeReloads.length, 0, 'not reloaded before the answer was sent');
+  await waitFor(() => fake.log.runtimeReloads.length === 1, 1000, 'chrome.runtime.reload');
+  await tick(300);
+  assert.equal(fake.log.runtimeReloads.length, 1, 'reloaded once (the refused requests did nothing)');
   timers.clearAll();
 });

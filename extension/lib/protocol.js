@@ -25,8 +25,11 @@
   const YTM_ORIGIN = 'https://music.youtube.com';
   const YTM_URL = 'https://music.youtube.com/';
 
-  /** Requests the SONARA page may send (CONTRACTS §6 plus status/focus/close helpers). */
-  const PAGE_REQUESTS = Object.freeze(['openDecks', 'captureDeck', 'deck', 'status', 'focusDeck', 'closeDecks']);
+  /**
+   * Requests the SONARA page may send (CONTRACTS §6 plus status/focus/close helpers). `reloadExtension` asks the
+   * extension to reload itself after a SONARA update replaced its files (unpacked extensions do not notice).
+   */
+  const PAGE_REQUESTS = Object.freeze(['openDecks', 'captureDeck', 'deck', 'status', 'focusDeck', 'closeDecks', 'reloadExtension']);
   /** Fire-and-forget page messages handled by the page bridge itself. */
   const PAGE_CONTROL = Object.freeze(['hello', 'keepalive']);
   const DECK_COMMANDS = Object.freeze(['load', 'play', 'pause', 'seek', 'rate', 'mute', 'state']);

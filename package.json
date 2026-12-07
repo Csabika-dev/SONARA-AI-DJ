@@ -6,7 +6,7 @@
   "type": "module",
   "description": "SONARA, an autonomous AI DJ: desktop web app, local Node server and Android remote.",
   "scripts": {
-    "start": "node server/index.js",
+    "start": "node server/launcher.js",
     "mcp": "node server/mcp.js",
     "remix:check": "node scripts/remix-sidecar-check.mjs",
     "remix:eval": "node scripts/remix-eval.mjs",

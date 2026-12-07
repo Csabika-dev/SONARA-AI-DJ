@@ -12,6 +12,7 @@ import { SoundScreen } from './src/screens/SoundScreen';
 import { Header } from './src/components/Header';
 import { Toast } from './src/components/Toast';
 import { Banner } from './src/components/ui';
+import { UpdateBanner, useAppUpdate } from './src/components/UpdateBanner';
 import { GlassSurface, PressableScale } from './src/components/Glass';
 import { GlassPrefsProvider } from './src/components/GlassPrefs';
 import { ChromeContext } from './src/components/Chrome';
@@ -239,7 +240,7 @@ function BottomChrome({ tab, onChange, compactStore }) {
   );
 }
 
-function Main() {
+function Main({ update }) {
   const [tab, setTab] = useState('play');
   const compactStore = useMemo(createCompactStore, []);
   const scrollState = useRef({ anchor: 0, compact: false });
@@ -290,6 +291,7 @@ function Main() {
         <Header />
         <View style={{ paddingHorizontal: space(5) }}>
           <ConnectionBanners />
+          <UpdateBanner update={update} />
         </View>
         <View style={{ flex: 1 }}>
           <Animated.View
@@ -313,6 +315,7 @@ function Main() {
 function Root() {
   const { ready, pairing, snapshot } = useRemote();
   const [langReady, setLangReady] = useState(false);
+  const update = useAppUpdate(); // GitHub release check, at most once a day
   useT(); // re-render the whole tree when the language changes
   useEffect(() => {
     let alive = true;
@@ -333,7 +336,18 @@ function Root() {
   const paired = !!(pairing && pairing.token) && snapshot.status !== 'unauthorized';
   return (
     <View style={{ flex: 1 }}>
-      {paired ? <Main /> : <ConnectScreen />}
+      {paired ? (
+        <Main update={update} />
+      ) : (
+        <>
+          {update.version ? (
+            <View style={styles.connectUpdate}>
+              <UpdateBanner update={update} style={styles.connectUpdateCard} />
+            </View>
+          ) : null}
+          <ConnectScreen />
+        </>
+      )}
       <Toast bottom={paired ? BAR_SPACE : 24} />
     </View>
   );
@@ -361,6 +375,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: aurora.base },
   safe: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  connectUpdate: { paddingHorizontal: space(5), paddingTop: space(3) },
+  connectUpdateCard: { marginBottom: 0 },
   topFade: { position: 'absolute', left: 0, right: 0, top: 0, height: space(5) },
   bottomFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: chrome.tabBarHeight + chrome.tabBarGap + space(10) },
   tabBarWrap: { position: 'absolute', left: space(5), right: space(5), bottom: chrome.tabBarGap },

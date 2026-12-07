@@ -348,4 +348,11 @@ export default Object.freeze({
   'media.openApp': 'SONARA megnyitása',
   'media.notifPermission': 'Engedélyezd az értesítéseket, hogy a SONARA vezérlői megjelenjenek a zárolási képernyőn',
   'media.ok': 'OK',
+
+  // Alkalmazásfrissítés (UpdateBanner: újabb SONARA Remote APK a GitHubon)
+  'update.available': 'Elérhető a SONARA Remote v{version}',
+  'update.note': 'Töltsd le, és az Android felajánlja, hogy a mostani verzió helyére telepítse.',
+  'update.download': 'Letöltés',
+  'update.later': 'Később',
+  'update.downloadA11y': 'SONARA Remote v{version} letöltése',
 });

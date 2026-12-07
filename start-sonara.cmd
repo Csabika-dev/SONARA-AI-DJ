@@ -3,5 +3,5 @@ rem Starts the SONARA server and opens the app in your browser. Close this windo
 cd /d "%~dp0"
 title SONARA
 start "" cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:4870"
-node server\index.js
+node server\launcher.js
 pause

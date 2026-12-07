@@ -342,4 +342,11 @@ export default Object.freeze({
   'media.openApp': 'Open SONARA',
   'media.notifPermission': 'Allow notifications to show SONARA controls on the lock screen',
   'media.ok': 'OK',
+
+  // App update (UpdateBanner: a newer SONARA Remote APK on GitHub)
+  'update.available': 'SONARA Remote v{version} is available',
+  'update.note': 'Download it and Android offers to install it over this version.',
+  'update.download': 'Download',
+  'update.later': 'Later',
+  'update.downloadA11y': 'Download SONARA Remote v{version}',
 });

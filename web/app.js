@@ -26,6 +26,7 @@ import { createLanguageSwitch } from './ui/languageSwitch.js'; // i18n
 import { createYouTubeDock } from './ui/ytDock.js';
 import { createGlassSwitch, initGlass } from './ui/glass.js'; // liquid glass: Full / Lite / Off, nav glider, lens
 import { createPerformance, createPerformanceSwitch } from './ui/performance.js'; // Auto / High / Balanced / Low
+import { checkLastVersion, createUpdatePanel, createUpdateWatcher, mountUpdateNotice } from './ui/updatePanel.js'; // updates
 
 const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
@@ -344,10 +345,14 @@ async function boot() {
   const live = createLiveView({ controller, moodColor, journeyFor, onChangeMood: () => showView('start') });
   const sound = createSoundDrawer({ controller, bands: mods.profiles.GRAPHIC_BANDS, onClose: () => { syncSoundExpanded(); soundBtn.focus(); } });
   let remixOff = false; // Remix Studio switched off in the config: /api/remix answers 404 (set below)
+  // Updates (web/ui/updatePanel.js): GitHub releases, installed by the server; the page reloads after its restart.
+  const fetchHealth = () => fetchJson('/api/health', { cache: 'no-store' });
+  const updates = createUpdateWatcher({ api, fetchHealth });
   const settings = createSettingsPanel({
     languageSwitch: createLanguageSwitch({ storage }).el, // i18n
     appearanceSwitch: createGlassSwitch(glass).el, // liquid glass
     performanceSwitch: createPerformanceSwitch(perf).el, // hardware tier
+    updateSection: createUpdatePanel(updates).el, // updates
     services: {
       openSound: () => { if (!sound.isOpen()) sound.open(); syncSoundExpanded(); },
       openRemix: () => { if (remixOff) return; showView('remix'); tabRemix?.focus?.(); },
@@ -496,7 +501,12 @@ async function boot() {
     settings.open();
     if (focusId) settings.el.querySelector(`#${focusId}`)?.focus();
   }
-  settingsBtn.addEventListener('click', () => settings.open());
+  settingsBtn.addEventListener('click', () => { settings.open(); updates.refresh(); });
+  // Updates: a small notice when a new version is out, opening Settings at Updates; polling starts here. After an
+  // update the capture extension is asked to reload so it runs its new files (first load only stores the version).
+  mountUpdateNotice(updates, { onOpen: () => { settings.openAt('updates'); updates.refresh(); } });
+  updates.start();
+  checkLastVersion({ fetchHealth, storage, bridge, reloadPage: () => location.reload() }).catch(() => {});
   // i18n: the small EN | HU switch in the top bar (the same choice as Settings → Language).
   soundBtn.before(createLanguageSwitch({ storage, compact: true }).el);
 

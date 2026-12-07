@@ -10,6 +10,7 @@ import { MAX_TASTE_BYTES } from './taste.js';
 import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
 import { MAX_STEM_CACHE_GB, MIN_STEM_CACHE_GB, REMIX_AUTO_LEVELS } from './remix/index.js';
 import { JOB_ID_RE } from './remix/jobs.js';
+import { AUTO_LEVELS as UPDATE_AUTO_LEVELS } from './updater.js';
 import {
   HttpError, bearerToken, clientIp, isLocalRequest, readJson, sendJson,
 } from './http-util.js';
@@ -93,7 +94,7 @@ function requireAnalysisId(id) {
 }
 
 /** Builds the API request handler over the server's services. */
-export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null, hardware = null }) {
+export function createApi({ auth, hub, library, planner, youtube, saveConfig, version, log, taste = null, ollamaOptions = {}, remix = null, hardware = null, updater = null }) {
   // ---- guards ----
   const tokenFrom = (req, url, allowQuery) => bearerToken(req) ?? (allowQuery ? url.searchParams.get('token') : null);
 
@@ -613,6 +614,41 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, { settings: { enabled, stemCacheGB, auto: level } });
   }
 
+  // ---- self-update (server/updater.js; host only) ----
+  function requireUpdater(req, url) {
+    requireHost(req, url);
+    if (!updater) throw new HttpError(404, 'Not available');
+    return updater;
+  }
+
+  async function updateGet(req, res, url) {
+    sendJson(res, 200, { update: await requireUpdater(req, url).state() });
+  }
+
+  async function updateCheck(req, res, url) {
+    const u = requireUpdater(req, url);
+    await readJson(req, 1024).catch(() => ({})); // body optional
+    sendJson(res, 200, { update: await u.check({ manual: true }) });
+  }
+
+  /** Starts the install job (202); 409 { error, blocked } when it cannot run now (set playing, nothing new, ...). */
+  async function updateInstall(req, res, url) {
+    const u = requireUpdater(req, url);
+    await readJson(req, 1024).catch(() => ({}));
+    const r = await u.install();
+    // `error` carries the blocked code when there is one: the page turns it into its own (translated) text.
+    if (!r.ok) return sendJson(res, r.status || 409, { error: r.blocked || r.error, message: r.error, blocked: r.blocked ?? null, update: await u.state() });
+    sendJson(res, 202, { update: await u.state() });
+    return undefined;
+  }
+
+  async function updateSettings(req, res, url) {
+    const u = requireUpdater(req, url);
+    const body = await readJson(req, 1024);
+    if (!UPDATE_AUTO_LEVELS.includes(body?.auto)) throw new HttpError(400, `auto must be one of ${UPDATE_AUTO_LEVELS.join(', ')}`);
+    sendJson(res, 200, { update: await u.setSettings({ auto: body.auto }) });
+  }
+
   // ---- routing ----
   const routes = [
     ['GET', /^\/api\/taste$/, getTaste],
@@ -657,6 +693,10 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/system$/, systemProfile],
     ['GET', /^\/api\/remix\/settings$/, remixSettingsGet],
     ['POST', /^\/api\/remix\/settings$/, remixSettingsSet],
+    ['GET', /^\/api\/update$/, updateGet],
+    ['POST', /^\/api\/update\/check$/, updateCheck],
+    ['POST', /^\/api\/update\/install$/, updateInstall],
+    ['POST', /^\/api\/update\/settings$/, updateSettings],
   ];
 
   /** Handles /api/* requests. Returns false for paths that aren't API routes. */

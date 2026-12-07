@@ -1,6 +1,7 @@
 // Page-side client for the SONARA Capture extension (CONTRACTS §6). Talks to the extension's page bridge
 // content script with window.postMessage:
-//   page → extension: { source: 'sonara-page', id, type: 'openDecks'|'captureDeck'|'deck'|'status'|'focusDeck'|'closeDecks', ... }
+//   page → extension: { source: 'sonara-page', id, type: 'openDecks'|'captureDeck'|'deck'|'status'|'focusDeck'|'closeDecks'
+//                       |'reloadExtension', ... }
 //   extension → page: { source: 'sonara-ext', type: 'ready'|'gone'|'response'|'deckState'|'deckError'|'decksClosed'
 //                       |'captureNeeded'|'deckInvoked'|'deckReady', ... }
 //
@@ -31,6 +32,7 @@ export const DEFAULT_TIMEOUTS = Object.freeze({
   openDecks: 25000,
   captureDeck: 185000, // the extension waits up to 180 s for the user's click
   load: 150000, // a load may wait through an ad (minimum; see loadPageTimeout)
+  reloadExtension: 5000,
 });
 
 // Extension-side load budget (extension/lib/protocol.js): default load timeout, and how far past a load's own
@@ -324,6 +326,22 @@ export function createCaptureBridge({
     throw new CaptureError('GET_USER_MEDIA_FAILED', `could not open the deck ${deck} stream: ${lastErr && lastErr.message}`, lastErr);
   }
 
+  /**
+   * Ask the extension to reload itself (chrome.runtime.reload) so an unpacked install picks up the files a SONARA
+   * update replaced. Only the paired page may do this. Resolves `{ ok: true }` when the extension accepted; `{ ok:
+   * false }` when it is missing, not paired, timed out or failed. Never throws.
+   * After `{ ok: true }` this page's bridge goes away (a 'disconnected' event follows): the page must reload once
+   * to get the new extension's content script.
+   */
+  async function reloadExtension() {
+    try {
+      await request('reloadExtension');
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  }
+
   /** Last reported state of a deck (plus `receivedAt`), or null. */
   function getState(deck) {
     return states[deck] ? { ...states[deck] } : null;
@@ -366,6 +384,7 @@ export function createCaptureBridge({
     closeDecks: () => request('closeDecks'),
     status: () => request('status'),
     focusDeck: (deck) => request('focusDeck', { deck }),
+    reloadExtension,
     /** Resolves `{ streamId, deck, via }`; pending until the user connects the deck tab. */
     captureDeck: (deck, { focus = true, timeoutMs } = {}) => request('captureDeck', { deck, focus }, { timeoutMs }),
     deck: deckCommand,

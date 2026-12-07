@@ -385,3 +385,40 @@ test('deckError navigated_away stops that deck\'s capture and emits streamEnded'
   assert.equal(s2.track.stopped, false);
   bridge.dispose();
 });
+test('reloadExtension: resolves { ok: true } when the extension accepts', async () => {
+  const win = fakeWindow();
+  const ext = fakeExtension(win, { reloadExtension: () => ({ reloading: true }) });
+  const bridge = createCaptureBridge({ window: win });
+  assert.deepEqual(await bridge.reloadExtension(), { ok: true });
+  assert.ok(ext.received.some((m) => m.type === 'reloadExtension'));
+  bridge.dispose();
+});
+
+test('reloadExtension: resolves { ok: false } (never throws) when missing, refused, silent or disposed', async () => {
+  // no extension
+  const none = createCaptureBridge({ window: fakeWindow(), timeouts: { handshake: 40 } });
+  assert.deepEqual(await none.reloadExtension(), { ok: false });
+  none.dispose();
+  // not paired
+  const w1 = fakeWindow();
+  fakeExtension(w1, {
+    reloadExtension: () => {
+      throw Object.assign(new Error('belongs to another page'), { code: 'NOT_PAIRED' });
+    },
+  });
+  const refused = createCaptureBridge({ window: w1 });
+  assert.deepEqual(await refused.reloadExtension(), { ok: false });
+  refused.dispose();
+  // no answer
+  const w2 = fakeWindow();
+  fakeExtension(w2, { reloadExtension: () => NO_REPLY });
+  const silent = createCaptureBridge({ window: w2, timeouts: { reloadExtension: 50 } });
+  assert.deepEqual(await silent.reloadExtension(), { ok: false });
+  silent.dispose();
+  // disposed bridge
+  const w3 = fakeWindow();
+  fakeExtension(w3, { reloadExtension: () => ({}) });
+  const gone = createCaptureBridge({ window: w3 });
+  gone.dispose();
+  assert.deepEqual(await gone.reloadExtension(), { ok: false });
+});

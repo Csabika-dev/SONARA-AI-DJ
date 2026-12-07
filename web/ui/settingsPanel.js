@@ -17,7 +17,7 @@ import { L, getLanguage, lm, onLanguageChange, t } from '../i18n/index.js';
  *    aiStatus(refresh) -> GET /api/ai, setAiSettings(patch) -> POST /api/ai/settings, testAi(text) -> POST /api/ai/test,
  *    ollama? -> { info, start, pull, pullState, cancelPull } (optional; defaults to createOllamaClient(hostInfo)) }
  */
-export function createSettingsPanel({ services, languageSwitch = null, appearanceSwitch = null, performanceSwitch = null }) {
+export function createSettingsPanel({ services, languageSwitch = null, appearanceSwitch = null, performanceSwitch = null, updateSection = null }) {
   const output = services.output || null;
   const outputSelect = h('select.select-input', { id: 'output-device', onchange: () => chooseOutput(outputSelect.value) });
   const namesBtn = h('button.btn-ghost.small', { type: 'button', onclick: showNames, hidden: true }, L('settings.showNames'));
@@ -134,7 +134,8 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     remixSection,
     languageSwitch ? section('language', L('lang.title'), L('lang.hint'), languageSwitch) : null,
     appearanceSwitch ? section('appearance', L('glass.title'), L('glass.hint'), appearanceSwitch) : null,
-    performanceSwitch ? section('performance', L('perf.title'), L('perf.hint'), performanceSwitch) : null);
+    performanceSwitch ? section('performance', L('perf.title'), L('perf.hint'), performanceSwitch) : null,
+    updateSection ? section('updates', L('update.title'), L('update.hint'), updateSection) : null); // web/ui/updatePanel.js
   const navBox = h('nav.settings-nav', { 'aria-label': L('settings.nav') }, nav);
   // Phone: the entries scroll sideways in one row. A fade marks the side with more entries, and only that side, so the
   // last entry is never left faded once the row reaches its end (.more-start / .more-end, settings.css).
@@ -613,7 +614,14 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
   /** Shows a pairing code the server pushed (it rotates after failed attempts or when regenerated). */
   function setPairingCode(value) { if (value != null) { setText(code, formatCode(value)); qr.setCode(value); } }
 
-  return { el, open, refresh, setPairingCode };
+  /** Opens the dialog at one section (e.g. 'updates' from the "new version" notice). */
+  function openAt(key) {
+    const done = open();
+    goTo(`settings-sec-${key}`);
+    return done;
+  }
+
+  return { el, open, openAt, refresh, setPairingCode };
 }
 
 // ---- pure helpers (tested in test/web-ui.test.js)

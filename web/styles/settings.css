@@ -303,6 +303,14 @@
 .free-ai-result:empty { display: none; }
 .free-ai-result.is-ok { color: var(--accent-text); font-weight: var(--fw-semibold); }
 .free-ai-result.is-error { color: var(--error-text); }
+
+/* Updates (web/ui/updatePanel.js): release notes are plain text, a few lines until "Show more". */
+.update-panel .update-latest { margin-top: var(--space-1); }
+.update-panel .update-actions { margin-top: var(--space-3); }
+.update-panel .update-auto { margin-top: var(--space-5); }
+.update-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-notes.collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.update-error { color: var(--error-text); }
 .free-ai-result.is-manual { color: var(--text-1); }
 .free-ai-manual { margin: var(--space-1) 0 0; font-size: var(--fs-md); }
 .free-ai-manual code { user-select: all; }

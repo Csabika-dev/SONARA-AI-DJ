@@ -90,3 +90,23 @@ export async function saveGlassPrefs(prefs) {
     /* storage is best effort */
   }
 }
+
+const UPDATE_KEY = 'sonara.remote.update.v1';
+
+/** App update check state ({ checkedAt, latest, dismissed }) as stored, or null; normalize with update.normalizeUpdateState. */
+export async function loadUpdateState() {
+  try {
+    const raw = await AsyncStorage.getItem(UPDATE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveUpdateState(state) {
+  try {
+    await AsyncStorage.setItem(UPDATE_KEY, JSON.stringify(state));
+  } catch {
+    /* storage is best effort */
+  }
+}

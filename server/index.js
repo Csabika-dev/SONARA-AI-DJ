@@ -14,6 +14,7 @@ import { createAuth } from './auth.js';
 import { HttpError, bearerToken, isLocalRequest, sendError } from './http-util.js';
 import { CLOSE_CODES, createHub } from './hub.js';
 import { createLibrary } from './library.js';
+import { createUpdater } from './updater.js';
 import { createHardware } from './hardware.js';
 import { createRemix } from './remix/index.js';
 import { LINK_PATHS, serveLinkPage, serveStatic } from './static.js';
@@ -122,6 +123,9 @@ export async function createServer({
   ollamaOptions = {}, // fakes for the one-click Ollama helpers (tests)
   aiAutostart = false, // `npm start` passes true: start an installed Ollama when the saved AI setting uses it
   remixOptions = {}, // Remix Studio overrides (tests): { runtime, runtimeOptions, jobOptions, config }
+  autoUpdate = false, // `npm start` passes true: check GitHub for new releases in the background (server/updater.js)
+  updaterOptions = {}, // updater overrides (tests): { spawnImpl, fsImpl, exit, underLauncher, findGit, ... }
+  exit = (code) => process.exit(code), // how the updater ends the process for a restart (main closes the server first)
 } = {}) {
   await mkdir(dataDir, { recursive: true });
   const config = await readConfig(dataDir);
@@ -165,6 +169,19 @@ export async function createServer({
     jobOptions: remixOptions.jobOptions ?? {},
   });
   await remix.init();
+  // Self-updater: a set counts as playing while the host page reports `running` (the same signal Remix Studio uses).
+  const updater = createUpdater({
+    rootDir,
+    dataDir,
+    version,
+    fetchImpl,
+    isSetRunning: () => hub.state?.running === true,
+    log,
+    config: config.update,
+    saveConfig: async (patch) => writeConfig(dataDir, { ...(await readConfig(dataDir)), ...patch }),
+    exit,
+    ...updaterOptions,
+  });
   const handleApi = createApi({
     auth,
     hub,
@@ -178,6 +195,7 @@ export async function createServer({
     saveConfig: async (patch) => writeConfig(dataDir, { ...(await readConfig(dataDir)), ...patch }),
     ollamaOptions,
     hardware,
+    updater,
   });
 
   const httpServer = http.createServer(async (req, res) => {
@@ -207,7 +225,8 @@ export async function createServer({
   });
   const actualPort = httpServer.address().port;
   const ready = library.scan().catch((err) => log('error', `Library scan failed: ${err.message}`))
-    .then(() => remix.start().catch((err) => log('warn', `Remix Studio could not start: ${err.message}`)));
+    .then(() => remix.start().catch((err) => log('warn', `Remix Studio could not start: ${err.message}`)))
+    .then(() => { if (autoUpdate) updater.start(); });
   // After a reboot the free AI just works: start the installed Ollama in the background (never downloads).
   const aiAutostarted = aiAutostart && handleApi.autostartAi
     ? handleApi.autostartAi().catch((err) => { log('warn', `Could not start Ollama: ${err.message}`); return { ok: false }; })
@@ -222,10 +241,12 @@ export async function createServer({
     planner,
     youtube,
     remix,
+    updater,
     httpServer,
     ready,
     aiAutostarted,
     async close() {
+      updater.stop();
       await remix.close().catch(() => {});
       hub.closeAll();
       for (const socket of upgradedSockets) socket.destroy();
@@ -238,7 +259,14 @@ export async function createServer({
 }
 
 async function main() {
-  const app = await createServer({ aiAutostart: true });
+  let app = null;
+  let closing = null;
+  // Idempotent: Ctrl+C can arrive twice (from the console and from server/launcher.js).
+  const closeAndExit = (code) => {
+    closing ??= (app ? app.close() : Promise.resolve()).catch(() => {}).then(() => process.exit(code));
+    return closing;
+  };
+  app = await createServer({ aiAutostart: true, autoUpdate: true, exit: closeAndExit });
   const lines = [
     '',
     '  SONARA is running',
@@ -249,10 +277,7 @@ async function main() {
     '',
   ];
   console.log(lines.join('\n'));
-  const shutdown = async () => {
-    await app.close();
-    process.exit(0);
-  };
+  const shutdown = () => closeAndExit(0);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
