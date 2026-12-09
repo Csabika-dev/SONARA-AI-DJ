@@ -268,7 +268,7 @@ test('updater: fetchSha256 reads the release checksum and is silent on failure',
 });
 
 test('updater: downloads by itself only on Wi-Fi, installs by itself only in the background and when idle', () => {
-  const base = { native: true, version: '0.8.0', phase: 'idle', unmetered: true, canInstall: true, busy: false, background: false };
+  const base = { native: true, version: '0.8.0', phase: 'idle', unmetered: true, canInstall: true, silent: true, busy: false, background: false };
   assert.equal(nextUpdateStep(base), 'download');
   assert.equal(nextUpdateStep({ ...base, unmetered: false }), 'none', 'mobile data: wait for a tap');
   assert.equal(nextUpdateStep({ ...base, native: false }), 'none', 'older APK: the browser link instead');
@@ -280,5 +280,6 @@ test('updater: downloads by itself only on Wi-Fi, installs by itself only in the
   assert.equal(nextUpdateStep({ ...ready, background: true }), 'install');
   assert.equal(nextUpdateStep({ ...ready, background: true, busy: true }), 'none', 'never stop a set the phone plays');
   assert.equal(nextUpdateStep({ ...ready, background: true, canInstall: false }), 'none', 'needs the user to allow installs first');
+  assert.equal(nextUpdateStep({ ...ready, background: true, silent: false }), 'none', "Android's confirmation can't open from the background");
   assert.equal(nextUpdateStep(), 'none');
 });

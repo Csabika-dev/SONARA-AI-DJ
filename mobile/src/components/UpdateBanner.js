@@ -36,15 +36,15 @@ export const APP_VERSION = (appJson && appJson.expo && appJson.expo.version) || 
 export function useAppUpdate({ busy = false } = {}) {
   const [state, setStateRaw] = useState(null);
   const current = useRef(null);
-  const busy = useRef(false);
+  const checking = useRef(false);
   const setState = useCallback((next) => {
     current.current = next;
     setStateRaw(next);
   }, []);
 
   const check = useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
+    if (checking.current) return;
+    checking.current = true;
     try {
       const stored = normalizeUpdateState(await loadUpdateState());
       setState(stored);
@@ -59,7 +59,7 @@ export function useAppUpdate({ busy = false } = {}) {
     } catch {
       /* silent: try again on the next start */
     } finally {
-      busy.current = false;
+      checking.current = false;
     }
   }, [setState]);
 
@@ -89,8 +89,10 @@ export function useAppUpdate({ busy = false } = {}) {
   versionRef.current = version;
 
   // A new version replaces an older download; nothing to offer any more clears the cache (the update went in).
+  // Only once the stored state has loaded: before that version is null too, and the kept APK must survive a restart.
+  const loaded = state !== null;
   useEffect(() => {
-    if (!native) return;
+    if (!native || !loaded) return;
     if (!version) {
       file.current = null;
       setPhase('idle');
@@ -99,7 +101,7 @@ export function useAppUpdate({ busy = false } = {}) {
       file.current = null;
       setPhase('idle');
     }
-  }, [native, version, setPhase]);
+  }, [native, loaded, version, setPhase]);
 
   const fetchApk = useCallback(async () => {
     const v = versionRef.current;
@@ -147,6 +149,7 @@ export function useAppUpdate({ busy = false } = {}) {
         phase: phaseRef.current,
         unmetered: Updater.isUnmetered(),
         canInstall: Updater.canInstall(),
+        silent: Updater.installsSilently(),
         busy: busyRef.current,
         background,
       });
@@ -165,12 +168,14 @@ export function useAppUpdate({ busy = false } = {}) {
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'background') step(true);
       else if (s === 'active') {
-        if (wantInstall.current && Updater.canInstall()) installNow();
+        // Android's confirmation for an install started in the background could not open then: show it now.
+        if (Updater.showPendingConfirm()) setPhase('installing');
+        else if (wantInstall.current && Updater.canInstall()) installNow();
         else step(false);
       }
     });
     return () => sub.remove();
-  }, [native, step, installNow]);
+  }, [native, step, installNow, setPhase]);
 
   const download = useCallback(() => {
     if (native) fetchApk();

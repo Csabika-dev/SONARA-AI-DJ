@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -18,6 +19,8 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // In-app updater for SONARA Remote. download() fetches a release APK from SONARA's own GitHub releases into the
 // app's cache and checks it against the release's SHA-256; install() hands it to Android's PackageInstaller.
@@ -33,20 +36,51 @@ class SonaraUpdateModule : Module() {
 
     Function("isUnmetered") { unmetered() }
     Function("canInstall") { canInstall() }
+    Function("installsSilently") { installsSilently() }
+    Function("showPendingConfirm") { showPendingConfirm() }
     Function("lastError") { SonaraInstallReceiver.lastError }
     Function("openInstallSettings") { openInstallSettings() }
     Function("clear") { clearDownloads() }
 
-    AsyncFunction("download") { url: String, sha256: String, version: String -> download(url, sha256, version) }
-    AsyncFunction("install") { path: String -> install(path) }
+    // Off Expo's shared async queue: a 100 MB download there would hold up every other module's async call.
+    AsyncFunction("download") Coroutine { url: String, sha256: String, version: String ->
+      withContext(Dispatchers.IO) { download(url, sha256, version) }
+    }
+    AsyncFunction("install") Coroutine { path: String ->
+      withContext(Dispatchers.IO) { install(path) }
+    }
   }
 
   private fun updatesDir() = File(context.cacheDir, "updates")
 
-  private fun unmetered(): Boolean {
-    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+  private fun unmetered(): Boolean = try {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+  } catch (e: Exception) {
+    false
+  }
+
+  // Android 12+ skips the confirmation only when SONARA is the app's installer of record, i.e. it installed itself
+  // before. The first self-update (the APK came from the browser) always asks.
+  private fun installsSilently(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    return try {
+      context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName == context.packageName
+    } catch (e: Exception) {
+      false
+    }
+  }
+
+  private fun showPendingConfirm(): Boolean {
+    val confirm = SonaraInstallReceiver.pendingConfirm ?: return false
+    SonaraInstallReceiver.pendingConfirm = null
+    return try {
+      (appContext.currentActivity ?: context).startActivity(confirm)
+      true
+    } catch (e: Exception) {
+      false
+    }
   }
 
   private fun canInstall(): Boolean =
@@ -139,7 +173,10 @@ class SonaraUpdateModule : Module() {
     }
     if (!canInstall()) throw CodedException("ERR_UPDATE_PERMISSION", "SONARA may not install apps yet", null)
     SonaraInstallReceiver.lastError = null
+    SonaraInstallReceiver.pendingConfirm = null
     val installer = context.packageManager.packageInstaller
+    // An earlier attempt that never finished (its confirmation was dismissed) would otherwise linger.
+    installer.mySessions.forEach { s -> try { installer.abandonSession(s.sessionId) } catch (_: Exception) {} }
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
     params.setAppPackageName(context.packageName)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

@@ -170,14 +170,15 @@ export async function fetchSha256(fetchImpl, version, { timeoutMs = FETCH_TIMEOU
 /**
  * What the updater does next, by itself:
  *  - 'download' a newer version in the background, only on Wi-Fi (the APK is about 100 MB);
- *  - 'install' a downloaded one when the app goes to the background, Android already lets SONARA install, and the
- *    phone is not playing a set itself (installing replaces the app, which stops it).
+ *  - 'install' a downloaded one when the app goes to the background, Android already lets SONARA install, Android
+ *    will install it without asking (silent: Android 12+ and SONARA installed itself before; a confirmation screen
+ *    cannot open from the background), and the phone is not playing a set itself (installing replaces the app).
  * Anything else waits for a tap on the banner ('none').
  * phase: 'idle' | 'downloading' | 'ready' | 'installing' | 'failed'
  */
-export function nextUpdateStep({ native, version, phase, unmetered, canInstall, busy, background } = {}) {
+export function nextUpdateStep({ native, version, phase, unmetered, canInstall, silent, busy, background } = {}) {
   if (!native || !version) return 'none';
   if (phase === 'idle' && unmetered) return 'download';
-  if (phase === 'ready' && background && canInstall && !busy) return 'install';
+  if (phase === 'ready' && background && canInstall && silent && !busy) return 'install';
   return 'none';
 }

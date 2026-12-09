@@ -25,6 +25,10 @@ export const canInstall = () => (isAvailable() ? safe(() => Native.canInstall() 
 export const openInstallSettings = () => (isAvailable() ? safe(() => Native.openInstallSettings() === true, false) : false);
 /** The last install failure Android reported, or null. */
 export const lastError = () => (isAvailable() ? safe(() => Native.lastError() || null, null) : null);
+/** True when Android will install an update without asking (Android 12+, and SONARA installed itself before). */
+export const installsSilently = () => (isAvailable() ? safe(() => Native.installsSilently() === true, false) : false);
+/** Opens Android's install confirmation that arrived while SONARA was in the background. True if one was shown. */
+export const showPendingConfirm = () => (isAvailable() ? safe(() => Native.showPendingConfirm() === true, false) : false);
 /** Deletes downloaded update files. */
 export const clear = () => (isAvailable() ? safe(() => Native.clear(), false) : false);
 

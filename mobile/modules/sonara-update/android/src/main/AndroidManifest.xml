@@ -2,6 +2,8 @@
   <!-- The in-app updater: installs a newer SONARA Remote APK from the GitHub release. Android asks the user once to
        allow installs from SONARA; from Android 12 on, later updates can install without a prompt. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <!-- Wi-Fi or mobile data: the 100 MB download only starts by itself on an unmetered network. -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
   <application>
     <receiver android:name="expo.modules.sonaraupdate.SonaraInstallReceiver" android:exported="false" />
