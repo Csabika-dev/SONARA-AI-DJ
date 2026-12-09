@@ -466,6 +466,7 @@ export default Object.freeze({
   'ai.chosen': 'kiválasztva',
   'ai.speed': '{value} token/s',
   'ai.failedShort': 'nem működött',
+  'ai.crashedShort': 'bezárta az appot, kihagyva',
   'ai.device.gpu': 'grafikus chip (GPU)',
   'ai.device.npu': 'MI-chip (NPU)',
   'ai.device.cpu': 'processzor',

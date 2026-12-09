@@ -33,7 +33,9 @@ function BenchRows({ bench, device }) {
             {t(`ai.device.${k}`)}{k === device ? ` · ${t('ai.chosen')}` : ''}
           </Text>
           <Text style={styles.benchValue}>
-            {bench[k].ok ? t('ai.speed', { value: bench[k].tokensPerSecond ?? '–' }) : t('ai.failedShort')}
+            {bench[k].ok
+              ? t('ai.speed', { value: bench[k].tokensPerSecond ?? '–' })
+              : t(bench[k].crashed ? 'ai.crashedShort' : 'ai.failedShort')}
           </Text>
         </View>
       ))}

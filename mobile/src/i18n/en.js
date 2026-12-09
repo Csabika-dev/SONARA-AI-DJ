@@ -460,6 +460,7 @@ export default Object.freeze({
   'ai.chosen': 'chosen',
   'ai.speed': '{value} tokens/s',
   'ai.failedShort': 'did not work',
+  'ai.crashedShort': 'closed the app, skipped',
   'ai.device.gpu': 'graphics chip (GPU)',
   'ai.device.npu': 'AI chip (NPU)',
   'ai.device.cpu': 'processor',

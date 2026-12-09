@@ -515,10 +515,8 @@ export function createLocalPlanner({
       if (!env.supported) return status();
       const s = await load();
       if (!setupRun && !(await modelPresent(s))) return status();
-      // A deliberate new self-test also retries devices that crashed before.
-      if (!setupRun && s.bench) {
-        for (const k of Object.keys(s.bench)) delete s.bench[k].crashed;
-      }
+      // A device that closed the app stays skipped: trying it again would close the app again, every time. It is
+      // measured again only with a new llama.rn build (see load()), which may run on it.
       return await startRun('test', opts);
     } catch {
       return status();

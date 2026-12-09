@@ -191,6 +191,24 @@ describe('createLocalPlanner', () => {
     assert.deepEqual(rt.log.inits, ['npu', 'cpu']);
     assert.equal(s.device, 'npu'); // 12 tokens/s beats the processor's 10
     assert.equal(s.bench.gpu.crashed, true);
+    // "Run self-test" again: the device that closed the app is still skipped (it would close it again).
+    const again = await p.selfTest();
+    assert.deepEqual(rt.log.inits, ['npu', 'cpu', 'npu', 'cpu']);
+    assert.equal(again.bench.gpu.crashed, true);
+    assert.equal(again.device, 'npu');
+  });
+
+  test('a device that closed the app is measured again with a new llama.rn build', async () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        installed: { file: MODEL.file, sha256: MODEL.sha256, size: MODEL.sizeBytes },
+        device: 'npu', bench: { gpu: { ok: false, tokensPerSecond: null, crashed: true } }, pending: null, runtimeVersion: 'old',
+      }),
+    });
+    const rt = fakeRuntime();
+    const p = createLocalPlanner({ runtime: rt, storage });
+    await p.setup();
+    assert.equal(rt.log.inits[0], 'gpu');
   });
 
   test('a download that grows past the model size is stopped and thrown away (redirects are not host-checked)', async () => {
