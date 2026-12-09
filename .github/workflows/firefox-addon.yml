@@ -6,6 +6,12 @@
 # gets the unsigned zip instead, with a note on how to sign it. Re-running by hand with the same tag after adding the
 # secrets signs that tag's source, swaps the unsigned zip for the .xpi and rewrites the Firefox note in the release.
 #
+# Public listing on addons.mozilla.org: set the repository variable AMO_CHANNEL to "listed" (Settings > Secrets and
+# variables > Actions > Variables), or pick channel "listed" in a manual run. The version is then submitted to the
+# public listing with `web-ext sign --channel=listed` plus the listing fields in docs/store/amo-metadata.json (all
+# listing texts: docs/store/firefox-listing.md). A listed version still in Mozilla's review when the wait ends is not a
+# failed release: the release gets the unsigned zip and a note, and AMO publishes the version after the review.
+#
 # The add-on version comes from the tag (v0.3.1 -> 0.3.1); a pre-release tag (v1.0.0-beta.1) or a manual run without
 # a tag uses "version" from extension-ytm/manifest/base.json. AMO accepts each version only once.
 name: Firefox add-on
@@ -19,6 +25,12 @@ on:
         description: 'Release tag to build and attach the add-on to (e.g. v0.2.0). The source of this tag is built, whatever branch "Use workflow from" shows. Empty: build the selected branch, keep the file as a workflow artifact only.'
         required: false
         default: ''
+      channel:
+        description: 'AMO channel: unlisted (a signed .xpi only) or listed (submitted to the public addons.mozilla.org listing). Tag pushes use the repository variable AMO_CHANNEL (default unlisted).'
+        required: false
+        type: choice
+        options: [unlisted, listed]
+        default: unlisted
 
 permissions:
   contents: write
@@ -34,6 +46,7 @@ jobs:
     env:
       HAS_AMO: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
       TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      AMO_CHANNEL: ${{ inputs.channel || vars.AMO_CHANNEL || 'unlisted' }}
     steps:
       # A manual run with a tag builds that tag's source, never the branch picked in "Use workflow from": the add-on is
       # stamped, signed (once, permanently) and attached under the tag's version, so it must match the tagged code.
@@ -72,23 +85,41 @@ jobs:
       - name: web-ext lint
         run: npx web-ext lint -s extension-ytm/dist/firefox --warnings-as-errors
 
-      - name: Sign on addons.mozilla.org (unlisted)
+      - name: No AMO keys, signing skipped
+        if: env.HAS_AMO != 'true'
+        run: echo "::notice::The secrets AMO_JWT_ISSUER and AMO_JWT_SECRET are not set, so nothing is signed or submitted to addons.mozilla.org. The release gets the unsigned zip. Setup - docs/FIREFOX-SIGNING.md"
+
+      - name: Sign on addons.mozilla.org (${{ env.AMO_CHANNEL }})
         id: sign
         if: env.HAS_AMO == 'true'
+        # A listed version may wait in Mozilla's review queue longer than this job waits: not a failed release.
+        continue-on-error: ${{ env.AMO_CHANNEL == 'listed' }}
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-        run: node extension-ytm/scripts/sign-firefox.mjs --skip-build --version=${{ steps.ver.outputs.version }}
+        run: |
+          case "$AMO_CHANNEL" in
+            unlisted) extra=() ;;
+            listed) extra=(--amo-metadata=docs/store/amo-metadata.json) ;;
+            *) echo "::error::AMO_CHANNEL must be unlisted or listed, not '$AMO_CHANNEL'."; exit 1 ;;
+          esac
+          node extension-ytm/scripts/sign-firefox.mjs --skip-build --version=${{ steps.ver.outputs.version }} --channel="$AMO_CHANNEL" "${extra[@]}"
 
       - name: Collect release files
         id: files
         run: |
           V='${{ steps.ver.outputs.version }}'
           mkdir -p release
-          if [ "$HAS_AMO" = "true" ]; then
+          SIGNED=false
+          if [ "$HAS_AMO" = "true" ] && [ -f "extension-ytm/dist/signed/sonara-ytm-firefox-$V.xpi" ]; then SIGNED=true; fi
+          echo "SIGNED=$SIGNED" >> "$GITHUB_ENV"
+          if [ "$SIGNED" = "true" ]; then
             cp "extension-ytm/dist/signed/sonara-ytm-firefox-$V.xpi" release/
             cp "extension-ytm/dist/signed/sonara-ytm-source-$V.zip" release/
             NOTE="**Firefox:** download \`sonara-ytm-firefox-$V.xpi\` and drag it into a Firefox window (Firefox 140+). It is signed by Mozilla and stays installed."
+          elif [ "$HAS_AMO" = "true" ] && [ "$AMO_CHANNEL" = "listed" ]; then
+            cp extension-ytm/dist/sonara-ytm-firefox.zip "release/sonara-ytm-firefox-$V-unsigned.zip"
+            NOTE="**Firefox:** version $V was submitted to addons.mozilla.org and is waiting for Mozilla's review; once approved, install it from its addons.mozilla.org page. Until then \`sonara-ytm-firefox-$V-unsigned.zip\` loads only as a temporary add-on (about:debugging)."
           else
             cp extension-ytm/dist/sonara-ytm-firefox.zip "release/sonara-ytm-firefox-$V-unsigned.zip"
             NOTE="**Firefox (unsigned):** \`sonara-ytm-firefox-$V-unsigned.zip\` is not signed by Mozilla, so release Firefox only loads it as a temporary add-on (about:debugging). To get a permanently installable .xpi, add the AMO_JWT_ISSUER and AMO_JWT_SECRET secrets and run the Firefox add-on workflow again by hand with this tag, or sign it yourself: see docs/FIREFOX-SIGNING.md."
@@ -143,6 +174,6 @@ jobs:
 
           find release -type f ! -name FIREFOX-NOTE.md -print0 | xargs -0 gh release upload "$TAG" --clobber
           # A signed run replaces an unsigned build from an earlier run that had no AMO keys.
-          if [ "$HAS_AMO" = "true" ]; then
+          if [ "$SIGNED" = "true" ]; then
             gh release delete-asset "$TAG" "sonara-ytm-firefox-$V-unsigned.zip" -y || true
           fi

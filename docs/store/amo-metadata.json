@@ -1,0 +1,15 @@
+{
+  "categories": {
+    "firefox": ["photos-music-videos"]
+  },
+  "summary": {
+    "en-US": "An autonomous DJ for YouTube Music. Pick a mood and SONARA mixes song after song like a DJ: tempo-matched, beats locked, transitions on the phrase, harmonic key choices. Learns your taste. No account, no server: it all runs in your browser."
+  },
+  "homepage": {
+    "en-US": "https://csabika-dev.github.io/SONARA-AI-DJ/"
+  },
+  "version": {
+    "license": "GPL-3.0-only",
+    "approval_notes": "Bundled code: the add-on is built with esbuild (bundled into IIFE scripts and minified). The uploaded source archive contains the sources and SOURCE-BUILD.txt. To rebuild: Node.js 22 or newer and npm on any OS; in the folder of the archive run `npm ci`, then `node extension-ytm/build.mjs --prod --target=firefox --version=<this version>`. The result is extension-ytm/dist/firefox and matches the submitted package. Public repository: https://github.com/Csabika-dev/SONARA-AI-DJ (folder extension-ytm/, shared engine in src/).\n\nHow to test: open https://music.youtube.com (signed in with any Google account is best), grant the three site permissions on the welcome page, click the purple SONARA button at the bottom right, pick a mood tile and press Start. Two small embedded YouTube players (www.youtube.com/embed or www.youtube-nocookie.com/embed) are the decks; the add-on's content script there controls playback and runs the deck's audio effects (tempo, EQ, filters), and it only acts in frames that SONARA opened itself (session secret in the URL hash).\n\nNetwork: the add-on talks only to music.youtube.com (the page the user is on, with the user's own session, for search, playlists and opt-in likes) and the YouTube embed players. The optional host permissions http://127.0.0.1/* and http://localhost/* are requested only when the user presses \"Use free AI\": the background then calls a local Ollama (port 11434) or LM Studio (port 1234) on the user's own computer, and checks whether the SONARA desktop app answers on port 4870. No remote code, no analytics, no other servers. data_collection_permissions is none."
+  }
+}

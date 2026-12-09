@@ -5,6 +5,8 @@
 //   node extension-ytm/scripts/sign-firefox.mjs --version=0.2.1     stamp this version (default: manifest/base.json)
 //   node extension-ytm/scripts/sign-firefox.mjs --skip-build        sign the existing extension-ytm/dist/firefox
 //   node extension-ytm/scripts/sign-firefox.mjs --dry-run           build and print what would run, sign nothing
+//   node extension-ytm/scripts/sign-firefox.mjs --channel=listed --amo-metadata=docs/store/amo-metadata.json
+//                                                                   submit to the public AMO listing (docs/store/firefox-listing.md)
 //
 // Credentials come from the environment only (never from the command line, so they stay out of shell history and
 // process lists): WEB_EXT_API_KEY + WEB_EXT_API_SECRET (the names web-ext itself reads), or AMO_JWT_ISSUER +
@@ -36,7 +38,7 @@ export class SignError extends Error {
 
 /** Parse CLI flags. Pure. */
 export function parseSignArgs(argv) {
-  const opts = { version: undefined, skipBuild: false, dryRun: false, source: true, channel: 'unlisted', timeoutMs: DEFAULT_TIMEOUT_MS, outDir: SIGNED_DIR };
+  const opts = { version: undefined, skipBuild: false, dryRun: false, source: true, channel: 'unlisted', amoMetadata: undefined, timeoutMs: DEFAULT_TIMEOUT_MS, outDir: SIGNED_DIR };
   for (const a of argv) {
     if (a === '--skip-build') opts.skipBuild = true;
     else if (a === '--dry-run') opts.dryRun = true;
@@ -44,10 +46,11 @@ export function parseSignArgs(argv) {
     else if (a.startsWith('--version=')) opts.version = a.slice(10).replace(/^v/, '');
     else if (a.startsWith('--channel=')) opts.channel = a.slice(10);
     else if (a.startsWith('--timeout=')) opts.timeoutMs = Number(a.slice(10));
+    else if (a.startsWith('--amo-metadata=')) opts.amoMetadata = resolve(a.slice(15));
     else if (a.startsWith('--out=')) opts.outDir = resolve(a.slice(6));
     else if (a.startsWith('--api-key') || a.startsWith('--api-secret')) {
       throw new SignError(`${a.split('=')[0]} is not accepted on the command line: set WEB_EXT_API_KEY and WEB_EXT_API_SECRET in the environment.`, 'BAD_ARGS');
-    } else throw new SignError(`Unknown option ${a}. Options: --version=<x.y.z> --skip-build --dry-run --no-source --channel=unlisted|listed --timeout=<ms> --out=<dir>`, 'BAD_ARGS');
+    } else throw new SignError(`Unknown option ${a}. Options: --version=<x.y.z> --skip-build --dry-run --no-source --channel=unlisted|listed --amo-metadata=<json> --timeout=<ms> --out=<dir>`, 'BAD_ARGS');
   }
   if (opts.version !== undefined) {
     const problem = versionProblem(opts.version);
@@ -76,9 +79,12 @@ export function resolveCredentials(env = process.env) {
 }
 
 /** Arguments for `web-ext sign` (credentials are NOT included: they travel in the child's environment). Pure. */
-export function webExtSignArgs({ sourceDir = FIREFOX_DIR, artifactsDir, channel = 'unlisted', timeoutMs = DEFAULT_TIMEOUT_MS, sourceArchive } = {}) {
+export function webExtSignArgs({ sourceDir = FIREFOX_DIR, artifactsDir, channel = 'unlisted', timeoutMs = DEFAULT_TIMEOUT_MS, sourceArchive, amoMetadata } = {}) {
   const args = ['sign', `--source-dir=${sourceDir}`, `--artifacts-dir=${artifactsDir}`, `--channel=${channel}`, `--timeout=${timeoutMs}`, `--approval-timeout=${timeoutMs}`, '--no-input', '--no-config-discovery'];
   if (sourceArchive) args.push(`--upload-source-code=${sourceArchive}`);
+  // Listing fields (summary, categories, license, reviewer notes) sent with the version; AMO needs them for the first
+  // listed version.
+  if (amoMetadata) args.push(`--amo-metadata=${amoMetadata}`);
   return args;
 }
 
@@ -294,7 +300,14 @@ export async function signFirefox(opts, { env = process.env, log = () => {}, roo
     log(`Source archive for AMO review: ${sourceZip} (${files.length} files, uploaded to addons.mozilla.org):`);
     for (const f of files) log(`  ${f}`);
   }
-  const args = webExtSignArgs({ sourceDir, artifactsDir: workDir, channel: opts.channel, timeoutMs: opts.timeoutMs, sourceArchive: sourceZip });
+  if (opts.amoMetadata) {
+    try {
+      JSON.parse(readFileSync(opts.amoMetadata, 'utf8'));
+    } catch (err) {
+      throw new SignError(`--amo-metadata: cannot read that JSON file (${err.message})`, 'BAD_ARGS');
+    }
+  }
+  const args = webExtSignArgs({ sourceDir, artifactsDir: workDir, channel: opts.channel, timeoutMs: opts.timeoutMs, sourceArchive: sourceZip, amoMetadata: opts.amoMetadata });
   if (opts.dryRun) {
     log(`Dry run: would sign ${manifest.browser_specific_settings.gecko.id} ${version} (${opts.channel}) with`);
     log(`  web-ext ${args.join(' ')}`);

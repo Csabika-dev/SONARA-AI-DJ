@@ -1,0 +1,101 @@
+# Builds the Windows downloads and attaches them to the GitHub Release of the tag:
+#   SONARA-Setup.exe                 per-user installer (no admin rights) into %LOCALAPPDATA%\Programs\SONARA
+#   SONARA-windows-portable.zip      extract anywhere, double-click "Start SONARA.cmd"
+# plus a .sha256 file for each. Both carry the official Node.js win-x64 runtime (checked against nodejs.org's
+# SHASUMS256.txt) and production packages only. The build logic is scripts/build-windows.mjs, which also runs locally.
+#
+# - Push a tag like v0.8.0: built and uploaded to that tag's release (created if missing, like android.yml).
+# - Run it by hand (Actions -> Windows downloads -> Run workflow): enter a tag to (re)build that tag's source and
+#   replace its files on the release, or leave it empty to keep the files as a workflow artifact only.
+# The installer is not code-signed, so Windows SmartScreen may warn on first run (README: Install).
+name: Windows downloads
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach the Windows downloads to (e.g. v0.8.0). The source of this tag is built. Empty: build the selected branch, keep the files as a workflow artifact only.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.event_name == 'push' && github.ref_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build SONARA-Setup.exe and the portable zip
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: Check the checked-out source is the tag
+        if: env.TAG != ''
+        run: |
+          WANT=$(git rev-parse "refs/tags/$TAG^{commit}")
+          HAVE=$(git rev-parse HEAD)
+          if [ "$WANT" != "$HAVE" ]; then
+            echo "::error::Checked out $HAVE, but tag $TAG is $WANT."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the portable zip and the installer
+        id: build
+        run: node scripts/build-windows.mjs --setup
+
+      - name: Summary
+        run: |
+          {
+            echo "### Windows downloads ${{ steps.build.outputs.version }}"
+            echo ""
+            echo "- Node.js: ${{ steps.build.outputs.node }} (win-x64, verified against SHASUMS256.txt)"
+            for f in SONARA-Setup.exe SONARA-windows-portable.zip; do
+              echo "- \`$f\`: $(du -h "dist/windows/$f" | cut -f1), SHA-256 \`$(cut -d ' ' -f 1 "dist/windows/$f.sha256")\`"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sonara-windows-${{ steps.build.outputs.version }}
+          path: |
+            dist/windows/SONARA-Setup.exe
+            dist/windows/SONARA-Setup.exe.sha256
+            dist/windows/SONARA-windows-portable.zip
+            dist/windows/SONARA-windows-portable.zip.sha256
+          if-no-files-found: error
+
+      - name: Upload to the GitHub Release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            flags=(--verify-tag --title "SONARA $TAG" --generate-notes)
+            case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+            # Another workflow may create the same release at the same time; the upload below works either way.
+            gh release create "$TAG" "${flags[@]}" || { sleep 10; gh release view "$TAG" > /dev/null; }
+          fi
+          cd dist/windows
+          gh release upload "$TAG" SONARA-Setup.exe SONARA-Setup.exe.sha256 SONARA-windows-portable.zip SONARA-windows-portable.zip.sha256 --clobber

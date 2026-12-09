@@ -13,3 +13,4 @@ extension-ytm/dist/
 extension-ytm/node_modules/
 __pycache__/
 *.pyc
+/dist/

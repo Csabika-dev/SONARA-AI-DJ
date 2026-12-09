@@ -11,7 +11,7 @@ import { after, describe, test } from 'node:test';
 import { MAX_RESTARTS, RESTART_CODE, RESTART_WINDOW_MS, exitCodeFor, restartDecision } from '../server/launcher.js';
 import {
   RELEASES_API, RESTART_DELAY_MS, SET_RETRY_MS, archiveUrl, checkArchiveListing, compareSemver, createUpdater,
-  IN_PROGRESS_FILE, detectMode, plainNotes, downloadArchive, recoverInterruptedUpdate, isAllowedDownloadUrl, isNewer, isPreserved, isSafeEntry, keepList, parseSemver,
+  IN_PROGRESS_FILE, PORTABLE_MARKER, detectMode, plainNotes, downloadArchive, recoverInterruptedUpdate, isAllowedDownloadUrl, isNewer, isPreserved, isSafeEntry, keepList, parseSemver,
 } from '../server/updater.js';
 
 const temps = [];
@@ -393,6 +393,27 @@ describe('git install', () => {
     assert.match(s.job.error, /npm install/);
     assert.doesNotMatch(s.job.error, /Users/);
     assert.ok(sp.calls.some((c) => c.args.join(' ') === `reset --keep ${'a'.repeat(40)}`));
+  });
+
+  test('a Windows portable / Setup.exe copy (PORTABLE_MARKER) installs production packages only', async () => {
+    const { root, dataDir } = await fakeRoot({ git: true, files: { [PORTABLE_MARKER]: '{"layout":"windows"}' } });
+    const nodeDir = await tempDir();
+    const cli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    await realFs.mkdir(path.dirname(cli), { recursive: true });
+    await realFs.writeFile(cli, '');
+    const execPath = path.join(nodeDir, 'node.exe');
+    const sp = gitWorld({ diff: () => ({ code: 0, stdout: 'package.json\n' }) });
+    const calls = [];
+    const wrapped = (bin, args, opts) => {
+      calls.push({ bin, args, opts });
+      return bin === execPath ? fakeSpawn(() => ({ code: 0 })).spawnImpl(bin, args, opts) : sp.spawnImpl(bin, args, opts);
+    };
+    const { u } = makeUpdater({ rootDir: root, dataDir, spawnImpl: wrapped, execPath, fetchImpl: fakeFetch(release('v0.7.0')).fetchImpl, config: { auto: 'notify' } });
+    await u.check();
+    await (await u.install()).done;
+    const npm = calls.find((c) => c.bin === execPath);
+    assert.deepEqual(npm.args, [cli, 'install', '--no-audit', '--no-fund', '--omit=dev']);
+    assert.equal(PORTABLE_MARKER, 'sonara-portable.json', 'scripts/build-windows.mjs writes this name');
   });
 
   test('without npm-cli.js on Windows the user is asked to run npm install', async () => {

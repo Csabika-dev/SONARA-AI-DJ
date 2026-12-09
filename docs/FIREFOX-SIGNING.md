@@ -64,6 +64,15 @@ Without the two secrets the workflow still runs, but it attaches the **unsigned*
 again by hand with the same tag: it signs the add-on, attaches the `.xpi`, removes the unsigned zip from the release
 and replaces the Firefox note in the release text.
 
+**Publishing on addons.mozilla.org (listed).** The same keys can submit the add-on to the public store listing. Set the
+repository variable `AMO_CHANNEL` to `listed` (**Settings** > **Secrets and variables** > **Actions** > **Variables**),
+or pick channel **listed** in a manual run. The workflow then runs `web-ext sign --channel=listed` with the listing
+fields from `docs/store/amo-metadata.json`; the texts for the product page, the privacy policy and the reviewer notes
+are in [docs/store/firefox-listing.md](store/firefox-listing.md). A listed version that is still in Mozilla's review
+when the job stops waiting does not fail the release: it gets the unsigned zip and a note, and AMO publishes the
+version after the review. AMO accepts every version number once across both channels, so switch channels with a new
+version (tag).
+
 ## 3b. Or sign on your own computer
 
 You need Node.js 22 or newer. In the project folder:

@@ -6,7 +6,9 @@
 //        <data>/update/, is checked (one top folder, no absolute or '..' entries), unpacked with the system tar and
 //        copied over the folder file by file (temp + rename), except data/, node_modules/, .git/ and the paths in
 //        config.json `update.keep`. Every replaced file is backed up first, so a failed copy is rolled back.
-// Both run `npm install` when package.json or package-lock.json changed. Nothing is installed while a set
+// Both run `npm install` when package.json or package-lock.json changed (with --omit=dev in a Windows portable or
+// installed copy, recognised by its PORTABLE_MARKER file: those ship production packages only and their own Node.js
+// in node/, which no release archive contains, so an update never touches it). Nothing is installed while a set
 // is playing. After an install under server/launcher.js (SONARA_LAUNCHER=1) the server exits with code 75 and the
 // launcher starts the new version; without it the job ends 'done' with blocked 'no-launcher' ("restart SONARA").
 // Settings live in data/config.json `update`: { auto: 'install' | 'notify' | 'off', keep?: [relative paths] }.
@@ -33,6 +35,8 @@ export const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 export const ALLOWED_DOWNLOAD_HOSTS = Object.freeze(['github.com', 'codeload.github.com', 'objects.githubusercontent.com']);
 /** Top-level names never overwritten by a zip install (in addition to config `update.keep`). */
 export const PRESERVED = Object.freeze(['data', 'node_modules', '.git']);
+/** Written by scripts/build-windows.mjs at the top of the portable zip and the Setup.exe install. */
+export const PORTABLE_MARKER = 'sonara-portable.json';
 const DEP_FILES = ['package.json', 'package-lock.json'];
 const MAX_REDIRECTS = 5;
 const MAX_NOTES = 4000;
@@ -577,8 +581,11 @@ export function createUpdater({
     if (!cmd) return { ok: false, error: 'Could not find npm: run "npm install" in the SONARA folder' };
     setJob({ state: 'installing' });
     log('info', 'Installing updated packages (npm install)');
-    // Plain install (no --omit=dev): it must not prune a developer's tools (esbuild, web-ext) from node_modules.
-    const r = await runCommand(spawnImpl, cmd.bin, [...cmd.args, 'install', '--no-audit', '--no-fund'], { cwd: rootDir, env, timeoutMs: NPM_TIMEOUT_MS });
+    // Plain install (no --omit=dev): it must not prune a developer's tools (esbuild, web-ext) from node_modules. A
+    // Windows portable / Setup.exe copy has no developer tools and should not download them.
+    const portable = await exists(fs, path.join(rootDir, PORTABLE_MARKER));
+    const args = [...cmd.args, 'install', '--no-audit', '--no-fund', ...(portable ? ['--omit=dev'] : [])];
+    const r = await runCommand(spawnImpl, cmd.bin, args, { cwd: rootDir, env, timeoutMs: NPM_TIMEOUT_MS });
     if (r.code !== 0) {
       log('warn', `npm install failed: ${shortError(r.stderr.split(/\r?\n/).filter(Boolean).slice(-3).join(' | '))}`);
       return { ok: false, error: 'npm install failed: run "npm install" in the SONARA folder' };

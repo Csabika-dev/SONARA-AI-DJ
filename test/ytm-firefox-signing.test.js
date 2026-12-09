@@ -436,8 +436,10 @@ test('firefox-addon.yml: release created like android.yml (generated notes, pre-
 
 test('firefox-addon.yml: a signed re-run removes the unsigned zip and rewrites the Firefox note', () => {
   const y = readFileSync(join(ROOT, '.github', 'workflows', 'firefox-addon.yml'), 'utf8');
-  assert.match(y, /if \[ "\$HAS_AMO" = "true" \]; then\s*\n\s*gh release delete-asset "\$TAG" "sonara-ytm-firefox-\$V-unsigned\.zip" -y \|\| true/);
+  assert.match(y, /if \[ "\$SIGNED" = "true" \]; then\s*\n\s*gh release delete-asset "\$TAG" "sonara-ytm-firefox-\$V-unsigned\.zip" -y \|\| true/);
   assert.match(y, /V: \$\{\{ steps\.ver\.outputs\.version \}\}/);
+  // SIGNED: keys present AND the .xpi exists (a listed version may still be in review: then the unsigned zip stays)
+  assert.match(y, /if \[ "\$HAS_AMO" = "true" \] && \[ -f "extension-ytm\/dist\/signed\/sonara-ytm-firefox-\$V\.xpi" \]; then SIGNED=true; fi/);
   assert.match(y, /gh release edit "\$TAG" --notes-file/);
   assert.doesNotMatch(y, /\*"\*\*Firefox"\*\) ;;/, 'no more "leave an existing note alone"');
 

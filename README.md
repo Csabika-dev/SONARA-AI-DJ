@@ -2,6 +2,7 @@
 
 [![Android APK](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/android.yml/badge.svg)](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/android.yml)
 [![Firefox add-on](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/firefox-addon.yml/badge.svg)](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/firefox-addon.yml)
+[![Windows downloads](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/windows.yml/badge.svg)](https://github.com/Csabika-dev/SONARA-AI-DJ/actions/workflows/windows.yml)
 [![Latest release](https://img.shields.io/github/v/release/Csabika-dev/SONARA-AI-DJ)](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest)
 
 **🌐 Website:** [csabika-dev.github.io/SONARA-AI-DJ](https://csabika-dev.github.io/SONARA-AI-DJ/) · **Found a bug?** [Open an issue](https://github.com/Csabika-dev/SONARA-AI-DJ/issues/new)
@@ -15,6 +16,19 @@ Pick a mood (or describe one in your own words) and press **START**. SONARA plan
 > Not affiliated with or endorsed by YouTube, Google, Anthropic, NVIDIA or Intel. YouTube, YouTube Music and the music you play belong to their rights holders. SONARA does not include or redistribute any music.
 
 **About the labels below:** the latest release is **0.7.0**. Items marked **(experimental)** are built but not yet confirmed on real hardware, so expect rough edges. Items marked **(off by default)** have to be switched on.
+
+## Install
+
+| What | How |
+|---|---|
+| **Windows (installer)** | Download **[SONARA-Setup.exe](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest/download/SONARA-Setup.exe)** and run it. No admin rights and no Node.js needed: it installs for your user into `%LOCALAPPDATA%\Programs\SONARA` with a Start menu shortcut. The installer is not code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*: click **More info → Run anyway**. |
+| **Windows (portable)** | Download **[SONARA-windows-portable.zip](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest/download/SONARA-windows-portable.zip)**, extract it to a folder you can write to (not *Program Files*) and double-click **`Start SONARA.cmd`**. Node.js is included. |
+| **Firefox add-on** (SONARA for YouTube Music) | addons.mozilla.org: *listing coming soon*. Until then, the signed `.xpi` on the [latest release](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest): drag it into Firefox. |
+| **Chrome extension** (SONARA for YouTube Music) | Chrome Web Store: *coming soon*. Until then, see [Browser extensions](#browser-extensions). |
+| **Android phone remote** | **[sonara-remote.apk](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest/download/sonara-remote.apk)**, see [Phone](#phone). |
+| **From source** (Windows, Mac, Linux) | Node.js 22 or newer, then `npm install` and `npm start`: see [Quick start](#quick-start). |
+
+The Windows downloads update themselves like any other copy (see [Updates](#updates)) and keep your settings in `data\`. Every file on the release page has a `.sha256` next to it.
 
 ## What you get (30-second version)
 
@@ -60,7 +74,7 @@ Then work through the [guides](#-guides) below - start with [Start your first se
 
 - [What you get (30-second version)](#what-you-get-30-second-version)
 - [SONARA at a glance](#️-sonara-at-a-glance)
-- [Installing](#installing) - [Windows](#windows) · [Mac](#mac) · [Linux](#linux) · [Phone](#phone) · [Browser extensions](#browser-extensions)
+- [Install](#install) (downloads) · [Installing](#installing) - [Windows](#windows) · [Mac](#mac) · [Linux](#linux) · [Phone](#phone) · [Browser extensions](#browser-extensions)
 - [📖 Guides](#-guides) - step by step for every feature
 - [Feature reference](#feature-reference) - music sources, AI planner, Claude app, Remix Studio, devices and performance, updates, phone app, keys and settings
 - [Privacy](#-privacy) · [Security](#how-its-built-security)
@@ -97,6 +111,10 @@ SONARA keeps its settings in `data/` inside the SONARA folder (`config.json`, `t
 
 ### Windows
 
+**Easiest:** `SONARA-Setup.exe` or `SONARA-windows-portable.zip` from the [latest release](https://github.com/Csabika-dev/SONARA-AI-DJ/releases/latest) (see [Install](#install)). Both bring their own Node.js, so the steps below are not needed: start SONARA from the Start menu or with **`Start SONARA.cmd`**. Uninstalling the Setup version (Settings → Apps) removes the program and asks before it deletes your `data` folder. The remix engine and AI models in `%LOCALAPPDATA%\Sonara` stay until you delete that folder yourself.
+
+From source:
+
 1. Install [Node.js](https://nodejs.org) 22 or newer (the LTS installer is fine).
 2. Download SONARA: the green **Code** button → **Download ZIP**, and extract it. Or clone it with git (then updates are a simple fast-forward).
 3. Open a terminal in the SONARA folder and run `npm install` once.
@@ -106,6 +124,7 @@ SONARA keeps its settings in `data/` inside the SONARA folder (`config.json`, `t
 | File | What it does |
 |---|---|
 | `start-sonara.cmd` | Starts SONARA through the launcher and opens the page in your browser |
+| `Start SONARA.cmd` | The same in the Setup and portable versions, with their own Node.js from the `node` folder |
 | `npm start` | Same, from a terminal (`node server/launcher.js`; restarts SONARA after an update) |
 | `node server/index.js` | Starts SONARA without the launcher (no automatic restart after an update) |
 | `npm run mcp` | Starts the MCP server for the Claude app by hand |
@@ -444,6 +463,7 @@ SONARA includes an MCP server, so Claude Desktop or Claude Code can DJ with your
 
 - **A git checkout** is updated with a fast-forward to the release tag. It is skipped if you edited tracked files or have your own commits; then run `git pull` yourself.
 - **A downloaded copy** gets the release archive, checked and copied over the SONARA folder with a backup. `data/`, `node_modules/` and `.git/` are never touched; keep more paths with `"update": { "keep": ["web/my.css"] }` in `data/config.json`. If a file can't be replaced, everything is put back.
+- **The Windows Setup and portable versions** are updated the same way. An update never touches their bundled Node.js in `node\` (a newer installer brings a newer one), and `npm install` runs with `--omit=dev`.
 - When `package.json` changed, SONARA runs `npm install` for you. The launcher then restarts SONARA (at most 5 restarts in 10 minutes). Started with `node server/index.js`? Close and start it again to finish.
 
 ### Phone app
