@@ -15,7 +15,7 @@ Pick a mood (or describe one in your own words) and press **START**. SONARA plan
 
 > Not affiliated with or endorsed by YouTube, Google, Anthropic, NVIDIA or Intel. YouTube, YouTube Music and the music you play belong to their rights holders. SONARA does not include or redistribute any music.
 
-**About the labels below:** the latest release is **0.8.2**. Items marked **(experimental)** are built but not yet confirmed on real hardware, so expect rough edges. Items marked **(off by default)** have to be switched on.
+**About the labels below:** the latest release is **0.8.3**. Items marked **(experimental)** are built but not yet confirmed on real hardware, so expect rough edges. Items marked **(off by default)** have to be switched on.
 
 ## Install
 
@@ -157,7 +157,7 @@ The Android app is **SONARA Remote**. Every release has a ready-to-install `sona
 3. If Play Protect warns about an unknown developer, tap *More details → Install anyway*. The app isn't in the Play Store.
 4. Pair it with SONARA on your computer: see [Pair your phone](#pair-your-phone).
 
-The 0.8.2 APK includes the remote, phone-only mode, the Drive screen, Android Auto and automatic updates. Phone-only mode, the Drive screen and Android Auto are experimental.
+The 0.8.3 APK includes the remote, phone-only mode, the Drive screen, Android Auto and automatic updates. Phone-only mode, the Drive screen and Android Auto are experimental.
 
 **Updating:** install the newer APK over the old one; the pairing is kept. If Android refuses ("App not installed"), uninstall SONARA Remote first and pair again. Each release also has `sonara-remote.apk.sha256` to check the download.
 
