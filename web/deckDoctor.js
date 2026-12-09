@@ -31,9 +31,10 @@ export function isStuck(state) {
 export function createDeckDoctor({
   repair, fallback, notify = () => {}, clock = { now: () => Date.now() },
   softAfterMs = DOCTOR_DEFAULTS.softAfterMs, hardAfterMs = DOCTOR_DEFAULTS.hardAfterMs,
-  fallbackAfterMs = DOCTOR_DEFAULTS.fallbackAfterMs,
+  fallbackAfterMs = DOCTOR_DEFAULTS.fallbackAfterMs, clearAfterMs = 15_000,
 } = {}) {
   let since = null; // when the current stuck stretch started
+  let lastTrouble = 0; // last tick that showed a deck problem
   let stage = 0; // 0 = nothing done, 1 = soft repair done, 2 = hard repair done, 3 = fell back
   let busy = false;
 
@@ -42,17 +43,28 @@ export function createDeckDoctor({
     try { await fn(); } catch { /* the next stage tries something stronger */ } finally { busy = false; }
   };
 
-  /** Call on every tick with the DJ state and whether the capture source is the active one. */
+  /**
+   * Call on every tick with the DJ state and whether the capture source is the active one. The session's status
+   * flickers while it retries ("Looking for playable music" between two "Deck A is not responding" lines), so a
+   * problem only counts as gone after clearAfterMs without it.
+   */
   function check(state, { capture = true } = {}) {
-    if (!capture || !isStuck(state)) {
-      if (stage > 0 && stage < 3 && capture && state?.running) notify('fixed');
+    const t = clock.now();
+    if (!capture || !state?.running || state.paused) {
       since = null;
       stage = 0;
       return stage;
     }
-    const t = clock.now();
-    if (since === null) since = t;
-    if (busy) return stage;
+    if (isStuck(state)) {
+      lastTrouble = t;
+      if (since === null) since = t;
+    } else if (since !== null && t - lastTrouble >= clearAfterMs) {
+      if (stage > 0 && stage < 3) notify('fixed');
+      since = null;
+      stage = 0;
+      return stage;
+    }
+    if (since === null || busy) return stage;
     const stuckMs = t - since;
     if (stage < 1 && stuckMs >= softAfterMs) {
       stage = 1;

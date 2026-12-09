@@ -34,6 +34,20 @@ test('deck doctor escalates: soft repair, hard repair, then fallback', async () 
   const stuck = { running: true, paused: false, track: null, status: DEAD };
   for (t = 0; t <= 40; t += 5) { doctor.check(stuck); await flush(); }
   assert.deepEqual(calls, ['notify:repairing', 'soft', 'notify:resetting', 'hard', 'notify:fallback', 'fallback']);
+});
+
+test('deck doctor keeps escalating while the status flickers between retries', async () => {
+  let t = 0;
+  const calls = [];
+  const doctor = createDeckDoctor({
+    clock: { now: () => t }, repair: async ({ hard }) => calls.push(hard ? 'hard' : 'soft'), fallback: async () => calls.push('fallback'),
+    softAfterMs: 10, hardAfterMs: 20, fallbackAfterMs: 30, clearAfterMs: 8,
+  });
+  for (t = 0; t <= 40; t += 2) {
+    doctor.check({ running: true, paused: false, track: null, status: t % 4 ? 'Looking for playable music' : DEAD });
+    await flush();
+  }
+  assert.deepEqual(calls, ['soft', 'hard', 'fallback']);
   assert.equal(doctor.stage, 3);
 });
 
@@ -42,11 +56,13 @@ test('deck doctor resets when a track plays, and does nothing for other sources'
   const calls = [];
   const doctor = createDeckDoctor({
     clock: { now: () => t }, repair: async () => calls.push('repair'), fallback: async () => calls.push('fallback'),
-    notify: (k) => calls.push(k), softAfterMs: 10, hardAfterMs: 20, fallbackAfterMs: 30,
+    notify: (k) => calls.push(k), softAfterMs: 10, hardAfterMs: 20, fallbackAfterMs: 30, clearAfterMs: 5,
   });
   const stuck = { running: true, paused: false, track: null, status: DEAD };
   doctor.check(stuck); t = 12; doctor.check(stuck); await flush();
-  doctor.check({ running: true, paused: false, track: { title: 'ok' }, status: 'Playing ok' });
+  t = 14; doctor.check({ running: true, paused: false, track: { title: 'ok' }, status: 'Playing ok' });
+  assert.equal(doctor.stage, 1, 'a short flicker does not count as fixed');
+  t = 20; doctor.check({ running: true, paused: false, track: { title: 'ok' }, status: 'Playing ok' });
   assert.deepEqual(calls, ['repairing', 'repair', 'fixed']);
   assert.equal(doctor.stage, 0);
   t = 100;
