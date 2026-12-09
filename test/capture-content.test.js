@@ -48,7 +48,7 @@ test('page bridge: announces ready, connects only after hello, and relays reques
 
   const bridge = createCaptureBridge({ window: win });
   live.push({ clearAll: () => bridge.dispose() });
-  assert.deepEqual(await bridge.detect({ timeoutMs: 500 }), { version: '1.1.0' });
+  assert.deepEqual(await bridge.detect({ timeoutMs: 500 }), { version: '1.1.1' });
   assert.equal(ports.length, 1);
   const sw = ports[0];
   assert.equal(sw.name, 'sonara-page');

@@ -67,7 +67,8 @@ test('manifest: content scripts (MAIN-world agent, isolated relay, localhost pag
   const bridge = cs.find((c) => c.js.includes('page-bridge.js'));
   assert.deepEqual([...bridge.matches].sort(), ['http://127.0.0.1/*', 'http://localhost/*']);
   assert.equal(bridge.all_frames, undefined, 'top frame only');
-  for (const c of cs) assert.equal(c.js[0], 'lib/protocol.js');
+  // The relay has its own copy (Chrome injects a file shared by two entries only once per frame).
+  for (const c of cs) assert.equal(c.js[0], c === relay ? 'lib/protocol-isolated.js' : 'lib/protocol.js');
 });
 
 test('manifest: every referenced file exists; icons are real PNGs of the declared size', () => {

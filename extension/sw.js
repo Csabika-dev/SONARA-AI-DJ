@@ -65,6 +65,13 @@ let sweepTimer = null;
 let pageGoneTimer = null;
 let autoSeq = 0;
 let deckOps = Promise.resolve(); // openDecks / closeDecks run one at a time
+// Diagnostics for the status reply (SONARA's page shows them on request): recent deck-relay connections.
+const swStartedAt = Date.now();
+const relayLog = []; // { tabId, url, event, deck, at }
+function noteRelay(entry) {
+  relayLog.push({ ...entry, at: Date.now() - swStartedAt });
+  if (relayLog.length > 30) relayLog.shift();
+}
 
 function save() {
   return chrome.storage.session.set({ [STORAGE_KEY]: registry.toJSON(), [PAIR_KEY]: pairedOrigin }).catch(() => {});
@@ -529,7 +536,10 @@ async function handlePageRequest(pagePort, msg) {
       case 'status':
         // Unpaired pages learn nothing about the decks (tab ids, capture state).
         if (!isPaired(pagePort)) return answer(pagePort, req.id, { version: P.VERSION, paired: false, decks: await describeDecks(false) });
-        return answer(pagePort, req.id, { version: P.VERSION, paired: true, decks: await describeDecks() });
+        return answer(pagePort, req.id, {
+          version: P.VERSION, paired: true, decks: await describeDecks(),
+          debug: { swAgeMs: Date.now() - swStartedAt, loose: [...loosePorts.keys()], assigned: Object.fromEntries([...deckPorts.keys()].map((d) => [d, true])), relayLog },
+        });
       case 'reloadExtension':
         // After a SONARA update replaced the extension's files: answer first, then reload (the page bridge then
         // reports 'gone' and the page's content scripts come back fresh on its next load).
@@ -594,6 +604,7 @@ async function handleDeckMessage(port, msg) {
     // Only the registry decides which tabs are decks. A tab-supplied hint (sessionStorage) is not trusted: the
     // page can write it and Chrome copies it into duplicated tabs.
     const deck = registry.deckOfTab(tabId);
+    noteRelay({ tabId, event: 'hello', deck });
     if (deck) assignPort(deck, port);
     else loosePorts.set(tabId, port);
     return;
@@ -615,6 +626,7 @@ async function handleDeckMessage(port, msg) {
 // ------------------------------------------------------------------------------------------------ wiring
 chrome.runtime.onConnect.addListener((port) => {
   const tab = port.sender && port.sender.tab;
+  noteRelay({ tabId: tab && tab.id, event: `onConnect:${port.name}`, frameId: port.sender && port.sender.frameId, url: String((port.sender && port.sender.url) || '').slice(0, 50) });
   if (!tab || tab.id == null || port.sender.frameId !== 0) return port.disconnect();
   if (port.name === PORT.PAGE) {
     const origin = originOf(port);
@@ -633,10 +645,15 @@ chrome.runtime.onConnect.addListener((port) => {
       if (wasPaired && pairedPortCount() === 0) schedulePauseDecks();
     });
   } else if (port.name === PORT.DECK) {
-    if (!P.isYtmUrl(port.sender.url || tab.url)) return port.disconnect();
+    noteRelay({ tabId: tab.id, url: String(port.sender.url || tab.url || '').slice(0, 60), event: 'connect' });
+    if (!P.isYtmUrl(port.sender.url || tab.url)) {
+      noteRelay({ tabId: tab.id, event: 'refused-url' });
+      return port.disconnect();
+    }
     port.onMessage.addListener((msg) => handleDeckMessage(port, msg));
     port.onDisconnect.addListener(() => {
       const tabId = tab.id;
+      noteRelay({ tabId, event: 'disconnect', deck: registry.deckOfTab(tabId) });
       if (loosePorts.get(tabId) === port) loosePorts.delete(tabId);
       for (const [deck, p] of deckPorts) {
         if (p !== port) continue;

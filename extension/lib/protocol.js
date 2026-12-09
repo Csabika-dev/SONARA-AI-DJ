@@ -1,4 +1,7 @@
 // SONARA Capture: message protocol shared by the service worker, the content scripts and the Node tests.
+// lib/protocol-isolated.js is a byte-for-byte copy for the deck relay: Chrome injects a file listed in two
+// content_scripts entries only once per frame, so the MAIN-world agent and the isolated relay can't share one file
+// (the relay would start without it and never connect). test/capture-manifest-copy.test.js keeps them identical.
 // Pure: no chrome.*, no DOM. Loaded as a classic script in the extension (attaches to globalThis.SonaraCapture)
 // and as CommonJS in Node (see lib/package.json).
 (function (root, factory) {
@@ -8,7 +11,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
 
   /** `source` tags on window.postMessage traffic. Every receiver checks `event.source === window` and the tag. */
   const SOURCE = Object.freeze({
