@@ -1,5 +1,7 @@
 package expo.modules.sonaraupdate
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -41,6 +43,9 @@ class SonaraUpdateModule : Module() {
     Function("lastError") { SonaraInstallReceiver.lastError }
     Function("openInstallSettings") { openInstallSettings() }
     Function("clear") { clearDownloads() }
+    // Why the app's last processes ended (Android 11+), for the on-device AI's crash note. Not update related, but
+    // this is the app's one small native helper module.
+    Function("recentExits") { recentExits() }
 
     // Off Expo's shared async queue: a 100 MB download there would hold up every other module's async call.
     AsyncFunction("download") Coroutine { url: String, sha256: String, version: String ->
@@ -203,7 +208,66 @@ class SonaraUpdateModule : Module() {
     return "started"
   }
 
+  private fun recentExits(): List<Map<String, Any?>> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+    return try {
+      val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
+      am.getHistoricalProcessExitReasons(context.packageName, 0, 10).map { info ->
+        mapOf(
+          "reason" to info.reason,
+          "status" to info.status,
+          "description" to (info.description ?: ""),
+          "timestamp" to info.timestamp.toDouble(),
+          "trace" to traceText(info),
+        )
+      }
+    } catch (e: Exception) {
+      emptyList()
+    }
+  }
+
+  // The useful lines of a crash record: a Java crash is plain text; a native crash (Android 12+) is a binary
+  // tombstone, from which the readable strings that name the cause (abort message, signal, library) are kept.
+  private fun traceText(info: ApplicationExitInfo): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ""
+    val reason = info.reason
+    if (reason != ApplicationExitInfo.REASON_CRASH_NATIVE && reason != ApplicationExitInfo.REASON_CRASH) return ""
+    return try {
+      val bytes = info.traceInputStream?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (out.size() < TRACE_MAX_BYTES) {
+          val n = input.read(buf)
+          if (n < 0) break
+          out.write(buf, 0, n)
+        }
+        out.toByteArray()
+      } ?: return ""
+      if (reason == ApplicationExitInfo.REASON_CRASH) return String(bytes, Charsets.UTF_8).take(TRACE_MAX_CHARS)
+      val seen = LinkedHashSet<String>()
+      val run = StringBuilder()
+      fun flush() {
+        if (run.length >= 6) {
+          val text = run.toString().trim()
+          if (INTERESTING.containsMatchIn(text)) seen.add(text.take(240))
+        }
+        run.setLength(0)
+      }
+      for (b in bytes) {
+        val c = b.toInt() and 0xff
+        if (c in 0x20..0x7e) run.append(c.toChar()) else flush()
+      }
+      flush()
+      seen.take(25).joinToString("\n").take(TRACE_MAX_CHARS)
+    } catch (e: Exception) {
+      ""
+    }
+  }
+
   companion object {
+    private const val TRACE_MAX_BYTES = 512 * 1024
+    private const val TRACE_MAX_CHARS = 1500
+    private val INTERESTING = Regex("(?i)abort|assert|ggml|llama|opencl|clbuild|hexagon|htp|signal|sig[a-z]{3,4}|fault|error|fail|lib[a-z0-9_]+\\.so")
     const val RELEASE_PREFIX = "https://github.com/Csabika-dev/SONARA-AI-DJ/releases/download/"
   }
 }

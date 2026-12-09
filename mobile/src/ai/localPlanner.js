@@ -152,16 +152,22 @@ function cleanBench(b) {
       ok: r.ok === true,
       tokensPerSecond: Number.isFinite(r.tokensPerSecond) ? Math.round(r.tokensPerSecond * 10) / 10 : null,
       ...(r.crashed ? { crashed: true } : {}),
+      ...(r.crashed && typeof r.detail === 'string' && r.detail.trim() ? { detail: r.detail.trim().slice(0, DETAIL_MAX) } : {}),
     };
   }
   return Object.keys(out).length ? out : null;
 }
+
+/** Longest crash detail kept per device (why Android says the app closed + the AI library's last log lines). */
+const DETAIL_MAX = 1500;
 
 /**
  * runtime (see ./nativeRuntime.js):
  *   version, backendDevices(), freeDiskBytes(), modelDir(), ensureDir(dir), fileSize(path), deleteFile(path),
  *   moveFile(from, to), sha256(path), download({ url, to, offset, onBytes, signal }), initContext(params)
  *   -> ctx { gpu, devices, completion(params), stopCompletion(), release() }
+ *   optional: watch(on) keeps the AI library's recent log lines while a device runs; crashReport(sinceMs) -> why the
+ *   app closed after sinceMs (Android's exit record) and those log lines, as text, or null.
  */
 export function createLocalPlanner({
   storage = makeMemoryStorage(),
@@ -195,7 +201,9 @@ export function createLocalPlanner({
     } catch {
       s = null;
     }
-    const pending = s?.pending && KIND_RE.test(s.pending.kind) ? { kind: s.pending.kind, job: s.pending.job === 'plan' ? 'plan' : 'test' } : null;
+    const pending = s?.pending && KIND_RE.test(s.pending.kind)
+      ? { kind: s.pending.kind, job: s.pending.job === 'plan' ? 'plan' : 'test', at: Number.isFinite(s.pending.at) ? s.pending.at : 0 }
+      : null;
     saved = {
       installed: s?.installed && s.installed.sha256 === MODEL.sha256 ? s.installed : null,
       device: typeof s?.device === 'string' && KIND_RE.test(s.device) ? s.device : null,
@@ -215,7 +223,15 @@ export function createLocalPlanner({
     // self-test marks that device failed; a crash during a plan drops the chosen device until a new self-test.
     if (pending) {
       log('warn', `On-device AI: the app stopped while using the ${pending.kind}`);
-      saved.bench = { ...(saved.bench || {}), [pending.kind]: { ok: false, tokensPerSecond: null, crashed: true } };
+      let detail = null;
+      try {
+        detail = (await runtime?.crashReport?.(pending.at)) || null;
+      } catch {
+        detail = null;
+      }
+      const crash = { ok: false, tokensPerSecond: null, crashed: true, ...(detail ? { detail: String(detail).slice(0, DETAIL_MAX) } : {}) };
+      saved.bench = { ...(saved.bench || {}), [pending.kind]: crash };
+      if (detail) log('warn', `On-device AI crash on the ${pending.kind}: ${String(detail).slice(0, 300)}`);
       if (pending.job === 'plan' && saved.device === pending.kind) {
         saved.device = null;
         lastError = 'device-failed';
@@ -223,6 +239,14 @@ export function createLocalPlanner({
     }
     await persist();
     return saved;
+  }
+
+  function watch(on) {
+    try {
+      runtime?.watch?.(on);
+    } catch {
+      /* diagnostics only */
+    }
   }
 
   async function persist() {
@@ -386,7 +410,15 @@ export function createLocalPlanner({
   /** Loads the model on one device, or throws. Respects the deadline. */
   async function openOn(kind, env, deadline) {
     const r = await within(
-      Promise.resolve(runtime.initContext({ model: modelPath(), n_ctx: CONTEXT_SIZE, use_mlock: false, ...initParamsFor(kind, env.devices) })),
+      // One sequence with the whole context (n_parallel / kv_unified): the plan prompt never shares the cache.
+      Promise.resolve(runtime.initContext({
+        model: modelPath(),
+        n_ctx: CONTEXT_SIZE,
+        n_parallel: 1,
+        kv_unified: true,
+        use_mlock: false,
+        ...initParamsFor(kind, env.devices),
+      })),
       deadline - now(),
       (late) => late?.release?.().catch?.(() => {}),
     );
@@ -415,11 +447,12 @@ export function createLocalPlanner({
       report('test', i / kinds.length, { device: kind });
       // A device that crashed the app last time is not tried again (that would crash it again).
       if (s.bench?.[kind]?.crashed) {
-        results[kind] = { ok: false, tokensPerSecond: null, crashed: true };
+        results[kind] = { ...s.bench[kind], ok: false, tokensPerSecond: null, crashed: true };
         continue;
       }
-      s.pending = { kind, job: 'test' };
+      s.pending = { kind, job: 'test', at: now() };
       await persist();
+      watch(true);
       const deadline = now() + testTimeoutMs;
       let ctx = null;
       try {
@@ -438,6 +471,7 @@ export function createLocalPlanner({
       } finally {
         try { await ctx?.release?.(); } catch { /* ignore */ }
       }
+      watch(false);
       s.pending = null;
       await persist();
       log('info', `On-device AI self-test: ${kind} ${results[kind].ok ? `${results[kind].tokensPerSecond} tokens/s` : 'failed'}`);
@@ -628,8 +662,9 @@ export function createLocalPlanner({
     const kind = s.device;
     const deadline = now() + planTimeoutMs;
     const messages = buildPlanMessages(sanitizeRequest(request));
-    s.pending = { kind, job: 'plan' };
+    s.pending = { kind, job: 'plan', at: now() };
     await persist();
+    watch(true);
     try {
       if (!active || active.kind !== kind) {
         await releaseContext();
@@ -663,6 +698,7 @@ export function createLocalPlanner({
       const text = typeof out.content === 'string' && out.content.trim() ? out.content : out.text;
       return replyToResponse(text);
     } finally {
+      watch(false);
       if (s.pending) {
         s.pending = null;
         await persist();

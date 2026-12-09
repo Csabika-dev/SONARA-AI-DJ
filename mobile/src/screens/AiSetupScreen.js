@@ -28,7 +28,8 @@ function BenchRows({ bench, device }) {
   return (
     <View style={styles.bench}>
       {DEVICE_KEYS.filter((k) => bench[k]).map((k) => (
-        <View key={k} style={styles.benchRow}>
+        <View key={k}>
+        <View style={styles.benchRow}>
           <Text style={[styles.benchName, k === device && styles.benchChosen]}>
             {t(`ai.device.${k}`)}{k === device ? ` · ${t('ai.chosen')}` : ''}
           </Text>
@@ -37,6 +38,12 @@ function BenchRows({ bench, device }) {
               ? t('ai.speed', { value: bench[k].tokensPerSecond ?? '–' })
               : t(bench[k].crashed ? 'ai.crashedShort' : 'ai.failedShort')}
           </Text>
+        </View>
+        {bench[k].crashed && bench[k].detail ? (
+          <Text selectable style={styles.benchDetail} accessibilityLabel={t('ai.crashDetailA11y', { device: t(`ai.device.${k}`) })}>
+            {bench[k].detail}
+          </Text>
+        ) : null}
         </View>
       ))}
     </View>
@@ -182,6 +189,7 @@ const styles = StyleSheet.create({
   benchRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: space(1) },
   benchName: { color: ink.secondary, fontSize: 14 },
   benchChosen: { color: colors.text, fontWeight: '700' },
+  benchDetail: { color: ink.tertiary, fontSize: 11, lineHeight: 15, marginBottom: space(2), fontFamily: 'monospace' },
   benchValue: { color: colors.accentLight, fontSize: 14, fontVariant: ['tabular-nums'] },
   row: { flexDirection: 'row', gap: space(2), flexWrap: 'wrap' },
   removeGap: { marginTop: space(3) },

@@ -29,6 +29,12 @@ export const lastError = () => (isAvailable() ? safe(() => Native.lastError() ||
 export const installsSilently = () => (isAvailable() ? safe(() => Native.installsSilently() === true, false) : false);
 /** Opens Android's install confirmation that arrived while SONARA was in the background. True if one was shown. */
 export const showPendingConfirm = () => (isAvailable() ? safe(() => Native.showPendingConfirm() === true, false) : false);
+/** Why the app's last processes ended (Android 11+): [{ reason, status, description, timestamp, trace }], newest first. */
+export const recentExits = () => {
+  if (!Native || typeof Native.recentExits !== 'function') return [];
+  const list = safe(() => Native.recentExits(), []);
+  return Array.isArray(list) ? list : [];
+};
 /** Deletes downloaded update files. */
 export const clear = () => (isAvailable() ? safe(() => Native.clear(), false) : false);
 

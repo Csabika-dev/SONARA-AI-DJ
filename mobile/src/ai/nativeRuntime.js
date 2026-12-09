@@ -3,17 +3,70 @@
 // Node tests never import React Native code; any import failure (no native module, e.g. a 32-bit phone: llama.rn
 // ships arm64-v8a only) makes the planner report 'unsupported'.
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, DownloadTask, File, Paths } from 'expo-file-system';
-import { BuildInfo, getBackendDevicesInfo, initLlama } from 'llama.rn';
+import { BuildInfo, addNativeLogListener, getBackendDevicesInfo, initLlama, toggleNativeLog } from 'llama.rn';
+import { recentExits } from '../../modules/sonara-update';
+import { describeExit } from './crashReport.js';
 
 const MODEL_DIR = 'sonara-ai/';
+const LOG_KEY = 'sonara.ai.lastLog.v1';
+const LOG_LINES = 40;
 
 export function createNativeRuntime() {
   if (typeof initLlama !== 'function' || typeof getBackendDevicesInfo !== 'function') throw new Error('llama.rn missing');
   const docDir = Paths.document.uri.endsWith('/') ? Paths.document.uri : `${Paths.document.uri}/`;
 
+  // The AI library's recent log lines while a device runs, stored often: if the library closes the app, the next
+  // start can still show what it said last.
+  let lines = [];
+  let sub = null;
+  let flushTimer = null;
+  const flush = () => {
+    flushTimer = null;
+    AsyncStorage.setItem(LOG_KEY, JSON.stringify(lines)).catch(() => {});
+  };
+
   return {
     version: `${BuildInfo?.number ?? ''}-${BuildInfo?.commit ?? ''}`,
+
+    watch(on) {
+      if (on) {
+        lines = [];
+        flush();
+        if (!sub) {
+          sub = addNativeLogListener((level, text) => {
+            const body = String(text || '').trim();
+            // llama.cpp prints a '.' per percent while it loads the model: they would push out the useful lines.
+            if (!body || /^\.+$/.test(body)) return;
+            const line = `${level}: ${body}`.slice(0, 300);
+            lines.push(line);
+            if (lines.length > LOG_LINES) lines.splice(0, lines.length - LOG_LINES);
+            if (flushTimer === null) flushTimer = setTimeout(flush, 200);
+          });
+        }
+        toggleNativeLog(true).catch(() => {});
+      } else {
+        toggleNativeLog(false).catch(() => {});
+        sub?.remove();
+        sub = null;
+        if (flushTimer !== null) clearTimeout(flushTimer);
+        flushTimer = null;
+        lines = [];
+        flush();
+      }
+    },
+
+    async crashReport(sinceMs) {
+      let log = [];
+      try {
+        const raw = await AsyncStorage.getItem(LOG_KEY);
+        log = raw ? JSON.parse(raw) : [];
+      } catch {
+        log = [];
+      }
+      return describeExit({ exits: recentExits(), sinceMs, log });
+    },
 
     async backendDevices() {
       try {

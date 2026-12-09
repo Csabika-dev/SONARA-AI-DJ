@@ -61,7 +61,10 @@ export function initParamsFor(kind, devices = []) {
   if (kind === 'npu') return { devices: ['HTP*'], n_gpu_layers: 99 };
   if (kind === 'gpu') {
     const gpu = (Array.isArray(devices) ? devices : []).find((d) => classifyDevice(d) === 'gpu');
-    return gpu?.deviceName ? { devices: [gpu.deviceName], n_gpu_layers: 99 } : { n_gpu_layers: 99 };
+    // Flash attention off: some Adreno driver compilers crash building its kernels (llama.cpp ggml-opencl), which
+    // closes the app. A 1.5B model plans fast enough without it.
+    const base = { n_gpu_layers: 99, flash_attn_type: 'off' };
+    return gpu?.deviceName ? { devices: [gpu.deviceName], ...base } : base;
   }
   return { n_gpu_layers: 0 };
 }

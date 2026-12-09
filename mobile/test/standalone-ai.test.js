@@ -93,7 +93,7 @@ describe('devices', () => {
 
   test('init parameters and measured speed', () => {
     assert.deepEqual(initParamsFor('npu'), { devices: ['HTP*'], n_gpu_layers: 99 });
-    assert.deepEqual(initParamsFor('gpu', DEVICES), { devices: ['GPUOpenCL'], n_gpu_layers: 99 });
+    assert.deepEqual(initParamsFor('gpu', DEVICES), { devices: ['GPUOpenCL'], n_gpu_layers: 99, flash_attn_type: 'off' });
     assert.deepEqual(initParamsFor('cpu'), { n_gpu_layers: 0 });
     assert.equal(tokensPerSecond({ timings: { predicted_per_second: 21.5 } }, 1000), 21.5);
     assert.equal(tokensPerSecond({ tokens_predicted: 32 }, 2000), 16);
@@ -198,6 +198,42 @@ describe('createLocalPlanner', () => {
     assert.equal(again.device, 'npu');
   });
 
+  test('a crash keeps why the app closed (for the AI screen), and every load asks for one full-context sequence', async () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        installed: { file: MODEL.file, sha256: MODEL.sha256, size: MODEL.sizeBytes },
+        device: null, bench: null, pending: { kind: 'gpu', job: 'test', at: 1234 }, runtimeVersion: '1',
+      }),
+    });
+    const rt = fakeRuntime();
+    const asked = [];
+    rt.crashReport = async (since) => {
+      asked.push(since);
+      return 'Native crash (SIGABRT)\nggml_opencl: clBuildProgram failed';
+    };
+    const watched = [];
+    rt.watch = (on) => watched.push(on);
+    const params = [];
+    const init = rt.initContext;
+    rt.initContext = (p) => {
+      params.push(p);
+      return init(p);
+    };
+    const p = createLocalPlanner({ runtime: rt, storage });
+    const s = await p.setup();
+    assert.deepEqual(asked, [1234]);
+    assert.equal(s.bench.gpu.crashed, true);
+    assert.match(s.bench.gpu.detail, /SIGABRT[\s\S]*clBuildProgram/);
+    assert.deepEqual(watched, [true, false, true, false], 'the log is watched while each device runs');
+    for (const x of params) {
+      assert.equal(x.n_parallel, 1);
+      assert.equal(x.kv_unified, true);
+    }
+    // Kept across a restart.
+    const again = createLocalPlanner({ runtime: rt, storage });
+    assert.match((await again.status()).bench.gpu.detail, /clBuildProgram/);
+  });
+
   test('a device that closed the app is measured again with a new llama.rn build', async () => {
     const storage = memoryStorage({
       [STORAGE_KEY]: JSON.stringify({
@@ -261,4 +297,40 @@ describe('createLocalPlanner', () => {
     assert.equal(s.state, 'not-installed');
     assert.equal(rt.files.size, 0);
   });
+});
+
+describe('crash note for the AI screen', () => {
+  test('names why Android closed the app, with the trace and the last log lines', async () => {
+    const { describeExit } = await import('../src/ai/crashReport.js');
+    const text = describeExit({
+      sinceMs: 10_000,
+      exits: [
+        { reason: 5, status: 6, description: 'crash', timestamp: 12_000, trace: 'Abort message: ggml_opencl: clBuildProgram failed' },
+        { reason: 10, status: 0, description: '', timestamp: 1_000, trace: '' },
+      ],
+      log: ['INFO: loading', 'ERROR: ggml_opencl: kernel compile error'],
+    });
+    assert.match(text, /^Android: native crash \(status 6\)/);
+    assert.match(text, /clBuildProgram failed/);
+    assert.match(text, /Last log:\nINFO: loading\nERROR: ggml_opencl/);
+  });
+
+  test('ignores exits from before the device started, and says nothing when there is nothing', async () => {
+    const { describeExit } = await import('../src/ai/crashReport.js');
+    assert.equal(describeExit({ sinceMs: 100_000, exits: [{ reason: 10, timestamp: 1 }] }), null);
+    assert.equal(describeExit(), null);
+    assert.match(describeExit({ log: ['x'] }), /Last log:\nx/);
+    assert.ok(describeExit({ exits: [{ reason: 1, status: 1, timestamp: 5, trace: 'y'.repeat(5000) }] }).length <= 1500);
+  });
+});
+
+test('crash note: the crash wins over a later harmless exit, and the oldest exit otherwise', async () => {
+  const { describeExit } = await import('../src/ai/crashReport.js');
+  const exits = [
+    { reason: 10, status: 0, timestamp: 30_000 }, // swiped away later
+    { reason: 5, status: 6, timestamp: 20_000, trace: 'Abort message: ggml' },
+  ];
+  assert.match(describeExit({ sinceMs: 10_000, exits }), /^Android: native crash/);
+  const harmless = [{ reason: 10, timestamp: 30_000 }, { reason: 13, timestamp: 20_000 }];
+  assert.match(describeExit({ sinceMs: 10_000, exits: harmless }), /^Android: other/);
 });
