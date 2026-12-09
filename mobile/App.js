@@ -13,7 +13,9 @@ import { LibraryScreen } from './src/screens/LibraryScreen';
 import { AiSetupScreen } from './src/screens/AiSetupScreen';
 import { DriveScreen } from './src/screens/DriveScreen';
 import { StandaloneProvider } from './src/standalone/StandaloneProvider';
-import { loadMode, saveMode } from './src/storage';
+import { loadLaunchGuard, loadMode, saveLaunchGuard, saveMode } from './src/storage';
+import { decideStartMode, STABLE_MS } from './src/launchGuard';
+import { installCrashRecorder, setPhoneGuard } from './src/crashRecorder';
 import { Header } from './src/components/Header';
 import { Toast } from './src/components/Toast';
 import { Banner } from './src/components/ui';
@@ -348,13 +350,13 @@ function Main({ update, tabs = REMOTE_TABS }) {
   );
 }
 
-function Root({ mode, onChooseMode }) {
+function Root({ mode, onChooseMode, fallback, onDismissFallback }) {
   const { ready, pairing, snapshot } = useRemote();
   const [langReady, setLangReady] = useState(false);
   // GitHub release check, at most once a day; the update never installs by itself while this phone plays a set.
   const playingHere = mode === 'phone' && !!snapshot.state?.running && !snapshot.state?.paused;
   const update = useAppUpdate({ busy: playingHere });
-  useT(); // re-render the whole tree when the language changes
+  const t = useT(); // re-render the whole tree when the language changes
   useEffect(() => {
     let alive = true;
     initLocale().finally(() => {
@@ -383,6 +385,15 @@ function Root({ mode, onChooseMode }) {
   return (
     <ModeContext.Provider value={onChooseMode}>
       <View style={{ flex: 1 }}>
+        {fallback ? (
+          <View style={styles.fallback}>
+            <Banner
+              tone="error"
+              text={t('banner.phoneCrashed') + (fallback.error ? `\n${fallback.error}` : '')}
+              action={<GlassButton compact variant="secondary" title={t('banner.ok')} onPress={onDismissFallback} />}
+            />
+          </View>
+        ) : null}
         {paired ? (
           <Main update={update} />
         ) : (
@@ -402,14 +413,14 @@ function Root({ mode, onChooseMode }) {
 }
 
 /** The glass page every mode shares: aurora backdrop, safe area, the screens. */
-function Shell({ mode, onChooseMode }) {
+function Shell({ mode, onChooseMode, fallback, onDismissFallback }) {
   return (
     <GlassPrefsProvider>
       <View style={styles.root}>
         <StatusBar style="light" />
         <Backdrop />
         <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
-          <Root mode={mode} onChooseMode={onChooseMode} />
+          <Root mode={mode} onChooseMode={onChooseMode} fallback={fallback} onDismissFallback={onDismissFallback} />
         </SafeAreaView>
       </View>
     </GlassPrefsProvider>
@@ -420,21 +431,46 @@ function Shell({ mode, onChooseMode }) {
  * Two modes: "Remote for my computer" (RemoteProvider: a WebSocket to SONARA on a computer, unchanged) and
  * "On this phone" (StandaloneProvider: SONARA's mixer runs on the phone). The choice is remembered.
  */
+installCrashRecorder();
+
 export default function App() {
   const [mode, setMode] = useState(null); // null while loading, then 'remote' | 'phone'
+  const [fallback, setFallback] = useState(null); // { error } when phone mode closed the app last time
   useEffect(() => {
     let alive = true;
-    loadMode().then((m) => {
-      if (alive) setMode(m || 'remote');
+    Promise.all([loadMode(), loadLaunchGuard()]).then(async ([stored, guard]) => {
+      const start = decideStartMode(stored, guard);
+      // Stored before phone mode renders: if it closes the app now, the next launch knows.
+      await saveLaunchGuard(start.guard);
+      if (start.fellBack) await saveMode('remote');
+      setPhoneGuard(start.mode === 'phone' ? start.guard : null);
+      if (!alive) return;
+      if (start.fellBack) setFallback({ error: start.error });
+      setMode(start.mode);
     });
     return () => {
       alive = false;
     };
   }, []);
+  // Phone mode that keeps running for a while started fine.
+  useEffect(() => {
+    if (mode !== 'phone') return undefined;
+    const timer = setTimeout(() => {
+      const ok = { pending: 0, error: null };
+      setPhoneGuard(ok);
+      saveLaunchGuard(ok);
+    }, STABLE_MS);
+    return () => clearTimeout(timer);
+  }, [mode]);
   const choose = useCallback((next) => {
+    const guard = next === 'phone' ? { pending: 1, error: null } : { pending: 0, error: null };
+    setPhoneGuard(next === 'phone' ? guard : null);
+    saveLaunchGuard(guard);
+    if (next === 'phone') setFallback(null);
     setMode(next);
     saveMode(next);
   }, []);
+  const dismissFallback = useCallback(() => setFallback(null), []);
   const leavePhone = useCallback(() => choose('remote'), [choose]);
   if (!mode) return <View style={styles.root} />;
   return (
@@ -445,7 +481,7 @@ export default function App() {
         </StandaloneProvider>
       ) : (
         <RemoteProvider>
-          <Shell mode="remote" onChooseMode={choose} />
+          <Shell mode="remote" onChooseMode={choose} fallback={fallback} onDismissFallback={dismissFallback} />
         </RemoteProvider>
       )}
     </SafeAreaProvider>
@@ -453,6 +489,7 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  fallback: { paddingHorizontal: space(4), paddingTop: space(2) },
   usePhone: { alignSelf: 'flex-start', marginTop: -space(1), marginBottom: space(3) },
   root: { flex: 1, backgroundColor: aurora.base },
   safe: { flex: 1 },

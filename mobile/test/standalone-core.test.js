@@ -143,6 +143,27 @@ describe('standalone core (the app-side server)', () => {
     assert.equal(again.state().total, 2);
   });
 
+  test('state() is the same object until something changes (useSyncExternalStore needs that, or it loops forever)', async () => {
+    const phone = fakePhone();
+    const core = makeCore(phone);
+    const fresh = core.state();
+    assert.equal(core.state(), fresh, 'before init');
+    await core.init();
+    const empty = core.state();
+    assert.equal(core.state(), empty);
+    const seen = [];
+    core.subscribe((s) => seen.push(s));
+    await core.setFolder({ uri: 'content://tree/Music', name: 'Music' });
+    const scanned = core.state();
+    assert.notEqual(scanned, empty, 'a change gives a new object');
+    assert.equal(scanned.total, 2);
+    assert.equal(core.state(), scanned, 'and then stays the same');
+    assert.equal(seen.at(-1), scanned, 'listeners get the same object the hook reads');
+    await core.forgetFolder();
+    assert.equal(core.state().folder, null);
+    assert.equal(core.state(), core.state());
+  });
+
   test('analyses and taste are stored on the phone; the library list gains the analysis fields', async () => {
     const phone = fakePhone();
     const core = makeCore(phone);

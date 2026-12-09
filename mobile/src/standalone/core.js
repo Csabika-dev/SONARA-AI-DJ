@@ -50,7 +50,16 @@ export function createStandaloneCore({ store, fs, cache, youtube, planner = () =
     });
   }
 
+  // The library summary. React's useSyncExternalStore needs the same object back until something changed (a new
+  // object on every call re-renders forever and closes the app), so it is built once per change: emit() drops it.
+  let snapshot = null;
+
   function state() {
+    if (!snapshot) snapshot = computeState();
+    return snapshot;
+  }
+
+  function computeState() {
     const list = tracks();
     return {
       folder: folder ? { name: folder.name } : null,
@@ -63,6 +72,7 @@ export function createStandaloneCore({ store, fs, cache, youtube, planner = () =
   }
 
   function emit() {
+    snapshot = null;
     const s = state();
     for (const fn of [...listeners]) {
       try {

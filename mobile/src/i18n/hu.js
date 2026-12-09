@@ -14,6 +14,8 @@ export default Object.freeze({
   'tab.mood': 'Hangulat',
   'tab.sound': 'Hangzás',
   'banner.hostClosed': 'A SONARA nincs megnyitva a gépeden. Nyisd meg ott a böngészőben, és a kapcsolat magától létrejön.',
+  'banner.phoneCrashed': 'Az „Ezen a telefonon” mód indulás közben bezárta az alkalmazást, ezért a SONARA visszaváltott távirányítóra. A kezdőképernyőn újra megpróbálhatod.',
+  'banner.ok': 'OK',
   'banner.usePhone': 'Inkább ezen a telefonon használom',
   'banner.tooMany': 'Túl sok telefon kapcsolódik a SONARA-hoz. Zárd be az alkalmazást egy másik telefonon, és a kapcsolat magától létrejön.',
   'banner.unreachable':

@@ -133,6 +133,26 @@ export async function saveMode(mode) {
   }
 }
 
+const LAUNCH_GUARD_KEY = 'sonara.app.launchGuard.v1';
+
+/** The phone-mode launch guard ({ pending, error }, see launchGuard.js), or null. */
+export async function loadLaunchGuard() {
+  try {
+    const raw = await AsyncStorage.getItem(LAUNCH_GUARD_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLaunchGuard(guard) {
+  try {
+    await AsyncStorage.setItem(LAUNCH_GUARD_KEY, JSON.stringify(guard));
+  } catch {
+    /* storage is best effort */
+  }
+}
+
 const PHONE_SOURCE_KEY = 'sonara.phone.source.v1';
 
 /** The music source of the "On this phone" mode: 'local' (the picked folder) | 'youtube'. */
