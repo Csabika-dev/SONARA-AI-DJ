@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.sonara'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.sonaracast"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  // Google Cast (Chromecast, Google/Nest speakers): finds devices and tells them what to play. The audio itself is
+  // served by this module's own small HTTP relay on the phone (LiveRelay.kt).
+  implementation 'com.google.android.gms:play-services-cast-framework:21.5.0'
+  implementation 'androidx.mediarouter:mediarouter:1.7.0'
+}

@@ -49,6 +49,7 @@ Separation required by the brief:
 - **Playback** = `Performer` objects: load/play decks and execute a transition plan.
 - **Audio processing** = `src/audio` (Web Audio graph) and `src/analysis` (offline signal analysis).
 - **Decisions** = `src/engine` — pure JavaScript with no DOM or network, so it can be tested in Node.
+- **Casting** = `src/cast` (live WebM encoder and relay), `server/cast.js` (computer) and `mobile/modules/sonara-cast` (phone): the live mix on a Chromecast. See `docs/CAST.md`.
 
 ### Who decides what
 

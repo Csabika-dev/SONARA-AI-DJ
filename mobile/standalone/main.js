@@ -8,7 +8,8 @@
 // player needs an http(s) embed origin. The app reloads the page to switch, only while no set is playing.
 //
 // Bridge events from the page: 'ready' { source }, 'socket' <remote protocol message>, 'library' <progress>,
-// 'log' { level, message }. Requests the page answers: 'library.analyse' { run: boolean }, 'library.progress'.
+// 'log' { level, message }, 'castChunk' <base64 WebM bytes>, 'castEnded' { reason }. Requests the page answers:
+// 'library.analyse' { run: boolean }, 'library.progress', 'cast.start', 'cast.mute' { on }, 'cast.stop'.
 // Events the page takes: 'socket' <remote protocol message> (commands from the phone UI).
 
 import { createBridgeEndpoint } from '../src/standalone/protocol.js';
@@ -25,6 +26,7 @@ import * as profiles from '../../src/audio/profiles.js';
 import { createTasteStore } from '../../src/engine/taste.js';
 import { createController } from '../../web/controller.js';
 import { createAnalysisTracker } from '../../web/analysisTracker.js';
+import { bytesToBase64, castBlocker, createCastEncoder } from '../../src/cast/castEncoder.js';
 
 /* global ANALYSIS_WORKER_SOURCE */
 
@@ -39,6 +41,9 @@ const endpoint = createBridgeEndpoint({
   handlers: {
     'library.analyse': async ({ run } = {}) => (run ? startLibraryAnalysis() : stopLibraryAnalysis()),
     'library.progress': async () => libraryProgress(),
+    'cast.start': async () => castStart(),
+    'cast.mute': async ({ on } = {}) => { engine?.setLocalMute?.(!!on); return { muted: !!on }; },
+    'cast.stop': async () => castStop(),
   },
   onEvent: (type, payload) => {
     if (type === 'socket') controller?.handleMessage(payload);
@@ -171,6 +176,34 @@ async function startLibraryAnalysis() {
       endpoint.emit('library', { ...libraryProgress(), active: false, done: true });
     });
   return libraryProgress();
+}
+
+// ---- Cast the live mix: encode the master output and hand the bytes to the app, which relays them to the Chromecast.
+let castEncoder = null;
+
+function castStart() {
+  const why = castBlocker({ provider: source, running: !!controller.getState().running, engine, MediaRecorderImpl: window.MediaRecorder });
+  if (why) return { ok: false, reason: why };
+  if (!castEncoder) {
+    castEncoder = createCastEncoder({
+      engine,
+      onChunk: (bytes) => endpoint.emit('castChunk', bytesToBase64(bytes)),
+      onError: (err) => {
+        log('warn', `Casting: ${err?.message || err}`);
+        castStop();
+        endpoint.emit('castEnded', { reason: 'error' });
+      },
+    });
+  }
+  castEncoder.start();
+  return { ok: true };
+}
+
+function castStop() {
+  castEncoder?.stop();
+  castEncoder = null;
+  engine?.setLocalMute?.(false);
+  return { ok: true };
 }
 
 async function stopLibraryAnalysis() {

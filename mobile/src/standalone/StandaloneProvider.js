@@ -21,6 +21,8 @@ import { createYouTubeSearch } from './youtubeSearch.js';
 import { cacheDirUri, cacheFiles, createPhoneStore, phoneFs, pickMusicFolder } from './phoneFiles.js';
 import { createLocalPlanner } from '../ai/localPlanner.js';
 import { engineBaseUrl, engineDocument, engineNavigation, isEngineMessage } from './engineDocument.js';
+import { createPhoneCast } from './phoneCast.js';
+import * as SonaraCast from '../../modules/sonara-cast';
 
 const StandaloneContext = createContext(null);
 
@@ -70,11 +72,31 @@ export function StandaloneProvider({ onLeave, children }) {
       onEvent: (type, payload) => {
         if (type === 'ready') client.retryNow();
         else if (type === 'library') setAnalysis(payload);
+        else if (type === 'castChunk') refs.current.cast?.onChunk(payload);
+        else if (type === 'castEnded') refs.current.cast?.onPageEnded(payload?.reason || 'error');
         else if (type === 'log' && payload?.level === 'error') console.warn(`[sonara engine] ${payload.message}`);
       },
     });
   }
   const link = refs.current.link;
+  if (!refs.current.cast) {
+    refs.current.cast = createPhoneCast({
+      native: SonaraCast,
+      link,
+      getSubtitle: () => client.getSnapshot()?.state?.mood?.label || '',
+    });
+  }
+  const cast = refs.current.cast;
+  useEffect(() => {
+    const subs = [
+      SonaraCast.addListener('onCastState', (e) => cast.onNativeState(e)),
+      SonaraCast.addListener('onDevices', (e) => cast.onDevices(e)),
+    ];
+    return () => {
+      subs.forEach((s) => s.remove());
+      cast.stop();
+    };
+  }, [cast]);
 
   useEffect(() => {
     let alive = true;
@@ -98,11 +120,15 @@ export function StandaloneProvider({ onLeave, children }) {
   }, [client, core, link, planner]);
 
   const reloadEngine = useCallback(() => {
+    cast.onPageEnded('reload');
     link.reset();
     setEngineKey((k) => k + 1);
-  }, [link]);
+  }, [link, cast]);
 
   const running = !!snapshot.state?.running;
+  useEffect(() => {
+    cast.setRunning(running);
+  }, [cast, running]);
   const setSource = useCallback(
     async (next) => {
       const value = next === 'youtube' ? 'youtube' : 'local';
@@ -173,8 +199,8 @@ export function StandaloneProvider({ onLeave, children }) {
   );
 
   const standaloneValue = useMemo(
-    () => ({ core, library, source, setSource, running, pickFolder, analyseLibrary, analysis, planner, reloadEngine, leave: onLeave }),
-    [core, library, source, setSource, running, pickFolder, analyseLibrary, analysis, planner, reloadEngine, onLeave]
+    () => ({ core, library, source, setSource, running, pickFolder, analyseLibrary, analysis, planner, reloadEngine, cast, leave: onLeave }),
+    [core, library, source, setSource, running, pickFolder, analyseLibrary, analysis, planner, reloadEngine, cast, onLeave]
   );
 
   const youtube = source === 'youtube';

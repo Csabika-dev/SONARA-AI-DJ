@@ -422,7 +422,7 @@ async function boot() {
   try {
     ytDock = createYouTubeDock({ dock: document.getElementById('yt-dock'), players: document.getElementById('yt-players') });
   } catch (err) { console.warn('[sonara] YouTube dock', err); }
-  const live = createLiveView({ controller, moodColor, journeyFor, onChangeMood: () => showView('start') });
+  const live = createLiveView({ controller, moodColor, journeyFor, onChangeMood: () => showView('start'), api });
   const sound = createSoundDrawer({ controller, bands: mods.profiles.GRAPHIC_BANDS, onClose: () => { syncSoundExpanded(); soundBtn.focus(); } });
   let remixOff = false; // Remix Studio switched off in the config: /api/remix answers 404 (set below)
   // Updates (web/ui/updatePanel.js): GitHub releases, installed by the server; the page reloads after its restart.

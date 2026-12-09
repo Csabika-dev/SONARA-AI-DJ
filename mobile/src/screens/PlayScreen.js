@@ -8,6 +8,7 @@ import { capabilitiesOf, providerLabel } from '../provider';
 import { useCommand, useRemote } from '../remote';
 import { BassBoostControls, EqControls, IntensityControl } from '../components/Controls';
 import { HeroVolume } from '../components/HeroVolume';
+import { CastCard } from '../components/CastCard';
 import { GLASS_SHADOW, GlassButtonGroup, GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
 import { FeedbackButtons, ListeningAhead, PlannerTag } from '../components/LiveExtras';
 import { Card, Divider, SectionLabel } from '../components/ui';
@@ -205,6 +206,7 @@ export function PlayScreen({ onPickMood }) {
       />
 
       <HeroVolume state={s} />
+      <CastCard />
 
       <GlassSurface variant="clear" style={styles.statsWrap} contentStyle={styles.stats}>
         <Stat label={t('play.playingFor')} value={formatTime(s.session?.elapsed)} />

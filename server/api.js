@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, mergeStoredAnalysis, validateAnalysis } from './analysis-store.js';
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
+import { createCastHub } from './cast.js';
 import { MAX_TASTE_BYTES } from './taste.js';
 import { createOpenvinoLlm } from './openvino-llm.js';
 import { createOllamaGpuCheck } from './ollama-gpu.js';
@@ -758,8 +759,12 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, { update: await u.setSettings({ auto: body.auto }) });
   }
 
+  // Casting the live mix (server/cast.js): the host page uploads, a Chromecast on the network plays.
+  const cast = createCastHub({ requireHost, lanUrls, log });
+
   // ---- routing ----
   const routes = [
+    ...cast.routes,
     ['GET', /^\/api\/taste$/, getTaste],
     ['PUT', /^\/api\/taste$/, putTaste],
     ['GET', /^\/api\/health$/, health],
@@ -843,5 +848,6 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
   handleApi.ollama = ollama;
   handleApi.openvino = openvino;
   handleApi.remix = remix;
+  handleApi.cast = cast;
   return handleApi;
 }

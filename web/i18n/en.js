@@ -352,6 +352,25 @@ export default {
   'rec.stop.setEnded': 'The set ended: recording saved.',
   'rec.stop.error': 'The recorder hit an error: what was recorded so far was saved.',
 
+  // ---- Cast the live mix
+  'cast.cast': 'Cast',
+  'cast.stop': 'Stop casting',
+  'cast.connecting': 'Connecting\u2026',
+  'cast.title': 'Play the mix on a Chromecast or Google speaker on this network',
+  'cast.on': 'Casting to {device}. Press to stop.',
+  'cast.started': 'Casting to {device}. This computer goes quiet; the speaker plays a few seconds behind.',
+  'cast.stopped': 'Casting stopped: the mix plays here again.',
+  'cast.ended': 'The cast ended: the mix plays here again.',
+  'cast.setEnded': 'The set ended, so casting stopped.',
+  'cast.failed': 'Couldn\'t cast: {error}',
+  'cast.reason.youtube': 'YouTube (simple) plays inside YouTube\'s own player, so its sound never reaches SONARA\'s mixer. Switch to Your music or YouTube Music (full mixing) to cast.',
+  'cast.reason.noEngine': 'The audio engine is not available in this browser, so the mix cannot be cast.',
+  'cast.reason.noRecorder': 'This browser cannot encode audio for casting.',
+  'cast.reason.startFirst': 'Start a set to cast it.',
+  'cast.reason.browser': 'Casting needs Chrome or Edge.',
+  'cast.reason.sdk': 'Google Cast did not load. Check the internet connection or content blockers.',
+  'cast.reason.network': 'This computer has no network address a Chromecast could reach.',
+
   // ---- Save this set
   'save.button': 'Save set',
   'save.setName': 'SONARA set',

@@ -353,6 +353,25 @@ export default {
   'rec.stop.setEnded': 'A szett véget ért: a felvételt elmentettük.',
   'rec.stop.error': 'Hiba történt a felvevőben: az eddig felvett részt elmentettük.',
 
+  // ---- Cast the live mix
+  'cast.cast': 'Kivetítés',
+  'cast.stop': 'Kivetítés leállítása',
+  'cast.connecting': 'Csatlakozás\u2026',
+  'cast.title': 'A mix lejátszása Chromecaston vagy Google hangszórón ezen a hálózaton',
+  'cast.on': 'Kivetítés ide: {device}. Nyomd meg a leállításhoz.',
+  'cast.started': 'Kivetítés ide: {device}. Ez a gép elhallgat; a hangszóró pár másodperccel később szól.',
+  'cast.stopped': 'A kivetítés leállt: a mix újra itt szól.',
+  'cast.ended': 'A kivetítés véget ért: a mix újra itt szól.',
+  'cast.setEnded': 'A szett véget ért, így a kivetítés leállt.',
+  'cast.failed': 'Nem sikerült a kivetítés: {error}',
+  'cast.reason.youtube': 'A YouTube (egyszerű) a YouTube saját lejátszójában szól, így a hangja nem jut el a SONARA keverőjéhez. Kivetítéshez válts a Saját zenére vagy a YouTube Musicra (teljes keverés).',
+  'cast.reason.noEngine': 'A hangmotor nem érhető el ebben a böngészőben, így a mix nem vetíthető ki.',
+  'cast.reason.noRecorder': 'Ez a böngésző nem tud hangot kódolni a kivetítéshez.',
+  'cast.reason.startFirst': 'Indíts egy szettet a kivetítéshez.',
+  'cast.reason.browser': 'A kivetítéshez Chrome vagy Edge kell.',
+  'cast.reason.sdk': 'A Google Cast nem töltődött be. Ellenőrizd az internetkapcsolatot vagy a tartalomblokkolókat.',
+  'cast.reason.network': 'Ennek a gépnek nincs olyan hálózati címe, amit egy Chromecast elérne.',
+
   // ---- Szett mentése
   'save.button': 'Szett mentése',
   'save.setName': 'SONARA szett',
