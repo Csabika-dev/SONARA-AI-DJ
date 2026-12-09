@@ -94,7 +94,8 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
   // Ollama on the processor although this computer has an NVIDIA card (server/ollama-gpu.js): say why and what to do.
   const gpuText = h('p', {});
   const gpuCheckBtn = h('button.btn-secondary.small', { type: 'button', onclick: checkGpu }, L('ai.gpu.checkAgain'));
-  const gpuBox = h('div.setup-ad.ai-gpu-warning', { role: 'status', hidden: true }, gpuText, h('div.button-row', {}, gpuCheckBtn));
+  const gpuRestartBtn = h('button.btn-primary.small', { type: 'button', onclick: restartOllamaForGpu }, L('ai.gpu.restart'));
+  const gpuBox = h('div.setup-ad.ai-gpu-warning', { role: 'status', hidden: true }, gpuText, h('div.button-row', {}, gpuRestartBtn, gpuCheckBtn));
   let aiInfo = null;
 
   const code = h('p.pair-code', { 'aria-live': 'polite' }, '······');
@@ -564,6 +565,24 @@ export function createSettingsPanel({ services, languageSwitch = null, appearanc
     const text = gpuWarningText(aiInfo?.gpu);
     gpuBox.hidden = !text;
     setText(gpuText, text || '');
+    gpuRestartBtn.hidden = typeof services.restartOllama !== 'function' || aiInfo?.gpu?.power === 'battery';
+  }
+
+  /** "Restart Ollama": quit and start it, so it looks for the graphics card again; then check once more. */
+  async function restartOllamaForGpu() {
+    if (typeof services.restartOllama !== 'function') return;
+    gpuRestartBtn.disabled = true;
+    setText(gpuRestartBtn, t('ai.gpu.restarting'));
+    try {
+      const r = await services.restartOllama();
+      if (r?.ok) toast(t('ai.gpu.restarted'));
+      else toast(t('ai.ollamaStartFailed', { error: r?.error ? lm(r.error) : t('common.unknownError') }), { error: true });
+    } catch (err) {
+      toast(t('ai.ollamaStartFailed', { error: lm(err.message) }), { error: true });
+    } finally {
+      gpuRestartBtn.disabled = false;
+      setText(gpuRestartBtn, t('ai.gpu.restart'));
+    }
   }
 
   /** "Check again": asks Ollama once more where the model runs (after the user restarted Ollama). */
@@ -772,7 +791,9 @@ export function aiSummary(status) {
 
 /** The graphics card warning for a /api/ai `gpu` value ('cpu' | 'partial'), or null when there is nothing to say. */
 export function gpuWarningText(gpu) {
+  if (gpu?.warning === 'cpu' && gpu.power === 'battery') return t('ai.gpu.battery');
   if (gpu?.warning === 'cpu') return t('ai.gpu.cpu');
+  if (gpu?.warning === 'partial' && gpu.contextLength > 32768) return t('ai.gpu.longContext', { context: gpu.contextLength });
   if (gpu?.warning === 'partial') return t('ai.gpu.partial');
   return null;
 }

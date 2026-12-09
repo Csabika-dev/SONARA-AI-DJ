@@ -9,6 +9,7 @@ import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
 import { MAX_TASTE_BYTES } from './taste.js';
 import { createOpenvinoLlm } from './openvino-llm.js';
 import { createOllamaGpuCheck } from './ollama-gpu.js';
+import { createPowerSource } from './power.js';
 import { RECOMMENDED_MODEL, createOllamaSetup } from './ollama-setup.js';
 import { MAX_STEM_CACHE_GB, MIN_STEM_CACHE_GB, REMIX_AUTO_LEVELS } from './remix/index.js';
 import { JOB_ID_RE } from './remix/jobs.js';
@@ -307,7 +308,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
   let aiTestRunning = false;
 
   // Is Ollama running the planner on the NVIDIA card? (server/ollama-gpu.js: a read-only GET /api/ps, ≤ 1.5 s)
-  const ollamaGpuCheck = gpuCheck || createOllamaGpuCheck({ fetchImpl, hardware, log });
+  const ollamaGpuCheck = gpuCheck || createOllamaGpuCheck({ fetchImpl, hardware, log, power: hardware ? createPowerSource() : null });
 
   /** → GpuInfo when Ollama is the planner in use (Auto or Local, backend Ollama, running), else null. Never throws. */
   async function ollamaGpu(status) {
@@ -421,6 +422,16 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     requireLocalPlanner();
     await readJson(req, 1024).catch(() => ({})); // body optional
     const result = await ollama.start();
+    const info = await ollamaInfo(true);
+    sendJson(res, 200, { ...result, info });
+  }
+
+  /** Settings → "Restart Ollama" (graphics card warning): quit and start Ollama so it finds the NVIDIA card. */
+  async function ollamaRestart(req, res, url) {
+    requireHost(req, url);
+    requireLocalPlanner();
+    await readJson(req, 1024).catch(() => ({})); // body optional
+    const result = await ollama.restart();
     const info = await ollamaInfo(true);
     sendJson(res, 200, { ...result, info });
   }
@@ -755,6 +766,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['POST', /^\/api\/ai\/test$/, aiTest],
     ['GET', /^\/api\/ai\/ollama$/, ollamaGet],
     ['POST', /^\/api\/ai\/ollama\/start$/, ollamaStart],
+    ['POST', /^\/api\/ai\/ollama\/restart$/, ollamaRestart],
     ['GET', /^\/api\/ai\/ollama\/pull$/, ollamaPullState],
     ['POST', /^\/api\/ai\/ollama\/pull$/, ollamaPull],
     ['POST', /^\/api\/ai\/ollama\/pull\/cancel$/, ollamaPullCancel],

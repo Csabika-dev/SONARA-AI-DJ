@@ -28,6 +28,24 @@ const CACHE_VERSION = 1;
 // Folder names that say nothing about the music's genre.
 const NON_GENRE_FOLDER = /^(music|my music|musik|downloads?|mp3s?|songs|tracks|audio|various( artists)?|unknown.*|singles|(cd|disc|disk)\s*\d+|\d{4})$/i;
 
+// Drop folder: audio files put into "<music folder>/SONARA Inbox" get a clean file name and move to
+// "<music folder>/Added" on the next scan (checked every INBOX_POLL_MS too).
+export const INBOX_DIR = 'SONARA Inbox';
+export const ADDED_DIR = 'Added';
+const INBOX_POLL_MS = 60_000;
+const INBOX_SETTLE_MS = 30_000; // a file must be unchanged this long before it is moved
+const SITE_PREFIX = /^\s*(?:[\w-]+\.(?:com|net|org|io|cc|to|is|me|biz|info|app|cloud|top|xyz)|savemp3|y2mate|ytmp3)\s*[-_–—:|]+\s*/i;
+const NOISE = /\s*[([](?:official(?:\s+(?:music|lyric|hd))?\s*(?:video|audio|visuali[sz]er)?|lyrics?(?:\s+video)?|audio|video|hd|hq|4k|visuali[sz]er|mv|\d{2,3}\s*kbps|free download|explicit|clean)[)\]]/gi;
+
+/** "savemp3.net - Wham! - Last Christmas (Official Video) [128 kbps]" → "Wham! - Last Christmas". */
+export function cleanSongName(base) {
+  let out = String(base || '').replace(/_/g, ' ');
+  for (let i = 0; i < 3; i++) out = out.replace(SITE_PREFIX, '');
+  out = out.replace(NOISE, '').replace(NOISE, '');
+  out = out.replace(/[<>:"/\|?*\u0000-\u001f]/g, '').replace(/\s+/g, ' ').replace(/^[\s\-–—.]+|[\s\-–—.]+$/g, '');
+  return out || 'Untitled';
+}
+
 export function trackId(relPath) {
   return createHash('sha1').update(relPath.split(path.sep).join('/')).digest('hex').slice(0, 16);
 }
@@ -172,7 +190,7 @@ async function walk(root) {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) stack.push(full);
+      if (entry.isDirectory()) { if (!(dir === root && entry.name === INBOX_DIR)) stack.push(full); }
       else if (entry.isFile() && AUDIO_TYPES[path.extname(entry.name).toLowerCase()]) files.push(full);
     }
   }
@@ -259,6 +277,7 @@ export function createLibrary({ dataDir, musicDir = null, log = () => {} }) {
       return;
     }
     const started = Date.now();
+    await sortInbox().catch((err) => log('warn', `Inbox: ${err.message}`));
     await loadCache();
     const { files, covers } = await walk(root);
     const next = new Map();
@@ -287,6 +306,60 @@ export function createLibrary({ dataDir, musicDir = null, log = () => {} }) {
       }
     }
   }
+
+  /** Moves the audio files of the inbox folder to Added/ with clean names; returns how many moved. */
+  async function sortInbox() {
+    if (!root) return 0;
+    const inbox = path.join(root, INBOX_DIR);
+    const added = path.join(root, ADDED_DIR);
+    await mkdir(inbox, { recursive: true });
+    let names;
+    try { names = await readdir(inbox, { withFileTypes: true }); } catch { return 0; }
+    let moved = 0;
+    const lower = new Set(names.map((e) => e.name.toLowerCase()));
+    const partial = (n) => ['.part', '.crdownload', '.tmp', '.download'].some((x) => lower.has(`${n.toLowerCase()}${x}`));
+    for (const entry of names) {
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!entry.isFile() || !AUDIO_TYPES[ext] || entry.name.startsWith('.')) continue;
+      // Still downloading or copying: empty, changed in the last 30 s, or a .part / .crdownload next to it.
+      if (partial(entry.name)) continue;
+      let info;
+      try { info = await stat(path.join(inbox, entry.name)); } catch { continue; }
+      if (info.size === 0 || Date.now() - info.mtimeMs < INBOX_SETTLE_MS) continue;
+      await mkdir(added, { recursive: true });
+      const clean = cleanSongName(entry.name.slice(0, -ext.length));
+      let target = path.join(added, `${clean}${ext}`);
+      let free = false;
+      for (let n = 2; n < 1000 && !free; n++) {
+        try { await stat(target); } catch { free = true; break; } // free name
+        target = path.join(added, `${clean} (${n})${ext}`);
+      }
+      if (!free) { try { await stat(target); continue; } catch { /* free */ } }
+      try {
+        await rename(path.join(inbox, entry.name), target);
+        moved++;
+      } catch (err) {
+        log('warn', `Inbox: could not move ${entry.name}: ${err.message}`); // still downloading or locked: next time
+      }
+    }
+    if (moved) log('info', `Inbox: ${moved} file(s) added to ${ADDED_DIR}`);
+    return moved;
+  }
+
+  async function inboxHasFiles() {
+    if (!root) return false;
+    try {
+      const names = await readdir(path.join(root, INBOX_DIR));
+      return names.some((n) => !n.startsWith('.') && AUDIO_TYPES[path.extname(n).toLowerCase()]);
+    } catch {
+      return false;
+    }
+  }
+  const inboxTimer = setInterval(() => {
+    if (scanning) return;
+    inboxHasFiles().then((yes) => { if (yes) scan(); }).catch(() => {});
+  }, INBOX_POLL_MS);
+  inboxTimer.unref?.();
 
   /** Starts (or joins) a scan. */
   function scan() {

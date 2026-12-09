@@ -30,6 +30,7 @@ export const DEFAULT_TIMEOUTS = Object.freeze({
   handshake: 1500,
   request: 10000,
   openDecks: 25000,
+  repairDecks: 25000,
   captureDeck: 185000, // the extension waits up to 180 s for the user's click
   load: 150000, // a load may wait through an ad (minimum; see loadPageTimeout)
   reloadExtension: 5000,
@@ -384,6 +385,11 @@ export function createCaptureBridge({
     },
     openDecks: () => request('openDecks'),
     closeDecks: () => request('closeDecks'),
+    /**
+     * Self-repair: closes other SONARA pages and stray deck tabs, then reloads the decks that stopped answering
+     * (`hard`: closes both deck tabs and opens fresh ones; they need a new click on the SONARA icon).
+     */
+    repairDecks: ({ hard = false } = {}) => request('repairDecks', { hard: hard === true }),
     status: () => request('status'),
     focusDeck: (deck) => request('focusDeck', { deck }),
     reloadExtension,

@@ -1001,9 +1001,27 @@ export function createOllamaSetup({
     finishJob(ctrl, { state: 'done', stage: 'ready', percent: 100, test });
   }
 
+  /**
+   * Quit Ollama and start it again, so it looks for the graphics card again (it only does that when it starts: an
+   * NVIDIA card that was off on battery stays unused until a restart). Windows only; refused during a download.
+   */
+  async function restart() {
+    if (platform !== 'win32') return { ok: false, code: 'platform', error: 'Restarting Ollama from SONARA works on Windows only: quit and open Ollama yourself' };
+    if (pull.state === 'running') return { ok: false, code: 'busy', error: 'A model is downloading: restart Ollama after it finishes' };
+    const base = url();
+    if (!base) return { ok: false, code: 'url', error: 'Ollama is not on this computer' };
+    try { await stopOllama(); } catch { /* checked below */ }
+    const deadline = Date.now() + startWaitMs;
+    while (Date.now() < deadline && (await isRunning(base))) await new Promise((r) => setTimeout(r, pollMs));
+    if (await isRunning(base)) return { ok: false, code: 'restart', error: 'Ollama did not quit. Quit it from the tray (right-click the icon, Quit) and open it again' };
+    log('info', 'Restarting Ollama so it looks for the graphics card again');
+    return start();
+  }
+
   return {
     info,
     start,
+    restart,
     autostart,
     setup,
     setupState,

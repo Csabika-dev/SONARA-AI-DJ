@@ -407,7 +407,9 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
       el.style.setProperty('--mood-rgb', hexToRgbTriplet(color));
     }
     const moodLabel = moodName(state.mood) || t('mood.custom');
-    setText(moodChip, state.mood.text ? t('live.moodWithText', { mood: moodLabel, text: truncate(state.mood.text, 48) }) : moodName(state.mood));
+    const sourceLabel = t(state.provider === 'youtube-capture' ? 'source.capture' : state.provider === 'youtube' ? 'source.youtubeSimple' : 'source.local');
+    const moodText = state.mood.text ? t('live.moodWithText', { mood: moodLabel, text: truncate(state.mood.text, 48) }) : moodLabel;
+    setText(moodChip, `${moodText} · ${sourceLabel}`);
     setFlag(pausedBadge, 'hidden', !(state.running && state.paused));
 
     // deck: on air

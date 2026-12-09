@@ -41,6 +41,7 @@ export function psPlacement(body, model = null) {
     placement,
     model: String(entry.name || entry.model || model || '') || null,
     ...(placement === 'unknown' ? {} : { size: Number(entry.size), sizeVram: Number(entry.size_vram) }),
+    ...(Number.isInteger(entry.context_length) && entry.context_length > 0 ? { contextLength: entry.context_length } : {}),
   };
 }
 
@@ -73,7 +74,7 @@ function withTimeout(promise, ms, fallback) {
  * stale: true → no model is loaded right now; this is the last warning seen for the same model (not confirmed fixed).
  * `hardware`: server/hardware.js ({ profile() }) or null (then no NVIDIA is known and nothing is ever warned).
  */
-export function createOllamaGpuCheck({ fetchImpl = globalThis.fetch, hardware = null, timeoutMs = GPU_CHECK_TIMEOUT_MS, now = Date.now, log = () => {} } = {}) {
+export function createOllamaGpuCheck({ fetchImpl = globalThis.fetch, hardware = null, timeoutMs = GPU_CHECK_TIMEOUT_MS, now = Date.now, log = () => {}, power = null } = {}) {
   let latest = null;
   let lastLogged = null;
   let warned = null; // the latest fresh result with a warning, shown while the model is unloaded
@@ -106,9 +107,13 @@ export function createOllamaGpuCheck({ fetchImpl = globalThis.fetch, hardware = 
   async function check({ url, model = null } = {}) {
     let fresh;
     try {
-      const [ps, nvidia] = await Promise.all([readPs(url), nvidiaPresent()]);
+      const [ps, nvidia, onPower] = await Promise.all([
+        readPs(url), nvidiaPresent(),
+        typeof power === 'function' ? withTimeout(power(), timeoutMs, 'unknown') : 'unknown',
+      ]);
       const base = ps.body ? psPlacement(ps.body, model) : { placement: 'unknown', model: model || null, error: ps.error };
-      fresh = { ...base, nvidia, warning: gpuWarning(base.placement, nvidia), checkedAt: now() };
+      // power: 'battery' explains a 'cpu' warning (the card is off on battery); contextLength a 'partial' one.
+      fresh = { ...base, nvidia, warning: gpuWarning(base.placement, nvidia), power: onPower, checkedAt: now() };
     } catch {
       fresh = { placement: 'unknown', model: model || null, nvidia: false, warning: null, checkedAt: now(), error: 'check failed' };
     }

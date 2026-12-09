@@ -8,10 +8,11 @@ import { messagesFor } from './mcp-link.js';
 
 export const FX_NAMES = ['reverb', 'delay', 'width', 'compressor', 'loudness', 'filter'];
 export const TOOL_NAMES = [
-  'get_status', 'list_moods', 'search_library', 'search_youtube', 'start_set', 'stop_set', 'pause', 'resume',
+  'get_status', 'list_moods', 'search_library', 'search_youtube', 'start_set', 'set_source', 'stop_set', 'pause', 'resume',
   'skip_track', 'set_vibe', 'plan_journey', 'queue_tracks', 'set_intensity', 'set_volume', 'set_sound',
   'set_auto_remix', 'play_remix',
 ];
+export const SOURCE_IDS = ['local', 'youtube', 'youtube-capture'];
 export const REMIX_AUTO_LEVELS = ['off', 'suggest', 'auto'];
 export const GUIDE_URI = 'sonara://guide/journey-planning';
 
@@ -27,6 +28,7 @@ const round = (v, digits = 2) => (num(v) === null ? null : Math.round(v * 10 ** 
 
 // ---------------------------------------------------------------- schemas
 
+const sourceId = z.enum(SOURCE_IDS).describe('Music source: local ("Your music"), youtube (simple) or youtube-capture (full mixing, needs the extension)');
 const moodId = z.enum(MOOD_IDS).describe(`A SONARA mood preset: ${MOOD_IDS.join(', ')} ("custom" needs text)`);
 const vibeText = z.string().max(500).describe('Free-text description of the music, e.g. "warm deep house building into melodic techno"');
 const unit = (what) => z.number().min(0).max(1).describe(what);
@@ -244,13 +246,24 @@ export function createTools(link) {
       name: 'start_set',
       title: 'Start the set',
       description: "Start DJing with a mood preset and/or a free-text vibe (SONARA's own planner shapes the journey). With neither, the last used mood is reused. To design the journey yourself, use plan_journey instead.",
-      inputSchema: { mood: moodId.optional(), text: vibeText.optional() },
-      async handler({ mood, text } = {}) {
+      inputSchema: { mood: moodId.optional(), text: vibeText.optional(), source: sourceId.optional() },
+      async handler({ mood, text, source } = {}) {
+        if (source) await run('setSource', { source });
         const args = {};
         if (mood) args.mood = mood;
         if (text) args.text = text;
         const ack = await run('start', args);
         return withNotice({ ok: true }, ack);
+      },
+    },
+    {
+      name: 'set_source',
+      title: 'Music source',
+      description: 'Where the music comes from: local = the music folder on this computer ("Your music", full mixing), youtube = YouTube Music in simple mode (crossfades only, no extension needed), youtube-capture = YouTube Music with full mixing (needs the SONARA Capture extension and both deck tabs connected). Only while no set is playing: stop_set first.',
+      inputSchema: { source: sourceId },
+      async handler({ source }) {
+        const ack = await run('setSource', { source });
+        return { ok: true, source: ack.result?.source ?? source };
       },
     },
     { name: 'stop_set', title: 'Stop the set', description: 'Stop the DJ set (the music stops).', inputSchema: {}, handler: simple('stop') },

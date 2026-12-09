@@ -34,7 +34,7 @@ export function createYouTubeCatalog({ api, maxQueries = MAX_QUERIES, log = () =
   async function search(q, limit) {
     const body = await api.get(`/api/yt/search?q=${encodeURIComponent(q)}&limit=${limit}`);
     const list = Array.isArray(body) ? body : body?.results;
-    return Array.isArray(list) ? list.filter((r) => r && r.id && isSongLength(r.duration)) : [];
+    return Array.isArray(list) ? list.filter((r) => r && r.id && isSongLength(r.duration) && !isNotTheSong(r)) : [];
   }
 
   async function prepare(track) {
@@ -131,6 +131,23 @@ function knownGenres() {
       .sort((a, b) => b.length - a.length);
   }
   return genreVocabulary;
+}
+
+// Search results that are not the original song: karaoke, covers, loops and hour-long mixes, slowed/sped-up edits,
+// "relax"/"study" background channels. Discovery skips them; a track asked for by id (queue_tracks) still plays.
+// The marker words count only inside brackets or after a separator ("(Karaoke Version)", "- 1 Hour Loop",
+// "| Relax R&B"), so real songs named "Nonstop", "24 Hours", "Tribute" or "Chain Reaction" stay.
+const MARKER = String.raw`(?:karaoke|sing[- ]?along|cover|covered by|tribute|in the style of|backing track|instrumental version|piano version|8d audio|slowed|sped[- ]?up|nightcore|reverb(?:ed)?|\d+\s*(?:hours?|hrs?)|hour loop|loop(?:ed)?|non[- ]?stop mix|full album|compilation|megamix|reaction|tutorial|lesson|ringtone|relax(?:ing)?|study|sleep|lofi)`;
+const IN_BRACKETS = new RegExp(String.raw`[([][^)\]]*\b${MARKER}\b[^)\]]*[)\]]`, 'i');
+const AFTER_SEPARATOR = new RegExp(String.raw`\s[|–—-]\s[^|–—-]*\b${MARKER}\b`, 'i');
+// Uploader names of karaoke and background-music channels (whole names, not single words like "Sleep Token").
+const NOT_THE_SONG_CHANNEL = /\b(karaoke|sing king|lofi girl|relaxing music|study music|sleep music|music for (?:sleep|study|relax\w*))\b/i;
+
+/** true for a search result that is a karaoke track, a cover, a loop or a background-music upload. Pure. */
+export function isNotTheSong(r) {
+  const title = String(r?.title || '');
+  if (IN_BRACKETS.test(title) || AFTER_SEPARATOR.test(title)) return true;
+  return NOT_THE_SONG_CHANNEL.test(String(r?.artist || ''));
 }
 
 /** Search result → Track, tagged with the query's genres plus any genre named in the title. */

@@ -23,12 +23,15 @@ export const COMMANDS = Object.freeze([
   'like', 'dislike', 'ban',
   // Remix Studio phase 5 (host page, phones and MCP): render a remix or mashup, queue a ready asset, set the auto level.
   'remix.create', 'remix.enqueue', 'remix.setAuto',
+  // Music source (Your music / YouTube Music / YouTube Music full mixing), switchable while stopped (MCP set_source).
+  'setSource',
 ]);
+export const SOURCE_IDS = Object.freeze(['local', 'youtube', 'youtube-capture']);
 /**
  * Commands a paired phone (hub role 'remote') may not send: they start GPU renders or change a saved setting, like the
  * host-only remix routes. The host page itself and MCP agents (host-paired) may. Unknown senders count as phones.
  */
-export const HOST_ONLY_COMMANDS = Object.freeze(new Set(['remix.create', 'remix.setAuto']));
+export const HOST_ONLY_COMMANDS = Object.freeze(new Set(['remix.create', 'remix.setAuto', 'setSource']));
 export const HOST_ONLY_MESSAGE = 'Only the host computer can do this';
 export const REMIX_AUTO_LEVELS = Object.freeze(['off', 'suggest', 'auto']);
 export const REMIX_UNAVAILABLE_MESSAGE = 'Remix Studio is not available on this host';
@@ -278,7 +281,7 @@ function normMeters(m) {
  *              invalidate() (re-read the library so a new asset can be queued) }; DJState.remix comes from the session
  */
 export function createController({
-  session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null, analysis = null,
+  session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null, analysis = null, sourceControl = null,
   taste = null, remix = null,
   // Wrapped so browsers don't throw "Illegal invocation" (window timers must not be called with another `this`).
   clock = { now: () => Date.now() }, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
@@ -748,6 +751,17 @@ export function createController({
       const skipped = Array.isArray(out?.skipped) ? out.skipped.slice(0, MAX_QUEUE_BATCH) : [];
       const queue = sessionState().queue;
       return { queued: num(out?.queued), skipped, queueLength: Array.isArray(queue) ? queue.length : 0 };
+    },
+    /** Switch the music source while stopped: { source: 'local' | 'youtube' | 'youtube-capture' }. */
+    async setSource(args) {
+      if (!SOURCE_IDS.includes(args.source)) fail(`source must be one of ${SOURCE_IDS.join(', ')}`);
+      if (typeof sourceControl?.set !== 'function') fail('This SONARA page cannot switch the source');
+      if (sourceControl.get?.() === args.source) return { source: args.source };
+      if (sessionState().running) fail('Stop the set before switching the source');
+      let ok;
+      try { ok = await sourceControl.set(args.source); } catch (err) { fail(err?.message || String(err)); }
+      if (ok === false) fail(`Couldn't switch to ${args.source}`);
+      return { source: sourceControl.get?.() ?? args.source };
     },
     async stop() {
       await requireSession().stop();

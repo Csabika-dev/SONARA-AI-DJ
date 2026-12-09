@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SONARA Capture",
   "short_name": "SONARA",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lets SONARA, running on this computer, mix two YouTube Music tabs live. Nothing is downloaded or saved.",
   "minimum_chrome_version": "116",
   "icons": {

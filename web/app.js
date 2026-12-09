@@ -14,6 +14,8 @@ import { createSettingsPanel } from './ui/settingsPanel.js';
 import { createCaptureSetupPanel } from './ui/captureSetupPanel.js';
 import { createOutputManager } from './output.js';
 import { createCaptureSetup } from './captureSetup.js';
+import { createDeckDoctor } from './deckDoctor.js';
+import { browserOffNvidia, webglRenderer } from './browserGpu.js';
 import { createHostSocket } from './hostSocket.js';
 import { createAnalysisTracker } from './analysisTracker.js';
 import { setArtworkResolver } from './ui/artwork.js';
@@ -32,6 +34,8 @@ const TICK_MS = 250;
 const LIBRARY_POLL_MS = 60_000;
 const AI_POLL_MS = 60_000; // header AI chip: /api/health is cached server-side (STATUS_TTL_MS)
 const SOURCE_KEY = 'sonara.source';
+const LAST_SET_KEY = 'sonara.lastSet'; // { source, moodId, text, label, at }: offered as "Resume" after a restart
+const RESUME_MAX_AGE_MS = 12 * 3600_000;
 const SOURCES = ['local', 'youtube', 'youtube-capture'];
 const CAPTURE = 'youtube-capture';
 // Above the server's overall plan budget (server/ai.js PLAN_BUDGET_MS = 140 s: local model ≤ 120 s, then Claude only
@@ -264,21 +268,93 @@ async function boot() {
     startGuard: () => (source === CAPTURE ? captureBlock() : null),
     // Remix Studio commands (remix.create / remix.enqueue / remix.setAuto) and DJState.remix.
     remix: { director: remixDirector, create: remixServices.createRemix, invalidate: remixServices.invalidate },
+    // MCP set_source / start_set { source }: switch the source while stopped.
+    sourceControl: { get: () => source, set: (id) => setSource(id) },
   });
 
-  async function setSource(next) {
-    if (next === source || !SOURCES.includes(next)) return;
-    if (controller.getState().running) { toast(t('app.stopToSwitch'), { error: true }); return; }
+  /** Switches the music source while stopped. `persist: false` (automatic fallback) keeps the saved choice. */
+  async function setSource(next, { persist = true } = {}) {
+    if (!SOURCES.includes(next)) return false;
+    if (next === source) return true;
+    if (controller.getState().running) { toast(t('app.stopToSwitch'), { error: true }); return false; }
     try {
       controller.attachSession(createSession(next));
       source = next;
-      storage.set(SOURCE_KEY, source);
+      if (persist) storage.set(SOURCE_KEY, source);
       document.body.classList.toggle('yt-mode', source === 'youtube');
       if (source === 'local') library.start(); else library.stop();
       if (source === CAPTURE) setup.activate(); else setup.deactivate();
+      start?.refresh?.();
+      return true;
     } catch (err) {
       toast(t('app.switchFailed', { error: lm(err.message) }), { error: true });
+      return false;
     }
+  }
+
+  /** Starts the remembered vibe on the current source; a capture source that isn't ready falls back to plain YouTube. */
+  async function startVibe({ moodId, text }) {
+    if (source === CAPTURE && captureBlock()) {
+      if (await setSource('youtube', { persist: false })) toast(t('doctor.fallback'));
+    }
+    const args = moodId === 'custom' ? { mood: 'custom', text } : moodId ? { mood: moodId } : {};
+    const r = await controller.dispatch('start', args);
+    if (!r?.ok) toast(lm(r?.error || ''), { error: true });
+    return r;
+  }
+
+  // ---- self-repair of the YouTube Music (full mixing) decks: web/deckDoctor.js
+  const doctor = createDeckDoctor({
+    repair: async ({ hard }) => {
+      if (typeof bridge?.repairDecks !== 'function') throw new Error('no bridge');
+      const res = await bridge.repairDecks({ hard });
+      console.info('[sonara] deck repair', res);
+      await setup.refresh();
+    },
+    fallback: async () => {
+      const { moodId, text } = controller.prefs;
+      await controller.dispatch('stop');
+      if (await setSource('youtube', { persist: false })) await startVibe({ moodId, text });
+    },
+    notify: (key) => toast(t(`doctor.${key}`), { error: key !== 'fixed' }),
+  });
+
+  // ---- "Resume" after a restart: the running set is remembered until it is stopped
+  let lastRunning = false;
+  let lastSetSavedAt = 0;
+  let volumeHinted = false;
+  function rememberSet(st) {
+    const now = Date.now();
+    if (st.running && !lastRunning && Number.isFinite(st.volume) && st.volume < 0.25 && !volumeHinted) {
+      volumeHinted = true;
+      toast(t('volume.low', { percent: Math.round(st.volume * 100) }), {
+        action: { label: t('volume.raise'), onClick: () => controller.dispatch('setVolume', { value: 0.6 }) },
+      });
+    }
+    if (st.running && (!lastRunning || now - lastSetSavedAt > 60_000)) {
+      const p = controller.prefs;
+      storage.set(LAST_SET_KEY, { source: storage.get(SOURCE_KEY) || source, moodId: p.moodId, text: p.text || '', label: st.mood?.label || '', at: now });
+      lastSetSavedAt = now;
+    } else if (!st.running && lastRunning && !doctorBusy()) {
+      storage.set(LAST_SET_KEY, null);
+    }
+    lastRunning = st.running;
+  }
+  const doctorBusy = () => doctor.stage >= 3;
+  function offerResume() {
+    const last = storage.get(LAST_SET_KEY);
+    if (!last || typeof last !== 'object' || controller.getState().running) return;
+    if (!(Date.now() - Number(last.at) < RESUME_MAX_AGE_MS) || !last.moodId) return;
+    toast(t('resume.offer', { label: last.label || last.text || last.moodId }), {
+      action: {
+        label: t('resume.button'),
+        onClick: async () => {
+          if (controller.getState().running) return; // a set started meanwhile: keep it
+          if (last.source && last.source !== source) await setSource(last.source);
+          await startVibe({ moodId: last.moodId, text: last.text });
+        },
+      },
+    });
   }
 
   const library = createLibraryWatcher({
@@ -367,6 +443,7 @@ async function boot() {
       setOutput: (deviceId) => controller.dispatch('setOutput', { deviceId }),
       aiStatus: (refresh) => api.get(refresh ? '/api/ai?refresh=1' : '/api/ai'),
       aiGpu: () => api.get('/api/ai/gpu'),
+      restartOllama: () => postSlow('/api/ai/ollama/restart', {}, 200_000), // quit wait + start wait (90 s each)
       setAiSettings: (patch) => api.post('/api/ai/settings', patch),
       testAi: (text) => postSlow('/api/ai/test', text ? { text } : {}, PLAN_TIMEOUT_MS),
     },
@@ -617,7 +694,20 @@ async function boot() {
   document.getElementById('app').hidden = false;
   render(controller.getState());
   glass.refresh(); // the views exist now: place the tab capsule and register the Live transport's lens
-  setInterval(() => controller.tick(), TICK_MS);
+  setInterval(() => {
+    controller.tick();
+    const st = controller.getState();
+    rememberSet(st);
+    doctor.check(st, { capture: source === CAPTURE });
+  }, TICK_MS);
+  offerResume();
+  // Chrome on the integrated graphics although there is an NVIDIA card: say once per renderer how to switch.
+  api.get('/api/system').then((r) => {
+    const renderer = webglRenderer();
+    if (!browserOffNvidia(renderer, r?.system?.gpus) || storage.get('sonara.gpuHintFor') === renderer) return;
+    storage.set('sonara.gpuHintFor', renderer);
+    toast(t('gpu.browserOffNvidia'), { error: true });
+  }).catch(() => {});
   socket.connect();
   if (source === 'local') library.start();
   if (source === CAPTURE) setup.activate();

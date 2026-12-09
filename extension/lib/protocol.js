@@ -8,7 +8,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
 
   /** `source` tags on window.postMessage traffic. Every receiver checks `event.source === window` and the tag. */
   const SOURCE = Object.freeze({
@@ -29,7 +29,7 @@
    * Requests the SONARA page may send (CONTRACTS §6 plus status/focus/close helpers). `reloadExtension` asks the
    * extension to reload itself after a SONARA update replaced its files (unpacked extensions do not notice).
    */
-  const PAGE_REQUESTS = Object.freeze(['openDecks', 'captureDeck', 'deck', 'status', 'focusDeck', 'closeDecks', 'reloadExtension']);
+  const PAGE_REQUESTS = Object.freeze(['openDecks', 'captureDeck', 'deck', 'status', 'focusDeck', 'closeDecks', 'reloadExtension', 'repairDecks']);
   /** Fire-and-forget page messages handled by the page bridge itself. */
   const PAGE_CONTROL = Object.freeze(['hello', 'keepalive']);
   const DECK_COMMANDS = Object.freeze(['load', 'play', 'pause', 'seek', 'rate', 'mute', 'state']);
@@ -154,6 +154,8 @@
       }
       case 'focusDeck':
         return { ok: true, req: { id, type: msg.type, deck: msg.deck } };
+      case 'repairDecks':
+        return { ok: true, req: { id, type: msg.type, hard: msg.hard === true } };
       default:
         return { ok: true, req: { id, type: msg.type } };
     }
@@ -162,7 +164,7 @@
   /** How long the service worker keeps a request open before answering TIMEOUT. */
   function timeoutFor(req) {
     if (req.type === 'captureDeck') return 180000;
-    if (req.type === 'openDecks') return 20000;
+    if (req.type === 'openDecks' || req.type === 'repairDecks') return 20000;
     if (req.type === 'deck' && req.cmd === 'load') return (req.args.timeoutMs || LIMITS.loadTimeoutMs) + 125000;
     return 8000;
   }

@@ -350,6 +350,54 @@ async function closeDecks() {
   return { closed: ids.length };
 }
 
+/**
+ * Self-repair, asked by the SONARA page when a deck stopped answering:
+ *  1. close the other SONARA pages of the paired origin (an older SONARA tab steals or confuses the decks);
+ *  2. close stray "SONARA Deck" tabs that are not the registered decks (left over from an earlier session);
+ *  3. soft: reload every deck tab without a live relay; hard: close both deck tabs and open fresh ones.
+ * The requesting page and the registered decks with a live relay are never touched in a soft repair.
+ */
+async function repairDecks(pagePort, req) {
+  await ready;
+  const own = pagePort.sender.tab && pagePort.sender.tab.id;
+  const closedPages = [];
+  const otherPageTabs = new Set();
+  for (const [p, origin] of pagePorts) {
+    const id = p.sender && p.sender.tab && p.sender.tab.id;
+    if (id != null && id !== own && origin === pairedOrigin) otherPageTabs.add(id);
+  }
+  for (const id of otherPageTabs) {
+    if (await chrome.tabs.remove(id).then(() => true, () => false)) closedPages.push(id);
+  }
+  const registered = new Set(DECKS.map((d) => registry.get(d)).filter(Boolean).map((e) => e.tabId));
+  let strays = 0;
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://music.youtube.com/*' });
+    for (const t of tabs) {
+      if (registered.has(t.id) || typeof t.title !== 'string' || !/^SONARA Deck [AB] · /.test(t.title)) continue;
+      if (await chrome.tabs.remove(t.id).then(() => true, () => false)) strays++;
+    }
+  } catch {
+    /* no access to the tab list: skip */
+  }
+  const reloaded = [];
+  if (req.hard) {
+    await closeDecks();
+    await openDecks(pagePort);
+  } else {
+    for (const deck of DECKS) {
+      const e = registry.get(deck);
+      if (!e || deckPorts.has(deck)) continue;
+      const tab = await getTab(e.tabId);
+      if (!tab) continue;
+      clearDeckLost(deck);
+      if (await chrome.tabs.reload(tab.id).then(() => true, () => false)) reloaded.push(deck);
+    }
+    await openDecks(pagePort); // re-creates a deck whose tab is gone and re-assigns loose relays
+  }
+  return { closedPages: closedPages.length, strayDecks: strays, reloaded, hard: req.hard === true, decks: await describeDecks() };
+}
+
 // ------------------------------------------------------------------------------------------------ capture
 async function captureDeck(pagePort, req) {
   await ready;
@@ -476,6 +524,8 @@ async function handlePageRequest(pagePort, msg) {
         return answer(pagePort, req.id, await serialized(() => openDecks(pagePort)));
       case 'closeDecks':
         return answer(pagePort, req.id, await serialized(() => closeDecks()));
+      case 'repairDecks':
+        return answer(pagePort, req.id, await serialized(() => repairDecks(pagePort, req)));
       case 'status':
         // Unpaired pages learn nothing about the decks (tab ids, capture state).
         if (!isPaired(pagePort)) return answer(pagePort, req.id, { version: P.VERSION, paired: false, decks: await describeDecks(false) });
