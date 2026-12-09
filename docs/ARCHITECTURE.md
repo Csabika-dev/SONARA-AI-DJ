@@ -147,6 +147,9 @@ Remote → host: `{ "type": "command", "id": "<uuid>", "cmd": "<name>", "args": 
 | `setOutput` | `{ deviceId: string }` (`''` = system default; ≤ 256 chars). Works in every mode; unknown device / unsupported browser → `ack { ok: false, error }` |
 | `setJourney` | `{ spec: JourneySpec, text?: string ≤ 500 }`: a complete journey plan designed elsewhere (the Claude app). Validated with `matchesSpecShape` + `normalizeSpec`; while playing it replaces the journey (the current track keeps playing), while stopped it starts a set (start guard applies). No planner call. `result: { label, segments, started }` |
 | `queueTracks` | `{ tracks: [{ id, title?, artist? }] (1..20; ids ≤ 128, texts ≤ 200), replace?: bool }`: play these tracks next, in order (library ids, or YouTube video ids with title/artist). `replace` clears the queue first; `[]` + `replace` just clears it. Needs a running set. `result: { queued, skipped: [{ id, reason }], queueLength }` |
+| `radio.start` | `{ id: YouTube video id, title?, artist? }` (texts ≤ 200): YouTube Music radio mode. Discovery takes YouTube Music's own radio ("up next") for this seed song instead of genre searches, continuing from recently played tracks when it runs out and falling back to search when it fails; SONARA still orders and mixes. While stopped it starts a set with the saved mood and no planner call (start guard applies); while playing the seed plays next. Needs the YouTube source, else `ack { ok: false }`. `result: { radio, started }` |
+| `radio.stop` | `{}`: leave radio mode (the music keeps playing, discovery goes back to the mood). Needs a running set. `result: { stopped }` |
+| `radio.search` | `{ q: string 1..200, limit?: 1..20 }`: seed songs from the host's YouTube Music search. `result: { results: [{ id, title, artist, duration, artwork }] }` |
 
 | `like` | `{ trackId?: string ≤ 128, undo?: bool }`: the listener likes the playing track (`{}` = the current track; `trackId` = a track of this set, e.g. `DJState.current.trackId`). `undo: true` removes the like. Needs a running set. `result: { trackId, title, artist, liked: true\|null, skipped: false }` |
 | `dislike` | `{ trackId?, undo? }` as `like`: dislikes the track **and skips it** when it is the playing one (a prepared next track is replaced instead; one that is already mixing in is skipped as soon as it becomes the playing track, `skipped: true`). A disliked track is not picked again unless the library would otherwise run dry. `undo: true` removes the dislike (no skip). `result: { trackId, title, artist, liked: false\|null, skipped: bool }` |
@@ -182,6 +185,7 @@ DJState = {
   journey: { label, durationMin, elapsedMin, targetEnergy,
              segments: [{ from, to, genres, energy: [start, end], bpm: [lo, hi] }] } | null,
   queue: [{ title, artist }],                // tracks waiting from queueTracks, in play order
+  radio: { id, title, artist } | null,       // YouTube Music radio mode's seed song (radio.start / radio.stop)
   // Additive, optional (phones may ignore it): "listening ahead", the analysis of the track being prepared next.
   // null while stopped, before the first prepare, and once that track is the one playing.
   next: { title, artist,

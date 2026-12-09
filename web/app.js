@@ -5,6 +5,7 @@ import { createController } from './controller.js';
 import { h, toast } from './ui/dom.js';
 import { analysisStatus, hexToRgbTriplet } from './ui/format.js';
 import { createStartView, moodTint } from './ui/startView.js';
+import { createRadioPanel } from './ui/radioPanel.js'; // YouTube Music radio
 import { aiPlannerName, aiTone, createViewTabs, engineTone } from './ui/shellNav.js';
 import { createLiveView } from './ui/liveView.js';
 import { createRemixView } from './ui/remixView.js'; // Remix Studio (docs/REMIX.md)
@@ -270,6 +271,8 @@ async function boot() {
     remix: { director: remixDirector, create: remixServices.createRemix, invalidate: remixServices.invalidate },
     // MCP set_source / start_set { source }: switch the source while stopped.
     sourceControl: { get: () => source, set: (id) => setSource(id) },
+    // radio.search: seed songs for YouTube Music radio, from this computer's keyless search.
+    youtube: { search: (q, limit) => api.get(`/api/yt/search?q=${encodeURIComponent(q)}&limit=${limit}`) },
   });
 
   /** Switches the music source while stopped. `persist: false` (automatic fallback) keeps the saved choice. */
@@ -399,6 +402,7 @@ async function boot() {
   const capturePanel = createCaptureSetupPanel({ setup });
   const start = createStartView({
     controller, moods: mods.MOODS, getSource: () => source, setSource, capturePanel,
+    radioPanel: createRadioPanel({ controller, getSource: () => source, setSource }),
     getStartBlock: () => (source === CAPTURE ? captureBlock() : null),
     journeyOf: (id) => mods.journey.journeyFromMood(id),
     onShowLive: () => showView('live'),

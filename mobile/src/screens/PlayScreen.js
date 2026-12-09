@@ -3,6 +3,7 @@ import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { formatTime, resolveArtwork } from '../client';
 import { moodLabel } from '../moods';
+import { radioLabel } from '../radio';
 import { capabilitiesOf, providerLabel } from '../provider';
 import { useCommand, useRemote } from '../remote';
 import { BassBoostControls, EqControls, IntensityControl } from '../components/Controls';
@@ -139,6 +140,7 @@ export function PlayScreen({ onPickMood }) {
           </View>
         </PressableScale>
         {s.mood?.text ? <Text style={styles.moodText}>“{s.mood.text}”</Text> : null}
+        {s.radio ? <Text style={styles.moodText} numberOfLines={1}>{t('radio.on', { title: radioLabel(s.radio) })}</Text> : null}
         <PlannerTag state={s} />
 
         <View style={styles.nowRow}>

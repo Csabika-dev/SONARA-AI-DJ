@@ -25,6 +25,9 @@ export const COMMANDS = Object.freeze([
   'remix.create', 'remix.enqueue', 'remix.setAuto',
   // Music source (Your music / YouTube Music / YouTube Music full mixing), switchable while stopped (MCP set_source).
   'setSource',
+  // YouTube Music radio mode (phones, host page, MCP): discovery follows YouTube Music's radio for a seed song.
+  // radio.search finds seed songs (the phone has no other way to search through the host in remote mode).
+  'radio.start', 'radio.stop', 'radio.search',
 ]);
 export const SOURCE_IDS = Object.freeze(['local', 'youtube', 'youtube-capture']);
 /**
@@ -62,6 +65,10 @@ const MAX_TRACK_TEXT = 200;
 export const JOURNEY_UNUSABLE_MESSAGE = 'That journey plan has no usable segment (each needs genres and a BPM range)';
 export const JOURNEY_SHAPE_MESSAGE = 'A journey plan needs label, segments [{ share, genres, energyStart, energyEnd, bpmMin, bpmMax }], familiarity and searchQueries';
 export const QUEUE_UNSUPPORTED_MESSAGE = 'Queueing specific tracks isn\'t supported with this music source';
+export const RADIO_UNSUPPORTED_MESSAGE = 'YouTube Music radio needs YouTube Music as the music source';
+export const RADIO_SEARCH_UNAVAILABLE_MESSAGE = 'YouTube search is not available here';
+export const RADIO_SEARCH_MAX = 20;
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 /** Thrown for bad arguments or a command that can't run right now; becomes ack { ok: false, error }. */
 export class CommandError extends Error {}
@@ -211,6 +218,12 @@ export function normRemix(r) {
   };
 }
 
+/** DJState.radio: the radio's seed song { id, title, artist } while YouTube Music radio mode is on, else null. */
+export function normRadio(r) {
+  if (!isObj(r) || typeof r.id !== 'string' || !VIDEO_ID_RE.test(r.id)) return null;
+  return { id: r.id, title: str(r.title).slice(0, MAX_TRACK_TEXT), artist: str(r.artist).slice(0, MAX_TRACK_TEXT) };
+}
+
 /** DJState.current: the playing track's id and the listener's explicit rating of it. */
 function normCurrent(c, track) {
   if (!track || !isObj(c)) return track ? { trackId: null, liked: null } : null;
@@ -283,6 +296,8 @@ function normMeters(m) {
 export function createController({
   session = null, engine = null, storage = null, socket = null, profiles, output = null, startGuard = null, analysis = null, sourceControl = null,
   taste = null, remix = null,
+  // { search(q, limit) -> results[] } (GET /api/yt/search on this host): radio.search finds seed songs with it.
+  youtube = null,
   // Wrapped so browsers don't throw "Illegal invocation" (window timers must not be called with another `this`).
   clock = { now: () => Date.now() }, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
   throttleMs = DEFAULT_THROTTLE_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS,
@@ -481,6 +496,7 @@ export function createController({
       status: running && audioLocked() ? AUDIO_LOCKED_MESSAGE : (!running && hostStatus ? hostStatus : status),
       journey: running ? normJourney(s.journey) : null,
       queue: running ? normQueue(s.queue) : [],
+      radio: running ? normRadio(s.radio) : null,
       current: running ? normCurrent(s.current, track) : null,
       remix: normRemix(isObj(s.remix) ? s.remix : readDirector()),
     };
@@ -751,6 +767,53 @@ export function createController({
       const skipped = Array.isArray(out?.skipped) ? out.skipped.slice(0, MAX_QUEUE_BATCH) : [];
       const queue = sessionState().queue;
       return { queued: num(out?.queued), skipped, queueLength: Array.isArray(queue) ? queue.length : 0 };
+    },
+    /**
+     * YouTube Music radio from a seed song { id, title?, artist? }: starts a set with the saved mood (no AI plan) when
+     * nothing plays, otherwise discovery switches to the radio and the seed plays next.
+     */
+    async 'radio.start'(args) {
+      const id = typeof args.id === 'string' ? args.id.trim() : '';
+      if (!VIDEO_ID_RE.test(id)) fail('id must be a YouTube video id');
+      const seed = {
+        id,
+        title: optionalText(args.title, 'title', MAX_TRACK_TEXT) || '',
+        artist: optionalText(args.artist, 'artist', MAX_TRACK_TEXT) || '',
+      };
+      const s = requireSession();
+      if (typeof s.setRadio !== 'function' || s.catalog?.radio !== true) fail(RADIO_UNSUPPORTED_MESSAGE);
+      if (sessionState().running === true) {
+        await acceptWithin('radio.start', s.setRadio(seed));
+        return { radio: seed, started: false };
+      }
+      checkStartGuard();
+      const moodId = prefs.moodId;
+      const text = moodId === 'custom' ? prefs.text : undefined;
+      await beginSet('radio.start', s, { moodId: moodId === 'custom' && !text ? 'club' : moodId, text, radio: seed });
+      return { radio: seed, started: true, ...audioNotice() };
+    },
+    /** Leaves radio mode: discovery goes back to the mood's searches (the music keeps playing). */
+    async 'radio.stop'() {
+      const s = requireRunning();
+      if (!sessionState().radio || typeof s.setRadio !== 'function') return { stopped: false };
+      await acceptWithin('radio.stop', s.setRadio(null));
+      return { stopped: true };
+    },
+    /** Songs to start a radio from: { q, limit? } -> { results: [{ id, title, artist, duration, artwork }] }. */
+    async 'radio.search'(args) {
+      const q = optionalText(args.q, 'q', 200) || fail('q must be 1-200 characters');
+      const limit = args.limit === undefined ? 10 : Number(args.limit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > RADIO_SEARCH_MAX) fail(`limit must be 1-${RADIO_SEARCH_MAX}`);
+      if (typeof youtube?.search !== 'function') fail(RADIO_SEARCH_UNAVAILABLE_MESSAGE);
+      let list;
+      try { list = await youtube.search(q, limit); } catch (err) { fail(`YouTube search failed: ${err?.message || err}`); }
+      const rows = Array.isArray(list) ? list : Array.isArray(list?.results) ? list.results : [];
+      return {
+        results: rows.filter((r) => isObj(r) && typeof r.id === 'string' && VIDEO_ID_RE.test(r.id)).slice(0, limit).map((r) => ({
+          id: r.id, title: str(r.title).slice(0, MAX_TRACK_TEXT), artist: str(r.artist).slice(0, MAX_TRACK_TEXT),
+          duration: Number.isFinite(r.duration) ? r.duration : null, artwork: publicArtworkUrl(r.artwork),
+        })),
+      };
     },
     /** Switch the music source while stopped: { source: 'local' | 'youtube' | 'youtube-capture' }. */
     async setSource(args) {

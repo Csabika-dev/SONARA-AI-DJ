@@ -117,7 +117,13 @@ function makeCore(phone, extra = {}) {
     store: phone.store,
     fs: phone.fs,
     cache: phone.cache,
-    youtube: { search: async (q, limit) => [{ id: 'abcdefghijk', title: q, artist: 'A', album: '', duration: 200, artwork: null, popularity: 0.5, limit }] },
+    youtube: {
+      search: async (q, limit) => [{ id: 'abcdefghijk', title: q, artist: 'A', album: '', duration: 200, artwork: null, popularity: 0.5, limit }],
+      radio: async (id, limit) => {
+        if (id === 'failingVid1') throw new Error('HTTP 503');
+        return [{ id, title: 'Seed', artist: 'A', album: '', duration: 200, artwork: null, popularity: 0.5, limit }];
+      },
+    },
     ...extra,
   });
 }
@@ -214,6 +220,14 @@ describe('standalone core (the app-side server)', () => {
     const none = makeCore(phone, { planner: () => ({ plan: async () => null }) });
     assert.deepEqual(await none.handlers.api({ method: 'POST', path: '/api/plan', body: {} }), { spec: null, source: null });
     await assert.rejects(core.handlers.api({ method: 'GET', path: '/api/remix/jobs' }), /HTTP 404/);
+  });
+
+  test('YouTube Music radio: GET /api/yt/radio checks the id and reports failures as 502', async () => {
+    const core = makeCore(fakePhone());
+    const radio = await core.handlers.api({ method: 'GET', path: '/api/yt/radio?id=dQw4w9WgXcQ&limit=7' });
+    assert.deepEqual([radio[0].id, radio[0].limit], ['dQw4w9WgXcQ', 7]);
+    await assert.rejects(core.handlers.api({ method: 'GET', path: '/api/yt/radio?id=nope' }), /HTTP 400/);
+    await assert.rejects(core.handlers.api({ method: 'GET', path: '/api/yt/radio?id=failingVid1' }), /HTTP 502/);
   });
 });
 

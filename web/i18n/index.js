@@ -243,6 +243,8 @@ const MESSAGE_PATTERNS = [
   [/^Planning the journey$/, 'msg.planning'],
   [/^Re-planning the journey$/, 'msg.replanning'],
   [/^Finding music$/, 'msg.findingMusic'],
+  [/^Tuning in the radio$/, 'msg.radioTuning'],
+  [/^Back to the mood$/, 'msg.radioBackToMood'],
   [/^Looking for playable music$/, 'msg.lookingPlayable'],
   [/^Stopped$/, 'msg.stopped'],
   [/^Paused$/, 'msg.paused'],
@@ -272,11 +274,13 @@ const MESSAGE_PATTERNS = [
   [/^That track is not part of this set$/, 'msg.notInSet'],
   [/^Queueing specific tracks isn't supported with this music source$/, 'msg.queueUnsupported'],
   [/^A custom mood needs a description in text$/, 'msg.customNeedsText'],
+  [/^YouTube Music radio needs YouTube Music as the music source$/, 'msg.radioUnsupported'],
+  [/^YouTube search is not available here$/, 'msg.radioSearchUnavailable'],
   [/^That name is taken by a built-in profile$/, 'msg.profileNameTaken'],
   [/^name is required$/, 'msg.profileNameRequired'],
   [/^Only saved custom profiles can be deleted$/, 'msg.onlyCustomDelete'],
   [/^Choosing an output device isn’t available on this host$/, 'msg.outputUnavailable'],
-  [/^Couldn't (start|setMood|setJourney|stop|pause|resume|skip): (.+)$/s, 'msg.couldntCommand', ['cmd', 'detail']],
+  [/^Couldn't (start|setMood|setJourney|stop|pause|resume|skip|radio\.start|radio\.stop): (.+)$/s, 'msg.couldntCommand', ['cmd', 'detail']],
   // Audio output (web/output.js)
   [/^This browser can’t choose an audio output for SONARA \(Chrome 110 or later can\)\.$/, 'msg.out.unsupported'],
   [/^Device names need microphone permission once\. SONARA never records you\.$/, 'msg.out.permission'],
@@ -379,6 +383,7 @@ const MESSAGE_PATTERNS = [
 const COMMAND_KEYS = {
   start: 'msg.cmd.start', setMood: 'msg.cmd.setMood', setJourney: 'msg.cmd.setJourney', stop: 'msg.cmd.stop',
   pause: 'msg.cmd.pause', resume: 'msg.cmd.resume', skip: 'msg.cmd.skip',
+  'radio.start': 'msg.cmd.radioStart', 'radio.stop': 'msg.cmd.radioStop',
 };
 const VAR_NAMES = ['a', 'b', 'c', 'd'];
 

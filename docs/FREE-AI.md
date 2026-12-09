@@ -562,6 +562,8 @@ All inputs are zod shapes; numbers are validated by the controller too.
 | `set_sound` | `{ profile?: string, eq?: { bass?, mid?, treble? } (−12..12 dB), bassBoost?: { enabled?, amount? }, fx?: [{ name: FxName, enabled?, amount? }] }` | `setProfile` then `setEq` / `setBassBoost` / `setFx` in that order; stops at the first failure | `{ applied: string[] }` |
 | `set_auto_remix` | `{ level: 'off' \| 'suggest' \| 'auto' }` | `remix.setAuto` | `{ auto }` |
 | `play_remix` | `{ id: string }` (a ready remix asset, `rx-…`) | `remix.enqueue` | `{ queued, skipped }` |
+| `start_radio` | `{ id?: video id, title?, artist?, query?: string }` (id or query; a query uses the first YouTube Music song) | `radio.start` | `{ ok, radio, started }` |
+| `stop_radio` | `{}` | `radio.stop` | `{ ok, stopped }` |
 
 ```js
 Status = { connected: { server: boolean, host: boolean },

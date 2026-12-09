@@ -82,9 +82,11 @@ export function moodAfterVibeInput({ text, selected, lastTileId }) {
  *  - getStartBlock() -> string|null: why START can't run yet (e.g. capture decks not connected)
  *  - journeyOf(moodId) -> Journey|null (optional): the planned journey, drawn as energy bars on each tile
  *  - onShowLive() (optional): "Back to Live" while a set runs
+ *  - radioPanel: { el, update(state) } "Radio from a song" (web/ui/radioPanel.js), shown under the controls (optional)
  */
 export function createStartView({
   controller, moods, getSource, setSource, capturePanel = null, getStartBlock = () => null, journeyOf = null, onShowLive = null,
+  radioPanel = null,
 }) {
   const prefs = controller.prefs;
   let selected = prefs.moodId;
@@ -162,6 +164,7 @@ export function createStartView({
       h('div.field.field-source', {}, h('span.label', { id: 'source-label' }, L('start.sourceLabel')), sourceSwitch, sourceHint),
       h('div.field.field-intensity', {}, h('label', { for: 'intensity' }, L('start.intensity'), ' ', intensityValue), intensity),
       h('div.start-cell', {}, startBtn, startBlock)),
+    radioPanel?.el,
     capturePanel?.el);
 
   /** START is blocked by the YouTube Music (full mixing) setup: bring its checklist into view. */
@@ -241,6 +244,7 @@ export function createStartView({
     setFlag(el, '.is-running', state.running);
     if (onAir.hidden !== !state.running) onAir.hidden = !state.running;
     if (state.running) setText(onAirText, t('start.onAir', { mood: moodName(state.mood) || moodName({ id: selected }) }));
+    radioPanel?.update(state);
   }
 
   select(selected);

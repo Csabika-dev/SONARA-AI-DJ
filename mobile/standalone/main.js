@@ -137,6 +137,8 @@ document.addEventListener('visibilitychange', () => {
 const socket = { send: (msg) => endpoint.emit('socket', msg) };
 const controller = createController({
   session, engine, storage, socket, profiles, analysis: analysisTracker, taste,
+  // radio.search: seed songs for YouTube Music radio, from the phone's own keyless search (routes.js).
+  youtube: { search: (q, limit) => api.get(`/api/yt/search?q=${encodeURIComponent(q)}&limit=${limit}`) },
   onError: (message) => log('error', message),
 });
 setInterval(() => controller.tick(), TICK_MS);

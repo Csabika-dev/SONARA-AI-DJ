@@ -289,6 +289,22 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     }
   }
 
+  /** GET /api/yt/radio?id=<videoId>&limit= → YouTube Music's radio for a seed song (seed first). */
+  async function ytRadio(req, res, url) {
+    requireToken(req, url);
+    const id = (url.searchParams.get('id') || '').trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new HttpError(400, 'id must be a YouTube video id');
+    const limitParam = Number(url.searchParams.get('limit') || 50);
+    const limit = Number.isInteger(limitParam) ? Math.min(50, Math.max(1, limitParam)) : 50;
+    if (typeof youtube.radio !== 'function') throw new HttpError(501, 'YouTube radio is not available');
+    try {
+      sendJson(res, 200, await youtube.radio(id, limit));
+    } catch (err) {
+      log('warn', `YouTube radio failed: ${err.message}`);
+      throw new HttpError(502, 'YouTube radio failed');
+    }
+  }
+
   async function plan(req, res, url) {
     requireToken(req, url);
     const body = await readJson(req, 8 * 1024);
@@ -759,6 +775,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/analysis\/([^/]+)$/, getAnalysis],
     ['PUT', /^\/api\/analysis\/([^/]+)$/, putAnalysis],
     ['GET', /^\/api\/yt\/search$/, ytSearch],
+    ['GET', /^\/api\/yt\/radio$/, ytRadio],
     ['POST', /^\/api\/plan$/, plan],
     ['GET', /^\/api\/ai$/, aiInfo],
     ['GET', /^\/api\/ai\/gpu$/, aiGpu],
