@@ -70,6 +70,8 @@ test('isNotTheSong skips karaoke, covers and background-music uploads', () => {
   assert.equal(isNotTheSong({ title: 'Last Christmas (Cover)', artist: 'Someone' }), true);
   assert.equal(isNotTheSong({ title: 'WITHOUT YOU | Relax R&B Soul Hip-Hop Rap', artist: 'Alexander Music' }), true);
   assert.equal(isNotTheSong({ title: 'Deep House Mix - 1 Hour Loop', artist: 'DJ' }), true);
+  assert.equal(isNotTheSong({ title: '【90s r&b playlist】r and b r&b music smooth rnb soul chill playlist', artist: 'Tokyo R&B Vibes Chill Soul Playlist 90s' }), true);
+  assert.equal(isNotTheSong({ title: 'Kill Bill (vocal)', artist: 'Party Tyme' }), true);
   assert.equal(isNotTheSong({ title: 'Kill Bill', artist: 'SZA' }), false);
   assert.equal(isNotTheSong({ title: 'All I Want for Christmas Is You (Official Video)', artist: 'Mariah Carey' }), false);
   assert.equal(isNotTheSong({ title: 'Right Now (Na Na Na)', artist: 'Akon' }), false);

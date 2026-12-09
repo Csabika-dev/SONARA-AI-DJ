@@ -137,11 +137,11 @@ function knownGenres() {
 // "relax"/"study" background channels. Discovery skips them; a track asked for by id (queue_tracks) still plays.
 // The marker words count only inside brackets or after a separator ("(Karaoke Version)", "- 1 Hour Loop",
 // "| Relax R&B"), so real songs named "Nonstop", "24 Hours", "Tribute" or "Chain Reaction" stay.
-const MARKER = String.raw`(?:karaoke|sing[- ]?along|cover|covered by|tribute|in the style of|backing track|instrumental version|piano version|8d audio|slowed|sped[- ]?up|nightcore|reverb(?:ed)?|\d+\s*(?:hours?|hrs?)|hour loop|loop(?:ed)?|non[- ]?stop mix|full album|compilation|megamix|reaction|tutorial|lesson|ringtone|relax(?:ing)?|study|sleep|lofi)`;
-const IN_BRACKETS = new RegExp(String.raw`[([][^)\]]*\b${MARKER}\b[^)\]]*[)\]]`, 'i');
+const MARKER = String.raw`(?:karaoke|sing[- ]?along|cover|covered by|tribute|in the style of|backing track|instrumental version|piano version|8d audio|slowed|sped[- ]?up|nightcore|reverb(?:ed)?|\d+\s*(?:hours?|hrs?)|hour loop|loop(?:ed)?|non[- ]?stop mix|full album|compilation|megamix|playlists?|reaction|tutorial|lesson|ringtone|relax(?:ing)?|study|sleep|lofi)`;
+const IN_BRACKETS = new RegExp(String.raw`[([【][^)\]】]*\b${MARKER}\b[^)\]】]*[)\]】]`, 'i');
 const AFTER_SEPARATOR = new RegExp(String.raw`\s[|–—-]\s[^|–—-]*\b${MARKER}\b`, 'i');
 // Uploader names of karaoke and background-music channels (whole names, not single words like "Sleep Token").
-const NOT_THE_SONG_CHANNEL = /\b(karaoke|sing king|lofi girl|relaxing music|study music|sleep music|music for (?:sleep|study|relax\w*))\b/i;
+const NOT_THE_SONG_CHANNEL = /\b(karaoke|sing king|party tyme|karafun|lofi girl|playlists?|relaxing music|study music|sleep music|music for (?:sleep|study|relax\w*))\b/i;
 
 /** true for a search result that is a karaoke track, a cover, a loop or a background-music upload. Pure. */
 export function isNotTheSong(r) {
