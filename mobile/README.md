@@ -39,7 +39,13 @@ account or any developer tools.
 3. If Play Protect warns about an unknown developer, tap *More details → Install anyway*. The app isn't in the
    Play Store, so Google hasn't scanned it. Afterwards you can turn "install unknown apps" off again for your browser.
 
-**Updating:** install the newer `sonara-remote.apk` over the old one; the pairing is kept. Android only accepts an
+**Updating:** from v0.8.0 on the app updates itself. Once a day it checks the latest GitHub release. On Wi-Fi it
+downloads the new APK by itself (on mobile data only when you tap *Download*) and checks it against the release's
+`.sha256`. It installs when you leave the app, unless the phone is playing a set, or straight away with
+*Install now*. The first time, Android asks you to allow SONARA to install apps. From Android 12 on, later updates
+usually go through without a prompt (some phones still show one).
+
+By hand: install the newer `sonara-remote.apk` over the old one; the pairing is kept. Android only accepts an
 update signed with the same key as the installed app. If it refuses ("App not installed" / "package conflicts"),
 uninstall SONARA Remote first and pair again.
 

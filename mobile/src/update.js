@@ -126,3 +126,58 @@ export async function runUpdateCheck({ state, fetch: fetchImpl, now = Date.now()
 export function dismissUpdate(state, version) {
   return { ...normalizeUpdateState(state), dismissed: normalizeVersion(version) };
 }
+
+// ---- In-app updater (Android, modules/sonara-update) ----
+// The APK of a given release (not "latest", so the file matches the version the check found) and its checksum.
+export const RELEASE_DOWNLOAD = 'https://github.com/Csabika-dev/SONARA-AI-DJ/releases/download/';
+
+export function apkUrlFor(version) {
+  const v = normalizeVersion(version);
+  return v ? `${RELEASE_DOWNLOAD}v${v}/sonara-remote.apk` : null;
+}
+
+export function shaUrlFor(version) {
+  const url = apkUrlFor(version);
+  return url ? `${url}.sha256` : null;
+}
+
+/** "abc…  sonara-remote.apk" (sha256sum output) -> the lower-case hex hash, or null. */
+export function parseSha256File(text) {
+  const m = /^\s*([0-9a-fA-F]{64})(?:\s|$)/.exec(String(text ?? ''));
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** Fetch the release's .sha256 file. Resolves the hash, or null on any failure. */
+export async function fetchSha256(fetchImpl, version, { timeoutMs = FETCH_TIMEOUT_MS, timers = globalThis } = {}) {
+  const url = shaUrlFor(version);
+  if (!url || typeof fetchImpl !== 'function') return null;
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? timers.setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const res = await fetchImpl(url, {
+      headers: { 'User-Agent': 'SONARA-Remote' },
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+    });
+    if (!res || !res.ok) return null;
+    return parseSha256File(await res.text());
+  } catch {
+    return null;
+  } finally {
+    if (timer != null) timers.clearTimeout(timer);
+  }
+}
+
+/**
+ * What the updater does next, by itself:
+ *  - 'download' a newer version in the background, only on Wi-Fi (the APK is about 100 MB);
+ *  - 'install' a downloaded one when the app goes to the background, Android already lets SONARA install, and the
+ *    phone is not playing a set itself (installing replaces the app, which stops it).
+ * Anything else waits for a tap on the banner ('none').
+ * phase: 'idle' | 'downloading' | 'ready' | 'installing' | 'failed'
+ */
+export function nextUpdateStep({ native, version, phase, unmetered, canInstall, busy, background } = {}) {
+  if (!native || !version) return 'none';
+  if (phase === 'idle' && unmetered) return 'download';
+  if (phase === 'ready' && background && canInstall && !busy) return 'install';
+  return 'none';
+}

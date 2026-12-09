@@ -351,7 +351,9 @@ function Main({ update, tabs = REMOTE_TABS }) {
 function Root({ mode, onChooseMode }) {
   const { ready, pairing, snapshot } = useRemote();
   const [langReady, setLangReady] = useState(false);
-  const update = useAppUpdate(); // GitHub release check, at most once a day
+  // GitHub release check, at most once a day; the update never installs by itself while this phone plays a set.
+  const playingHere = mode === 'phone' && !!snapshot.state?.running && !snapshot.state?.paused;
+  const update = useAppUpdate({ busy: playingHere });
   useT(); // re-render the whole tree when the language changes
   useEffect(() => {
     let alive = true;

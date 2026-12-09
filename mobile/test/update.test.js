@@ -203,7 +203,8 @@ describe('wiring', () => {
 
   test('App owns one update hook and shows the card on both the connect and the main screen', () => {
     const app = read('App.js');
-    assert.equal(app.match(/useAppUpdate\(\)/g).length, 1);
+    assert.equal(app.match(/useAppUpdate\(/g).length, 1);
+    assert.match(app, /useAppUpdate\(\{ busy: playingHere \}\)/, 'the update never installs by itself while the phone plays');
     assert.equal(app.match(/<UpdateBanner /g).length, 2);
   });
 
@@ -213,11 +214,71 @@ describe('wiring', () => {
   });
 
   test('strings exist in English and Hungarian with the version placeholder', () => {
-    for (const k of ['update.available', 'update.note', 'update.download', 'update.later', 'update.downloadA11y']) {
+    for (const k of ['update.available', 'update.note', 'update.download', 'update.later', 'update.downloadA11y', 'update.noteInApp', 'update.downloading', 'update.ready', 'update.readyNote', 'update.installing', 'update.failed', 'update.install', 'update.installA11y', 'update.retry']) {
       assert.ok(en[k], `en ${k}`);
       assert.ok(hu[k], `hu ${k}`);
     }
     assert.match(en['update.available'], /\{version\}/);
     assert.match(hu['update.available'], /\{version\}/);
   });
+});
+
+// ---- in-app updater ----
+import { apkUrlFor, shaUrlFor, parseSha256File, fetchSha256, nextUpdateStep } from '../src/update.js';
+
+test('updater: APK and checksum URLs point at the exact release, never "latest"', () => {
+  assert.equal(apkUrlFor('v0.8.0'), 'https://github.com/Csabika-dev/SONARA-AI-DJ/releases/download/v0.8.0/sonara-remote.apk');
+  assert.equal(shaUrlFor('0.8.0'), 'https://github.com/Csabika-dev/SONARA-AI-DJ/releases/download/v0.8.0/sonara-remote.apk.sha256');
+  assert.equal(apkUrlFor('nonsense'), null);
+  assert.equal(shaUrlFor(null), null);
+});
+
+test('updater: the native module only downloads from SONARA releases', async () => {
+  const { readFileSync } = await import('node:fs');
+  const kt = readFileSync(new URL('../modules/sonara-update/android/src/main/java/expo/modules/sonaraupdate/SonaraUpdateModule.kt', import.meta.url), 'utf8');
+  assert.match(kt, /RELEASE_PREFIX = "https:\/\/github\.com\/Csabika-dev\/SONARA-AI-DJ\/releases\/download\/"/);
+  assert.ok(apkUrlFor('1.0.0').startsWith('https://github.com/Csabika-dev/SONARA-AI-DJ/releases/download/'));
+  const manifest = readFileSync(new URL('../modules/sonara-update/android/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  assert.match(manifest, /REQUEST_INSTALL_PACKAGES/);
+  assert.match(manifest, /android:exported="false"/);
+});
+
+test('updater: sha256sum output is parsed, anything else is refused', () => {
+  const h = 'A'.repeat(64);
+  assert.equal(parseSha256File(`${h}  sonara-remote.apk\n`), 'a'.repeat(64));
+  assert.equal(parseSha256File(h), 'a'.repeat(64));
+  assert.equal(parseSha256File('abc  sonara-remote.apk'), null);
+  assert.equal(parseSha256File(`${h}0`), null, 'too long');
+  assert.equal(parseSha256File('<html>Not Found</html>'), null);
+  assert.equal(parseSha256File(undefined), null);
+});
+
+test('updater: fetchSha256 reads the release checksum and is silent on failure', async () => {
+  const h = 'b'.repeat(64);
+  const seen = [];
+  const ok = async (url) => {
+    seen.push(url);
+    return { ok: true, text: async () => `${h}  sonara-remote.apk` };
+  };
+  assert.equal(await fetchSha256(ok, '0.8.0'), h);
+  assert.equal(seen[0], shaUrlFor('0.8.0'));
+  assert.equal(await fetchSha256(async () => ({ ok: false }), '0.8.0'), null);
+  assert.equal(await fetchSha256(async () => { throw new Error('offline'); }, '0.8.0'), null);
+  assert.equal(await fetchSha256(ok, 'bad'), null);
+});
+
+test('updater: downloads by itself only on Wi-Fi, installs by itself only in the background and when idle', () => {
+  const base = { native: true, version: '0.8.0', phase: 'idle', unmetered: true, canInstall: true, busy: false, background: false };
+  assert.equal(nextUpdateStep(base), 'download');
+  assert.equal(nextUpdateStep({ ...base, unmetered: false }), 'none', 'mobile data: wait for a tap');
+  assert.equal(nextUpdateStep({ ...base, native: false }), 'none', 'older APK: the browser link instead');
+  assert.equal(nextUpdateStep({ ...base, version: null }), 'none', 'nothing newer, or "Later" was tapped');
+  assert.equal(nextUpdateStep({ ...base, phase: 'downloading' }), 'none');
+  assert.equal(nextUpdateStep({ ...base, phase: 'failed' }), 'none', 'no retry loop');
+  const ready = { ...base, phase: 'ready' };
+  assert.equal(nextUpdateStep(ready), 'none', 'in the foreground: the banner offers Install now');
+  assert.equal(nextUpdateStep({ ...ready, background: true }), 'install');
+  assert.equal(nextUpdateStep({ ...ready, background: true, busy: true }), 'none', 'never stop a set the phone plays');
+  assert.equal(nextUpdateStep({ ...ready, background: true, canInstall: false }), 'none', 'needs the user to allow installs first');
+  assert.equal(nextUpdateStep(), 'none');
 });
