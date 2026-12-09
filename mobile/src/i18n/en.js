@@ -13,6 +13,7 @@ export default Object.freeze({
   'tab.mood': 'Mood',
   'tab.sound': 'Sound',
   'banner.hostClosed': "SONARA isn't open on your computer. Open it in the browser there and this connects by itself.",
+  'banner.usePhone': 'Use SONARA on this phone instead',
   'banner.tooMany': 'Too many phones are connected to SONARA. Close it on another device; this connects by itself.',
   'banner.unreachable': "Can't reach your computer. Check that it's on, SONARA is running, and you're on the same Wi-Fi.",
 

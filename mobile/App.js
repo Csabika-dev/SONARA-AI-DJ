@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Keyboard, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +18,7 @@ import { Header } from './src/components/Header';
 import { Toast } from './src/components/Toast';
 import { Banner } from './src/components/ui';
 import { UpdateBanner, useAppUpdate } from './src/components/UpdateBanner';
-import { GlassSurface, PressableScale } from './src/components/Glass';
+import { GlassButton, GlassSurface, PressableScale } from './src/components/Glass';
 import { GlassPrefsProvider } from './src/components/GlassPrefs';
 import { ChromeContext } from './src/components/Chrome';
 import { AiGlyph, LibraryGlyph, MoodGlyph, PlayGlyph, SoundGlyph } from './src/components/Glyphs';
@@ -207,9 +207,13 @@ function Backdrop() {
   return <LiquidBackdrop level={level} />;
 }
 
+// Lets the remote screens switch to "On this phone" without the pairing screen (which a paired app never shows).
+const ModeContext = createContext(null);
+
 function ConnectionBanners() {
   const { snapshot, pairing } = useRemote();
   const t = useT();
+  const chooseMode = useContext(ModeContext);
   // "On this phone": there is no computer. The local hub refuses the link until the engine page is ready.
   if (pairing && pairing.local) {
     const starting = snapshot.status === 'connecting' || snapshot.status === 'reconnecting';
@@ -225,10 +229,19 @@ function ConnectionBanners() {
   }
   if (snapshot.status === 'reconnecting') {
     return (
-      <Banner
-        tone="error"
-        text={t('banner.unreachable')}
-      />
+      <>
+        <Banner tone="error" text={t('banner.unreachable')} />
+        {chooseMode ? (
+          <GlassButton
+            compact
+            variant="secondary"
+            title={t('banner.usePhone')}
+            accessibilityLabel={t('mode.phoneA11y')}
+            onPress={() => chooseMode('phone')}
+            style={styles.usePhone}
+          />
+        ) : null}
+      </>
     );
   }
   return null;
@@ -366,21 +379,23 @@ function Root({ mode, onChooseMode }) {
   }
   const paired = !!(pairing && pairing.token) && snapshot.status !== 'unauthorized';
   return (
-    <View style={{ flex: 1 }}>
-      {paired ? (
-        <Main update={update} />
-      ) : (
-        <>
-          {update.version ? (
-            <View style={styles.connectUpdate}>
-              <UpdateBanner update={update} style={styles.connectUpdateCard} />
-            </View>
-          ) : null}
-          <ConnectScreen onChoosePhone={() => onChooseMode('phone')} />
-        </>
-      )}
-      <Toast bottom={paired ? BAR_SPACE : 24} />
-    </View>
+    <ModeContext.Provider value={onChooseMode}>
+      <View style={{ flex: 1 }}>
+        {paired ? (
+          <Main update={update} />
+        ) : (
+          <>
+            {update.version ? (
+              <View style={styles.connectUpdate}>
+                <UpdateBanner update={update} style={styles.connectUpdateCard} />
+              </View>
+            ) : null}
+            <ConnectScreen onChoosePhone={() => onChooseMode('phone')} />
+          </>
+        )}
+        <Toast bottom={paired ? BAR_SPACE : 24} />
+      </View>
+    </ModeContext.Provider>
   );
 }
 
@@ -436,6 +451,7 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  usePhone: { alignSelf: 'flex-start', marginTop: -space(1), marginBottom: space(3) },
   root: { flex: 1, backgroundColor: aurora.base },
   safe: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
