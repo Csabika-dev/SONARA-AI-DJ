@@ -787,11 +787,15 @@ export function createAudioEngine({
   clipper.oversample = '4x';
   const clipOut = gainNode(ctx);
   const output = gainNode(ctx);
+  // What reaches this device's speakers. Taps (recorder, cast, meters, visualiser) read `output`, before it, so the
+  // computer can go quiet while the mix plays on a Chromecast (setLocalMute).
+  const speakers = gainNode(ctx);
+  let localMuted = false;
 
   chain(mixBus, headroom, ...graphic, ...parametric, toneBass, toneMid, toneTreble, enhancer.input);
   chain(enhancer.output, punch, fxLpf, fxHpf, width.input);
   chain(width.output, compressor);
-  chain(sends.output, loudness, volume, limiter, limiterMakeup, safetyTrim, clipIn, clipper, clipOut, output, ctx.destination);
+  chain(sends.output, loudness, volume, limiter, limiterMakeup, safetyTrim, clipIn, clipper, clipOut, output, speakers, ctx.destination);
   const echo = createEchoBus(ctx, mixBus);
 
   const readLevelIn = createMeterTap(ctx, sends.output); // pre-normaliser, feeds loudness
@@ -813,7 +817,7 @@ export function createAudioEngine({
 
   const router = createOutputRouter({
     context: ctx,
-    output,
+    output: speakers,
     mediaDevices: mediaDevices ?? globalThis.navigator?.mediaDevices,
     createAudioElement,
   });
@@ -1107,6 +1111,12 @@ export function createAudioEngine({
     /** Last recorder path used: 'worklet' | 'script' | null. */
     recorderPath: () => taps.path(),
     masterRecordStream,
+    /** Silence this device's speakers (true) or bring them back; taps such as a cast keep the full mix. */
+    setLocalMute(on) {
+      localMuted = Boolean(on);
+      smoothSet(ctx, speakers.gain, localMuted ? 0 : 1);
+    },
+    localMuted: () => localMuted,
     openMasterPcmTap,
     visualizerTap,
     dispose() {

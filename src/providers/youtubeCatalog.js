@@ -1,6 +1,9 @@
 // Catalog over YouTube Music search results (via the server's /api/yt/search).
 // YouTube audio can't be analysed (Terms of Service + cross-origin player), so every track carries attributes
 // estimated from the genre of the query that found it, flagged `estimated: true`.
+// Radio mode: discover(target, { radio: { seed, recent } }) takes YouTube Music's own radio for the seed song (via
+// /api/yt/radio) instead of genre searches; when the seed's radio is used up it continues from the radios of recently
+// played tracks, and when the radio fails or finds nothing new it falls back to the normal search.
 
 import { estimateFromGenres, GENRE_PROFILES } from '../engine/moods.js';
 import { unplayable, normalizeGenres } from './common.js';
@@ -8,6 +11,8 @@ import { unplayable, normalizeGenres } from './common.js';
 const MAX_QUERIES = 3;
 const MIN_SONG_S = 90; // shorter results are usually snippets/intros
 const MAX_SONG_S = 900; // longer results are usually full DJ mixes, not songs
+export const RADIO_MAX_FETCHES = 3; // radios asked for per discovery: the seed's, then recently played tracks'
+export const RADIO_ENOUGH = 8; // new tracks that make further radio fetches unnecessary
 
 /**
  * @param {{ api, maxQueries?: number, log?: (level, message) => void }} deps
@@ -16,7 +21,16 @@ export function createYouTubeCatalog({ api, maxQueries = MAX_QUERIES, log = () =
   if (!api) throw new Error('createYouTubeCatalog: api is required');
   let rotation = 0; // rotates through journey.searchQueries so repeated discovery finds new music
 
-  async function discover(target = {}, { journey, exclude = new Set(), limit = 40 } = {}) {
+  async function discover(target = {}, { journey, exclude = new Set(), limit = 40, radio = null } = {}) {
+    if (radio?.seed?.id) {
+      try {
+        const tracks = await discoverRadio(target, radio, exclude, limit);
+        if (tracks.length) return tracks;
+        log('info', 'YouTube Music radio has nothing new: searching by genre meanwhile');
+      } catch (e) {
+        log('warn', `YouTube Music radio failed (${e?.message || e}): searching by genre instead`);
+      }
+    }
     const queries = buildQueries(target, journey, { max: maxQueries, offset: rotation++ });
     if (!queries.length) return [];
     const perQuery = Math.min(50, Math.max(10, Math.ceil((limit * 1.5) / queries.length)));
@@ -29,6 +43,48 @@ export function createYouTubeCatalog({ api, maxQueries = MAX_QUERIES, log = () =
     });
     if (!lists.length) throw settled[0].reason; // every query failed: let the session back off and retry
     return mergeResults(lists, exclude).slice(0, limit);
+  }
+
+  /**
+   * Radio tracks for the seed, then for recently played tracks (most recent first) until RADIO_ENOUGH new ones are
+   * found. Tagged like search results: the target's genres (the "query") plus any genre named in the title.
+   * Throws only when every radio request failed.
+   */
+  async function discoverRadio(target, radio, exclude, limit) {
+    const seeds = [];
+    for (const id of [radio.seed.id, ...(Array.isArray(radio.recent) ? radio.recent : [])]) {
+      if (typeof id === 'string' && VIDEO_ID_RE.test(id) && !seeds.includes(id)) seeds.push(id);
+      if (seeds.length >= RADIO_MAX_FETCHES) break;
+    }
+    const query = { text: `radio:${radio.seed.id}`, genres: normalizeGenres(target.genres) };
+    const out = [];
+    const seen = new Set();
+    let firstError = null;
+    let answered = 0;
+    for (const id of seeds) {
+      let list;
+      try {
+        list = await radioFor(id);
+      } catch (e) {
+        firstError ??= e;
+        continue;
+      }
+      answered++;
+      for (const r of list) {
+        if (exclude.has(r.id) || seen.has(r.id)) continue;
+        seen.add(r.id);
+        out.push(toTrack(r, query));
+      }
+      if (out.length >= RADIO_ENOUGH) break;
+    }
+    if (!answered && firstError) throw firstError;
+    return out.slice(0, limit);
+  }
+
+  async function radioFor(videoId) {
+    const body = await api.get(`/api/yt/radio?id=${encodeURIComponent(videoId)}&limit=50`);
+    const list = Array.isArray(body) ? body : body?.results;
+    return Array.isArray(list) ? list.filter((r) => r && r.id && isSongLength(r.duration) && !isNotTheSong(r)) : [];
   }
 
   async function search(q, limit) {
@@ -54,7 +110,8 @@ export function createYouTubeCatalog({ api, maxQueries = MAX_QUERIES, log = () =
     };
   }
 
-  return { id: 'youtube', capabilities: { tempo: false, eq: false, fx: false }, discover, prepare, lookup: lookupYouTube };
+  // radio: true tells DJSession that discover() understands the `radio` option (YouTube Music radio mode).
+  return { id: 'youtube', capabilities: { tempo: false, eq: false, fx: false }, radio: true, discover, prepare, lookup: lookupYouTube };
 }
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;

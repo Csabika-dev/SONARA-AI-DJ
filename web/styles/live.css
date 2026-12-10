@@ -262,6 +262,16 @@
 .rec[data-state="recording"] .rec-btn { color: var(--text-1); border-color: rgb(var(--error-rgb) / .55); background: rgb(var(--error-rgb) / .1); }
 .rec[data-state="recording"] .rec-dot { box-shadow: 0 0 10px rgb(var(--error-rgb) / .7); animation: breathe 1.4s var(--ease-in-out) infinite; }
 .rec[data-state="saving"] .rec-dot { background: var(--accent); }
+
+/* Cast the live mix (web/ui/castButton.js): a small screen-with-waves glyph drawn in CSS. */
+.cast { display: inline-flex; align-items: center; }
+.cast-btn { display: inline-flex; align-items: center; gap: var(--space-2); }
+.cast-btn:disabled { opacity: .45; cursor: not-allowed; }
+.cast-btn:disabled:hover { color: var(--text-2); background: transparent; }
+.cast-icon { width: .95rem; height: .7rem; border: 2px solid currentColor; border-radius: var(--radius-xs); border-left-color: transparent; border-bottom-color: transparent; flex: none; }
+.cast[data-state="connecting"] .cast-icon { animation: breathe 1.4s var(--ease-in-out) infinite; }
+.cast[data-state="casting"] .cast-btn { color: var(--text-1); border-color: var(--accent); }
+.cast[data-state="casting"] .cast-icon { color: var(--accent); }
 .rec-status { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--error-text); }
 .rec-status[hidden], .rec-note[hidden], .rec-cue[hidden] { display: none; }
 .rec-cue { font-size: var(--fs-sm); border-color: var(--accent-edge); color: var(--accent-text); }

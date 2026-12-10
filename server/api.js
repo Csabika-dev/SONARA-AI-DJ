@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ANALYSIS_ID_RE, MAX_ANALYSIS_BYTES, RX_ID_RE, TRACK_ID_RE, mergeStoredAnalysis, validateAnalysis } from './analysis-store.js';
 import { MAX_TEXT_LENGTH, validateAiPatch } from './ai.js';
+import { createCastHub } from './cast.js';
 import { MAX_TASTE_BYTES } from './taste.js';
 import { createOpenvinoLlm } from './openvino-llm.js';
 import { createOllamaGpuCheck } from './ollama-gpu.js';
@@ -286,6 +287,22 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     } catch (err) {
       log('warn', `YouTube search failed: ${err.message}`);
       throw new HttpError(502, 'YouTube search failed');
+    }
+  }
+
+  /** GET /api/yt/radio?id=<videoId>&limit= → YouTube Music's radio for a seed song (seed first). */
+  async function ytRadio(req, res, url) {
+    requireToken(req, url);
+    const id = (url.searchParams.get('id') || '').trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new HttpError(400, 'id must be a YouTube video id');
+    const limitParam = Number(url.searchParams.get('limit') || 50);
+    const limit = Number.isInteger(limitParam) ? Math.min(50, Math.max(1, limitParam)) : 50;
+    if (typeof youtube.radio !== 'function') throw new HttpError(501, 'YouTube radio is not available');
+    try {
+      sendJson(res, 200, await youtube.radio(id, limit));
+    } catch (err) {
+      log('warn', `YouTube radio failed: ${err.message}`);
+      throw new HttpError(502, 'YouTube radio failed');
     }
   }
 
@@ -742,8 +759,12 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     sendJson(res, 200, { update: await u.setSettings({ auto: body.auto }) });
   }
 
+  // Casting the live mix (server/cast.js): the host page uploads, a Chromecast on the network plays.
+  const cast = createCastHub({ requireHost, lanUrls, log });
+
   // ---- routing ----
   const routes = [
+    ...cast.routes,
     ['GET', /^\/api\/taste$/, getTaste],
     ['PUT', /^\/api\/taste$/, putTaste],
     ['GET', /^\/api\/health$/, health],
@@ -759,6 +780,7 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
     ['GET', /^\/api\/analysis\/([^/]+)$/, getAnalysis],
     ['PUT', /^\/api\/analysis\/([^/]+)$/, putAnalysis],
     ['GET', /^\/api\/yt\/search$/, ytSearch],
+    ['GET', /^\/api\/yt\/radio$/, ytRadio],
     ['POST', /^\/api\/plan$/, plan],
     ['GET', /^\/api\/ai$/, aiInfo],
     ['GET', /^\/api\/ai\/gpu$/, aiGpu],
@@ -826,5 +848,6 @@ export function createApi({ auth, hub, library, planner, youtube, saveConfig, ve
   handleApi.ollama = ollama;
   handleApi.openvino = openvino;
   handleApi.remix = remix;
+  handleApi.cast = cast;
   return handleApi;
 }

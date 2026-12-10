@@ -9,6 +9,7 @@
 //   PUT  /api/analysis/<id>              { ok: true }
 //   GET  /api/taste    PUT /api/taste    the taste profile document
 //   GET  /api/yt/search?q=&limit=        [{ id, title, artist, album, duration, artwork, popularity }]
+//   GET  /api/yt/radio?id=&limit=       the same results: YouTube Music's radio for a seed song (seed first)
 //   POST /api/plan                       { spec, source } — the on-device AI (mobile/src/ai/localPlanner.js) or nulls
 //   GET  /api/system                     { system: { tier } }
 // Anything else answers 404. Errors are thrown as HttpError and cross the bridge as "HTTP <status> (<detail>)".
@@ -62,7 +63,7 @@ const intParam = (v, fallback, lo, hi) => {
  *  - library:  { list() -> tracks[], scanning() -> bool, folderName() -> string|null, has(id) -> bool, noteAnalysis?(id, analysis) }
  *  - analysis: { get(id) -> Promise<object|null>, put(id, analysis) -> Promise }
  *  - taste:    { load() -> Promise<object|null>, save(doc) -> Promise }
- *  - youtube:  { search(q, limit) -> Promise<results[]> }
+ *  - youtube:  { search(q, limit) -> Promise<results[]>, radio?(videoId, limit) -> Promise<results[]> }
  *  - planner:  () => the contract planner ({ plan(request) -> Promise<object|null> }) or null
  *  - system:   () => { tier }
  * -> { handle({ method, path, body }) -> Promise<json> }
@@ -120,6 +121,18 @@ export function createApiRouter({ library, analysis, taste, youtube, planner = (
     }
   }
 
+  async function ytRadio(query) {
+    const id = String(query.get('id') || '').trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new HttpError(400, 'id must be a YouTube video id');
+    const limit = intParam(query.get('limit') || 50, 50, 1, 50);
+    if (typeof youtube.radio !== 'function') throw new HttpError(501, 'YouTube radio is not available');
+    try {
+      return await youtube.radio(id, limit);
+    } catch (err) {
+      throw new HttpError(502, `YouTube radio failed: ${err?.message || err}`);
+    }
+  }
+
   /** Same body and answer as POST /api/plan on the desktop; a missing or failing AI answers { spec: null }. */
   async function plan(body) {
     const b = body && typeof body === 'object' ? body : {};
@@ -158,6 +171,7 @@ export function createApiRouter({ library, analysis, taste, youtube, planner = (
       if (method === 'PUT') return putTaste(body);
     }
     if (method === 'GET' && pathname === '/api/yt/search') return ytSearch(query);
+    if (method === 'GET' && pathname === '/api/yt/radio') return ytRadio(query);
     if (method === 'POST' && pathname === '/api/plan') return plan(body);
     if (method === 'GET' && pathname === '/api/system') return { system: system() };
     throw new HttpError(404, `No route for ${method} ${pathname}`);

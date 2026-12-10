@@ -12,6 +12,7 @@ import { sampleJourney, drawJourney, playedOnJourney } from './journeyCurve.js';
 import { harmonicScore, parseCamelot } from '../../src/engine/camelot.js';
 import { createSaveSetButton } from './saveSetDialog.js'; // save-set hook
 import { createRecordButton } from './recordButton.js'; // record hook
+import { createCastButton } from './castButton.js'; // cast hook
 import { createVisualizer } from './visualizer.js'; // visualizer hook
 
 import { L, formatNumber, getLanguage, lm, moodName, t, trackText } from '../i18n/index.js'; // i18n
@@ -170,9 +171,10 @@ export function aiBusy(state) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * createLiveView({ controller, moodColor(id) -> '#hex', journeyFor(state) -> { journey, targetAt, offsetMin? } | null, onChangeMood })
+ * createLiveView({ controller, moodColor(id) -> '#hex', journeyFor(state) -> { journey, targetAt, offsetMin? } | null, onChangeMood, api? })
+ * `api` (the page's server API) enables the Cast button.
  */
-export function createLiveView({ controller, moodColor, journeyFor, onChangeMood }) {
+export function createLiveView({ controller, moodColor, journeyFor, onChangeMood, api = null }) {
   // ---- top bar: mood, state, set actions
   const moodChip = h('span.chip.mood-chip');
   const pausedBadge = h('span.badge.badge-warning.live-paused', { hidden: true }, L('live.paused'));
@@ -314,6 +316,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
 
   actions.append(createSaveSetButton({ controller }).el); // save-set hook
   actions.append(createRecordButton({ controller }).el); // record hook
+  if (api) actions.append(createCastButton({ controller, api }).el); // cast hook
   actions.append(createVisualizer({ controller, host: wave }).toggle); // visualizer hook
 
   let lastState = null;

@@ -15,9 +15,15 @@ function makeEngine(opts) {
 }
 after(() => engines.forEach((e) => e.dispose()));
 
-/** The engine's final output gain: the node that feeds the speakers (the silent recorder sink has gain 0). */
-function outputNode(context) {
+/** The speakers stage: the gain that feeds the destination (the silent recorder sink has gain 0). */
+function speakersNode(context) {
   return context.nodes.find((n) => n.kind === 'gain' && n.gain.value !== 0 && n.outputs.some((o) => o.dest === context.destination));
+}
+
+/** The engine's final mix output: the gain that feeds the speakers stage (taps hang off it, before the speakers). */
+function outputNode(context) {
+  const speakers = speakersNode(context);
+  return context.nodes.find((n) => n.kind === 'gain' && n.outputs.some((o) => o.dest === speakers));
 }
 
 test('currentAudioEngine tracks the live engine and forgets it on dispose', async () => {
@@ -48,7 +54,7 @@ test('masterRecordStream taps the output after the limiter and clipper, and rele
   tap.release();
   tap.release();
   assert.ok(!out.outputs.some((o) => o.dest === dest));
-  assert.ok(out.outputs.some((o) => o.dest === context.destination), 'the speakers keep playing');
+  assert.ok(reachable(out, context.destination), 'the speakers keep playing');
 });
 
 test('masterRecordStream throws UNSUPPORTED without MediaStreamAudioDestinationNode', () => {
@@ -132,4 +138,19 @@ test('the master worklet processor streams stereo chunks until stop, then flushe
   assert.equal(p.process([[block(1)]]), false);
   p.port.onmessage({ data: { type: 'stop' } });
   assert.equal(p.posts.length, 3, 'a second stop is ignored');
+});
+
+test('setLocalMute silences only the speakers: taps keep the full mix (casting)', () => {
+  const { engine, context } = makeEngine();
+  const tap = engine.masterRecordStream();
+  const speakers = speakersNode(context);
+  const out = outputNode(context);
+  assert.equal(engine.localMuted(), false);
+  engine.setLocalMute(true);
+  assert.equal(engine.localMuted(), true);
+  assert.equal(speakers.gain.value, 0, 'speakers silent');
+  assert.ok(out.outputs.some((o) => o.dest !== speakers), 'the cast tap still hangs off the mix output');
+  engine.setLocalMute(false);
+  assert.equal(speakers.gain.value, 1);
+  tap.release();
 });

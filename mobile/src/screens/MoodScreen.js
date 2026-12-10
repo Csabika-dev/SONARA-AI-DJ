@@ -6,6 +6,7 @@ import { useRemote } from '../remote';
 import { GradientButton } from '../components/ui';
 import { GLASS_SHADOW, GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
 import { useChromeScroll } from '../components/Chrome';
+import { RadioCard } from '../components/RadioCard';
 import { colors, glass, gradient, ink, radius, space, type } from '../theme';
 import { useT } from '../i18n/react';
 
@@ -95,6 +96,8 @@ export function MoodScreen({ onDone }) {
           onPress={() => choose('custom', custom.trim())}
         />
       </GlassSurface>
+
+      <RadioCard onStarted={onDone} />
     </ScrollView>
   );
 }

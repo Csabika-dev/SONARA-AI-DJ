@@ -26,6 +26,20 @@ const MIN_LEAD_S = 1; // a planned transition must start at least this far ahead
 export const QUEUE_MAX = 50; // tracks waiting from enqueue() (e.g. picked by the Claude app over MCP)
 export const SETLOG_MAX = 1000; // tracks kept for getSetlist() ("Save this set")
 export const QUEUE_UNSUPPORTED = 'Queueing specific tracks isn\'t supported with this music source';
+export const RADIO_UNSUPPORTED = 'YouTube Music radio needs YouTube Music as the music source';
+const RADIO_RECENT = 10; // recently played tracks offered to discovery when the seed's radio runs out
+
+/**
+ * A radio seed ({ id: YouTube video id, title?, artist? }) cleaned up, or null when it is not one.
+ * Radio mode: discovery takes YouTube Music's own radio for this song instead of genre searches (catalog.radio).
+ */
+export function radioSeed(seed) {
+  if (!seed || typeof seed !== 'object') return null;
+  const id = typeof seed.id === 'string' ? seed.id.trim() : '';
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
+  const text = (v) => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
+  return { id, title: text(seed.title), artist: text(seed.artist) };
+}
 
 /**
  * Error codes that say the *playback setup* is broken (capture extension missing/unpaired, deck tab closed, the
@@ -55,7 +69,7 @@ export class DJSession {
   #planning = null;
   #starting = null;
   #moodReq = 0;        // bumps on every setMood(): only the latest request may apply its journey
-  #discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, hold: false };
+  #discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, radio: null, hold: false };
   #pool = new Map();
   #unplayable = new Set();
   #playedIds = new Set();
@@ -101,6 +115,7 @@ export class DJSession {
     this.text = undefined;
     this.intensity = 0.5;
     this.journey = null;
+    this.radio = null;   // { id, title, artist } while YouTube Music radio mode is on (see setRadio)
     this.status = 'Ready';
     this.sessionStartedAt = null;
     this.tracksPlayed = 0;
@@ -164,9 +179,13 @@ export class DJSession {
     }
   }
 
-  async #boot(gen, { moodId, text, intensity, durationMin, spec }) {
+  async #boot(gen, { moodId, text, intensity, durationMin, spec, radio }) {
     this.#resetRuntime();
     this.#remixCall('reset');
+    const seed = radio ? radioSeed(radio) : null;
+    if (radio && !seed) throw new Error('A radio needs a YouTube video id');
+    if (seed && this.catalog.radio !== true) throw new Error(RADIO_UNSUPPORTED);
+    this.radio = seed;
     this.running = true;
     this.#setMood(moodId, text);
     if (intensity !== undefined) this.intensity = clamp01(Number(intensity) || 0);
@@ -183,12 +202,18 @@ export class DJSession {
     }
     // A journey handed in as a spec (e.g. designed in the Claude app) wins over a restored one.
     if (spec) restored = { ...restored, journey: null, elapsedMin: 0 };
-    const journey = restored.journey || (await this.#planJourney(spec));
+    // Radio mode needs no AI plan: the mood's built-in shape only sets the energy the tracks are ordered by.
+    const journey = restored.journey || (await this.#planJourney(spec, { usePlanner: !seed }));
     if (gen !== this.#gen) return false;
     this.journey = journey;
     this.#journeyStartActive = 0;
     this.#journeyOffsetMin = restored.elapsedMin || 0;
     if (restored.journey) this.#log('info', `Continuing the saved "${journey.label}" journey at ${Math.round(this.#journeyOffsetMin)} min`);
+    if (seed) {
+      this.#log('info', `YouTube Music radio from "${seed.title || seed.id}"`);
+      await this.#queueSeed(gen); // the seed song plays first
+      if (gen !== this.#gen) return false;
+    }
 
     this.#setStatus('Finding music');
     await this.#ensurePool(gen, { force: true });
@@ -226,6 +251,7 @@ export class DJSession {
     this.#current = null;
     this.#next = null;
     this.#queue = [];
+    this.radio = null;
     this.#setStatus('Stopped');
   }
 
@@ -424,6 +450,8 @@ export class DJSession {
   async setMood({ moodId, text, spec } = {}) {
     const req = ++this.#moodReq;
     this.#setMood(moodId, text);
+    // Picking a mood leaves radio mode: the radio's candidates must not outlive it.
+    if (this.radio) this.#endRadio();
     if (!this.running) return;
     const gen = this.#gen;
     // Only the latest mood request may apply its journey (an older, slower planner reply must not win).
@@ -447,6 +475,69 @@ export class DJSession {
     await this.#planNext(gen);
     if (stale()) return;
     this.#emit();
+  }
+
+  /**
+   * YouTube Music radio mode: discovery takes YouTube Music's own radio for `seed` ({ id: video id, title?, artist? })
+   * instead of genre searches, and the seed plays next. The journey (energy shape) stays; no planner is asked.
+   * `null` ends radio mode and discovery goes back to the mood's searches. Resolves once the next track is prepared.
+   */
+  async setRadio(seed) {
+    const next = seed == null ? null : radioSeed(seed);
+    if (seed != null && !next) throw new Error('A radio needs a YouTube video id');
+    if (next && this.catalog.radio !== true) throw new Error(RADIO_UNSUPPORTED);
+    const req = ++this.#moodReq; // a radio change supersedes an unfinished mood change, and the other way round
+    if (this.radio) this.#endRadio();
+    this.radio = next;
+    this.#log('info', next ? `YouTube Music radio from "${next.title || next.id}"` : 'YouTube Music radio stopped');
+    this.#emit();
+    if (!this.running) return;
+    const gen = this.#gen;
+    const stale = () => gen !== this.#gen || req !== this.#moodReq;
+    this.#setStatus(next ? 'Tuning in the radio' : 'Back to the mood');
+    this.#discovery.hold = true;
+    this.#discovery.retryAt = 0;
+    this.#invalidateNext();
+    if (next) await this.#queueSeed(gen);
+    if (stale()) return;
+    await this.#ensurePool(gen, { force: true });
+    if (stale()) return;
+    // A discovery for the old radio (or the mood's searches) may have been in flight: ask again for this one.
+    if (this.#discovery.radio !== this.radio?.id) await this.#ensurePool(gen, { force: true });
+    if (stale()) return;
+    this.#discovery.hold = false;
+    await this.#planNext(gen);
+    if (stale()) return;
+    this.#emit();
+  }
+
+  /** Leaves radio mode: unplayed candidates it found and its queued seed go (played ones stay for replays). */
+  #endRadio() {
+    const seedId = this.radio?.id;
+    this.radio = null;
+    for (const id of [...this.#pool.keys()]) if (!this.#playedIds.has(id)) this.#pool.delete(id);
+    if (seedId) this.#dropQueued(seedId);
+  }
+
+  /** Puts the radio seed at the head of the queue (the listener picked it, so it plays next). */
+  async #queueSeed(gen) {
+    const seed = this.radio;
+    if (!seed || typeof this.catalog.lookup !== 'function' || this.#current?.track.id === seed.id) return;
+    try {
+      const [track] = await this.catalog.lookup([{ id: seed.id, title: seed.title, artist: seed.artist }]);
+      if (gen !== this.#gen || this.radio?.id !== seed.id || !track || this.#tasteBlocks(track.id, { dry: true })) return;
+      this.#queue = [track, ...this.#queue.filter((t) => t.id !== track.id)].slice(0, QUEUE_MAX);
+    } catch (e) {
+      this.#log('warn', `Could not queue the radio's seed song: ${errText(e)}`);
+    }
+  }
+
+  /** The `radio` option for catalog.discover: the seed and recently played video ids, most recent first. */
+  #radioQuery() {
+    if (!this.radio) return undefined;
+    const recent = [this.#current?.track, ...this.#history.slice().reverse()]
+      .filter(Boolean).map((t) => String(t.videoId ?? t.id)).filter((id) => id !== this.radio.id);
+    return { seed: { ...this.radio }, recent: recent.slice(0, RADIO_RECENT) };
   }
 
   /**
@@ -573,6 +664,8 @@ export class DJSession {
         tracksPlayed: this.tracksPlayed,
       },
       status: this.status,
+      // YouTube Music radio mode: the seed song ({ id, title, artist }) or null.
+      radio: this.radio ? { ...this.radio } : null,
       journey: this.journey ? {
         label: this.journey.label, durationMin: this.journey.durationMin, elapsedMin: this.#journeyElapsedMin(),
         targetEnergy: target.energy, segments: this.journey.segments,
@@ -708,13 +801,13 @@ export class DJSession {
     this.moodId = getMood(moodId) ? moodId : t ? 'custom' : this.moodId || 'club';
   }
 
-  async #planJourney(given = null) {
+  async #planJourney(given = null, { usePlanner = true } = {}) {
     // Capture the mood now: another setMood() may change it while the planner is thinking.
     const { moodId, text, durationMin } = { moodId: this.moodId, text: this.text, durationMin: this.durationMin };
     const opts = { moodId, text, durationMin };
     if (given && Array.isArray(given.segments) && given.segments.length) return journeyFromSpec(given, opts);
     let spec = null;
-    if (this.planner?.planJourney) {
+    if (usePlanner && this.planner?.planJourney) {
       try {
         spec = await this.planner.planJourney({ moodId, text });
       } catch (e) {
@@ -776,13 +869,14 @@ export class DJSession {
     if (!this.journey || this.clock.now() < d.retryAt) return Promise.resolve();
     const target = this.#target();
     const journey = this.journey;
-    const sameSegment = target.segmentIndex === d.segment && journey === d.journey;
+    const radio = this.#radioQuery();
+    const sameSegment = target.segmentIndex === d.segment && journey === d.journey && (radio?.seed.id ?? null) === d.radio;
     if (!force && this.#unplayedCount() >= POOL_LOW_WATER && sameSegment) return Promise.resolve();
 
     d.inFlight = (async () => {
       try {
         const exclude = new Set([...this.#playedIds, ...this.#unplayable, ...this.#tasteExclude()]);
-        const tracks = await this.catalog.discover(target, { journey, exclude, limit: DISCOVER_LIMIT });
+        const tracks = await this.catalog.discover(target, { journey, exclude, limit: DISCOVER_LIMIT, ...(radio ? { radio } : {}) });
         if (gen !== this.#gen) return;
         let added = this.#addToPool(tracks);
         const pooled = this.#candidates();
@@ -791,7 +885,7 @@ export class DJSession {
           // recently (and banned ones): tracks heard before a reload (restored played ids) never entered this run's
           // pool, and replaying only the pool would ping-pong between its few tracks while those never come back.
           const replays = new Set([...pooled.exclude, ...this.#unplayable, ...this.#tasteExclude({ dry: true })]);
-          const again = await this.catalog.discover(target, { journey, exclude: replays, limit: DISCOVER_LIMIT });
+          const again = await this.catalog.discover(target, { journey, exclude: replays, limit: DISCOVER_LIMIT, ...(radio ? { radio } : {}) });
           if (gen !== this.#gen) return;
           added = this.#addToPool(again);
         }
@@ -800,6 +894,7 @@ export class DJSession {
         d.retryAt = added ? 0 : this.clock.now() + EMPTY_DISCOVERY_WAIT_MS;
         d.segment = target.segmentIndex;
         d.journey = journey;
+        d.radio = radio?.seed.id ?? null;
         this.#trimPool();
         if (added) this.#log('info', `Found ${added} new candidates`);
       } catch (e) {
@@ -1321,7 +1416,7 @@ export class DJSession {
     this.#setLog = [];
     this.#endedActiveMs = null;
     this.#setLogBaseMs = null;
-    this.#discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, hold: false };
+    this.#discovery = { inFlight: null, failures: 0, retryAt: 0, segment: null, journey: null, radio: null, hold: false };
     this.paused = false;
     this.#pausedTotal = 0;
     this.#pauseStartedAt = 0;

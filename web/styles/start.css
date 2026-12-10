@@ -143,3 +143,22 @@
   .mood-tile { min-height: 5rem; }
   .mood-desc { -webkit-line-clamp: 1; }
 }
+
+/* "Radio from a song" (web/ui/radioPanel.js): YouTube Music radio for a seed song */
+.radio-panel { margin-top: var(--space-6); max-width: 720px; }
+.radio-title { font-size: var(--fs-lg); margin: 0; }
+.radio-search { display: flex; gap: var(--space-2); align-items: center; margin-top: var(--space-3); }
+.radio-search .radio-input { flex: 1; min-width: 0; }
+.radio-onair { display: flex; gap: var(--space-3); align-items: center; margin-top: var(--space-3); }
+.radio-onair-text { color: var(--accent); font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radio-results { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+.radio-result {
+  display: grid; grid-template-columns: 1fr auto; column-gap: var(--space-3); width: 100%; text-align: left;
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--line-2);
+  background: rgb(var(--white-rgb) / .05); color: var(--text-1); cursor: pointer; font: inherit;
+}
+.radio-result:hover { background: rgb(var(--white-rgb) / .09); }
+.radio-result:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: 2px; }
+.radio-result-title { grid-column: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radio-result-artist { grid-column: 1; color: var(--text-3); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radio-result-action { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--accent); font-size: var(--fs-sm); font-weight: 700; }

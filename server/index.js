@@ -254,6 +254,7 @@ export async function createServer({
     aiAutostarted,
     async close() {
       updater.stop();
+      handleApi.cast?.stop(); // open cast listeners end (a live stream never ends on its own)
       try { handleApi.openvino?.stop(); } catch { /* already stopped */ } // cancels its setup, stops the planner worker
       await remix.close().catch(() => {});
       hub.closeAll();

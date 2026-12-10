@@ -53,7 +53,7 @@ describe('tool table', () => {
   test('exactly the contract tools, each with a title, a description and a zod shape', () => {
     const list = createTools(fakeLink());
     assert.deepEqual(list.map((t) => t.name), TOOL_NAMES);
-    assert.equal(TOOL_NAMES.length, 18);
+    assert.equal(TOOL_NAMES.length, 20);
     for (const t of list) {
       assert.ok(t.title && t.description.length > 20, t.name);
       assert.equal(typeof t.inputSchema, 'object');

@@ -492,6 +492,7 @@ export function createCaptureCatalog({
   return {
     id: 'youtube-capture',
     capabilities: { tempo: true, eq: true, fx: true },
+    radio: search.radio === true, // YouTube Music radio mode: discovery passes the option through
     discover,
     prepare,
     /** Tracks for specific video ids (DJSession.enqueue), with discovery's genre estimates. */

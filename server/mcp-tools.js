@@ -10,7 +10,7 @@ export const FX_NAMES = ['reverb', 'delay', 'width', 'compressor', 'loudness', '
 export const TOOL_NAMES = [
   'get_status', 'list_moods', 'search_library', 'search_youtube', 'start_set', 'set_source', 'stop_set', 'pause', 'resume',
   'skip_track', 'set_vibe', 'plan_journey', 'queue_tracks', 'set_intensity', 'set_volume', 'set_sound',
-  'set_auto_remix', 'play_remix',
+  'set_auto_remix', 'play_remix', 'start_radio', 'stop_radio',
 ];
 export const SOURCE_IDS = ['local', 'youtube', 'youtube-capture'];
 export const REMIX_AUTO_LEVELS = ['off', 'suggest', 'auto'];
@@ -87,6 +87,7 @@ export function toStatus({ server, host, state }) {
     queue: (Array.isArray(s.queue) ? s.queue : []).filter(isObj).map((t) => ({ title: str(t.title), artist: str(t.artist) })),
     transition: isObj(s.transition) ? { inSeconds: num(s.transition.inSeconds), style: str(s.transition.style), label: str(s.transition.label) } : null,
     journey: isObj(s.journey) ? s.journey : null,
+    radio: isObj(s.radio) && typeof s.radio.id === 'string' ? { id: s.radio.id, title: str(s.radio.title), artist: str(s.radio.artist) } : null,
     sound: {
       volume: num(s.volume), profile: s.profile ?? null,
       eq: isObj(s.eq) ? s.eq : null, bassBoost: isObj(s.bassBoost) ? s.bassBoost : null, fx: isObj(s.fx) ? s.fx : null,
@@ -383,6 +384,40 @@ export function createTools(link) {
       async handler({ id }) {
         const ack = await run('remix.enqueue', { id });
         return ack.result || { ok: true };
+      },
+    },
+    {
+      name: 'start_radio',
+      title: 'YouTube Music radio',
+      description: "Play YouTube Music's own radio for a seed song: SONARA takes the tracks YouTube Music recommends after that song (and, when those run out, after recently played ones) and still orders, beat-matches and mixes them. No AI planning. Give id (a video id from search_youtube, with title and artist) or query (SONARA searches YouTube Music and uses the first song; an artist name works). Starts the set if nothing is playing; otherwise the seed plays next. Needs the YouTube source (set_source youtube or youtube-capture). get_status radio shows the seed.",
+      inputSchema: {
+        id: z.string().regex(/^[A-Za-z0-9_-]{11}$/).optional().describe('YouTube video id of the seed song'),
+        title: z.string().max(200).optional(),
+        artist: z.string().max(200).optional(),
+        query: z.string().min(1).max(200).optional().describe('Search text for the seed: artist + track, or an artist'),
+      },
+      async handler({ id, title, artist, query } = {}) {
+        let seed = id ? { id, ...(title ? { title } : {}), ...(artist ? { artist } : {}) } : null;
+        if (!seed) {
+          if (!query) throw new ToolError('Give the seed song: id (from search_youtube) or query.');
+          const body = await get(`/api/yt/search?q=${encodeURIComponent(query)}&limit=5`);
+          const list = Array.isArray(body) ? body : Array.isArray(body?.results) ? body.results : [];
+          const first = list.find((r) => isObj(r) && typeof r.id === 'string');
+          if (!first) throw new ToolError(`YouTube Music found no song for "${query}".`);
+          seed = { id: first.id, title: str(first.title), artist: str(first.artist) };
+        }
+        const ack = await run('radio.start', seed);
+        return withNotice({ ok: true, radio: { id: seed.id, title: seed.title || '', artist: seed.artist || '' }, started: ack.result?.started === true }, ack);
+      },
+    },
+    {
+      name: 'stop_radio',
+      title: 'Stop the radio',
+      description: "Leave YouTube Music radio mode: the music keeps playing and SONARA goes back to finding tracks for the mood.",
+      inputSchema: {},
+      async handler() {
+        const ack = await run('radio.stop', {});
+        return { ok: true, stopped: ack.result?.stopped === true };
       },
     },
   ];

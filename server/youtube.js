@@ -2,8 +2,10 @@
 //  • YouTube Data API v3 (official) when YOUTUBE_API_KEY is set: search.list + videos.list.
 //  • Otherwise YouTube Music's own web search endpoint (unofficial, may change without notice).
 // Both return [{ id, title, artist, album, duration, artwork, popularity }].
+// radio(videoId) always uses YouTube Music's own radio ("up next") endpoint: the Data API has no radio.
 
 const YTM_SEARCH_URL = 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false';
+const YTM_NEXT_URL = 'https://music.youtube.com/youtubei/v1/next?prettyPrint=false';
 const YTM_CONTEXT = { client: { clientName: 'WEB_REMIX', clientVersion: '1.20241127.01.00', hl: 'en', gl: 'US' } };
 const YTM_SONGS_FILTER = 'EgWKAQIIAWoMEA4QChADEAQQCRAF';
 const DATA_API = 'https://www.googleapis.com/youtube/v3';
@@ -131,6 +133,78 @@ export function parseMusicSearch(json) {
   return results;
 }
 
+// ---------------------------------------------------------------- YouTube Music radio ("up next" for a seed song)
+// The same request YouTube Music's own "Start radio" makes: POST youtubei/v1/next with the seed's video id and the
+// radio playlist RDAMVM<id>. The answer is a playlistPanelRenderer whose rows are playlistPanelVideoRenderer
+// (ytmusicapi's get_watch_playlist reads the same rows). The seed itself is the first row.
+
+export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const RADIO_PLAYLIST_PREFIX = 'RDAMVM';
+const COUNT_GROUP = /\b(plays|views|likes)\b/i;
+const YEAR_GROUP = /^(19|20)\d{2}$/;
+
+/** The radio request body for a seed video id. */
+export function radioRequestBody(videoId) {
+  return {
+    context: YTM_CONTEXT, videoId, playlistId: `${RADIO_PLAYLIST_PREFIX}${videoId}`,
+    enablePersistentPlaylistPanel: true, isAudioOnly: true, tunerSettingValue: 'AUTOMIX_SETTING_NORMAL',
+  };
+}
+
+function runsText(holder) {
+  if (Array.isArray(holder?.runs)) return holder.runs.map((r) => r?.text ?? '');
+  return typeof holder?.simpleText === 'string' ? [holder.simpleText] : [];
+}
+
+/** One playlistPanelVideoRenderer (a radio row) -> a result like the search's, or null. */
+export function parsePanelVideo(p) {
+  if (!p || typeof p !== 'object' || p.unplayableText) return null;
+  const id = p.videoId ?? p.navigationEndpoint?.watchEndpoint?.videoId ?? null;
+  const title = runsText(p.title).join('').trim();
+  if (typeof id !== 'string' || !VIDEO_ID_RE.test(id) || !title) return null;
+  // Byline: "Artist • Album • 2019" for songs, "Artist • 1.8B views • 19M likes" for videos.
+  const groups = subtitleGroups(runsText(p.longBylineText ?? p.shortBylineText));
+  const playsText = groups.find((g) => /\b(plays|views)\b/i.test(g));
+  const named = groups.filter((g) => !COUNT_GROUP.test(g) && !YEAR_GROUP.test(g));
+  return {
+    id,
+    title,
+    artist: named[0] || '',
+    album: named[1] || '',
+    duration: parseClock(runsText(p.lengthText).join('')),
+    artwork: pickArtwork(p.thumbnail?.thumbnails),
+    popularity: playsText ? popularityFromCount(parseCount(playsText)) : null,
+  };
+}
+
+/** Every playlistPanelVideoRenderer in order; a wrapper row counts once (its primary renderer, not the video twin). */
+function findPanelVideos(node, out = []) {
+  if (Array.isArray(node)) {
+    for (const v of node) findPanelVideos(v, out);
+  } else if (node && typeof node === 'object') {
+    if (node.playlistPanelVideoRenderer) {
+      out.push(node.playlistPanelVideoRenderer);
+      return out;
+    }
+    if (node.playlistPanelVideoWrapperRenderer) return findPanelVideos(node.playlistPanelVideoWrapperRenderer.primaryRenderer, out);
+    for (const v of Object.values(node)) findPanelVideos(v, out);
+  }
+  return out;
+}
+
+/** Parses a YouTube Music radio (next) response; drops duplicates and anything outside 90 s-12 min. */
+export function parseMusicRadio(json) {
+  const seen = new Set();
+  const results = [];
+  for (const row of findPanelVideos(json)) {
+    const r = parsePanelVideo(row);
+    if (!r || seen.has(r.id) || !inRange(r.duration)) continue;
+    seen.add(r.id);
+    results.push(r);
+  }
+  return results;
+}
+
 // ---------------------------------------------------------------- Data API v3
 
 const TITLE_NOISE = /\s*[([](official\s*(music\s*)?(video|audio|visualizer|lyric video)|lyrics?|audio|hd|hq|4k|visualizer|music video)[)\]]/gi;
@@ -175,8 +249,8 @@ async function fetchJson(fetchImpl, url, init = {}) {
 }
 
 /**
- * createYouTubeSearch({ fetchImpl, apiKey }) → { search(query, limit), mode }
- * Results are cached in memory for an hour per (mode, query, limit).
+ * createYouTubeSearch({ fetchImpl, apiKey }) → { search(query, limit), radio(videoId, limit), mode }
+ * Results are cached in memory for an hour per (mode, query, limit) and per radio seed.
  */
 export function createYouTubeSearch({ fetchImpl = globalThis.fetch, apiKey = null, now = Date.now } = {}) {
   const cache = new Map();
@@ -206,16 +280,41 @@ export function createYouTubeSearch({ fetchImpl = globalThis.fetch, apiKey = nul
     return ids.map((id) => byId.get(id)).filter((r) => r && inRange(r.duration)).slice(0, limit);
   }
 
+  async function radioMusic(videoId) {
+    const json = await fetchJson(fetchImpl, YTM_NEXT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://music.youtube.com' },
+      body: JSON.stringify(radioRequestBody(videoId)),
+    });
+    return parseMusicRadio(json);
+  }
+
+  function remember(key, results) {
+    cache.set(key, { at: now(), results });
+    if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+  }
+
   return {
     mode: apiKey ? 'data-api' : 'music-web',
+    /** The radio for a seed video id: [{ id, title, artist, album, duration, artwork, popularity }], seed first. */
+    async radio(videoId, limit = 50) {
+      const id = String(videoId ?? '').trim();
+      if (!VIDEO_ID_RE.test(id)) throw new Error('id must be a YouTube video id');
+      const n = Number.isInteger(limit) ? Math.min(50, Math.max(1, limit)) : 50;
+      const key = `radio:${id}`;
+      const hit = cache.get(key);
+      if (hit && now() - hit.at < CACHE_TTL_MS) return hit.results.slice(0, n);
+      const results = await radioMusic(id);
+      remember(key, results);
+      return results.slice(0, n);
+    },
     async search(query, limit = 20) {
       const q = String(query).trim();
       const key = `${apiKey ? 'api' : 'web'}:${q.toLowerCase()}:${limit}`;
       const hit = cache.get(key);
       if (hit && now() - hit.at < CACHE_TTL_MS) return hit.results;
       const results = apiKey ? await searchDataApi(q, limit) : await searchMusic(q, limit);
-      cache.set(key, { at: now(), results });
-      if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+      remember(key, results);
       return results;
     },
   };

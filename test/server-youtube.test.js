@@ -203,3 +203,31 @@ describe('YouTube search service', () => {
     }
   });
 });
+
+describe('YouTube Music radio (desktop server)', () => {
+  test('/api/yt/radio answers the seed radio from youtubei/v1/next, needs a token, validates the id, maps failures to 502', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'sonara-yt-radio-'));
+    let fail = false;
+    const body = await fixture('yt-radio.json');
+    const fetchImpl = fakeFetch(() => (fail ? { status: 500, body: {} } : { body }));
+    const app = await createServer({ port: 0, host: '127.0.0.1', dataDir: path.join(dir, 'data'), musicDir: dir, fetchImpl, youtubeApiKey: 'with-a-key-too', log: () => {} });
+    try {
+      await app.ready;
+      const auth = { Authorization: `Bearer ${app.auth.hostToken}` };
+      assert.equal((await fetch(`${app.url}/api/yt/radio?id=dQw4w9WgXcQ`)).status, 401);
+      const ok = await fetch(`${app.url}/api/yt/radio?id=dQw4w9WgXcQ&limit=4`, { headers: auth });
+      assert.equal(ok.status, 200);
+      const list = await ok.json();
+      assert.deepEqual(list.map((r) => r.id), ['dQw4w9WgXcQ', 'yPYZpwSpKmA', 'dCfYh10G1BA', 'znDgBy2mHbc']);
+      const call = fetchImpl.calls.at(-1);
+      assert.match(call.url, /youtubei\/v1\/next/, 'radio uses YouTube Music even with a Data API key');
+      assert.equal(JSON.parse(call.init.body).playlistId, 'RDAMVMdQw4w9WgXcQ');
+      assert.equal((await fetch(`${app.url}/api/yt/radio?id=bad`, { headers: auth })).status, 400);
+      fail = true;
+      assert.equal((await fetch(`${app.url}/api/yt/radio?id=yPYZpwSpKmA`, { headers: auth })).status, 502);
+    } finally {
+      await app.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
