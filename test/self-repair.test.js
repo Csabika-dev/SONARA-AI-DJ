@@ -89,6 +89,14 @@ test('isNotTheSong skips karaoke, covers and background-music uploads', () => {
   assert.equal(isNotTheSong({ title: '【90s r&b playlist】r and b r&b music smooth rnb soul chill playlist', artist: 'Tokyo R&B Vibes Chill Soul Playlist 90s' }), true);
   assert.equal(isNotTheSong({ title: 'Kill Bill (vocal)', artist: 'Party Tyme' }), true);
   assert.equal(isNotTheSong({ title: 'Kill Bill', artist: 'SZA' }), false);
+  // Practice uploads: the backing-track channel, the phrase anywhere in the title, versions without an instrument.
+  assert.equal(isNotTheSong({ title: 'Am - Heavy Metal Classic', artist: 'Guitar Backing Tracks' }), true);
+  assert.equal(isNotTheSong({ title: 'Heavy Metal Backing Track in E minor', artist: 'Someone' }), true);
+  assert.equal(isNotTheSong({ title: 'Enter Sandman (Drumless)', artist: 'Drum Channel' }), true);
+  assert.equal(isNotTheSong({ title: 'Paranoid - No Vocals', artist: 'Someone' }), true);
+  assert.equal(isNotTheSong({ title: 'Back in Black', artist: 'AC/DC' }), false);
+  assert.equal(isNotTheSong({ title: 'Master of Puppets (Remastered)', artist: 'Metallica' }), false);
+  assert.equal(isNotTheSong({ title: 'The Trooper', artist: 'Iron Maiden' }), false);
   assert.equal(isNotTheSong({ title: 'All I Want for Christmas Is You (Official Video)', artist: 'Mariah Carey' }), false);
   assert.equal(isNotTheSong({ title: 'Right Now (Na Na Na)', artist: 'Akon' }), false);
   for (const [title, artist] of [['Chain Reaction', 'Diana Ross'], ['Nonstop', 'Drake'], ['24 Hours', 'x'], ['Tribute', 'Tenacious D'],

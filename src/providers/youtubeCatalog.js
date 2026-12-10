@@ -137,16 +137,20 @@ function knownGenres() {
 // "relax"/"study" background channels. Discovery skips them; a track asked for by id (queue_tracks) still plays.
 // The marker words count only inside brackets or after a separator ("(Karaoke Version)", "- 1 Hour Loop",
 // "| Relax R&B"), so real songs named "Nonstop", "24 Hours", "Tribute" or "Chain Reaction" stay.
-const MARKER = String.raw`(?:karaoke|sing[- ]?along|cover|covered by|tribute|in the style of|backing track|instrumental version|piano version|8d audio|slowed|sped[- ]?up|nightcore|reverb(?:ed)?|\d+\s*(?:hours?|hrs?)|hour loop|loop(?:ed)?|non[- ]?stop mix|full album|compilation|megamix|playlists?|reaction|tutorial|lesson|ringtone|relax(?:ing)?|study|sleep|lofi)`;
+const MARKER = String.raw`(?:karaoke|sing[- ]?along|cover|covered by|tribute|in the style of|backing track|backing|jam track|play[- ]?along|minus one|drumless|bassless|guitarless|vocalless|no (?:vocals?|drums|bass|guitar)|instrumental version|piano version|8d audio|slowed|sped[- ]?up|nightcore|reverb(?:ed)?|\d+\s*(?:hours?|hrs?)|hour loop|loop(?:ed)?|non[- ]?stop mix|full album|compilation|megamix|playlists?|reaction|tutorial|lesson|ringtone|relax(?:ing)?|study|sleep|lofi)`;
 const IN_BRACKETS = new RegExp(String.raw`[([【][^)\]】]*\b${MARKER}\b[^)\]】]*[)\]】]`, 'i');
 const AFTER_SEPARATOR = new RegExp(String.raw`\s[|–—-]\s[^|–—-]*\b${MARKER}\b`, 'i');
-// Uploader names of karaoke and background-music channels (whole names, not single words like "Sleep Token").
-const NOT_THE_SONG_CHANNEL = /\b(karaoke|sing king|party tyme|karafun|lofi girl|playlists?|relaxing music|study music|sleep music|music for (?:sleep|study|relax\w*))\b/i;
+// Uploader names of karaoke, backing-track and background-music channels (whole names, not single words like
+// "Sleep Token").
+const NOT_THE_SONG_CHANNEL = /\b(karaoke|sing king|party tyme|karafun|backing tracks?|jam tracks?|play[- ]?alongs?|drumless|minus one|lofi girl|playlists?|relaxing music|study music|sleep music|music for (?:sleep|study|relax\w*))\b/i;
+// Phrases that mark a practice or karaoke upload anywhere in the title, brackets or not ("Am Backing Track Heavy Metal"). Not
+// "karaoke": Drake has a song called that.
+const NOT_THE_SONG_TITLE = /\b(backing track|jam track|drumless|bassless|guitarless|minus one)\b/i;
 
 /** true for a search result that is a karaoke track, a cover, a loop or a background-music upload. Pure. */
 export function isNotTheSong(r) {
   const title = String(r?.title || '');
-  if (IN_BRACKETS.test(title) || AFTER_SEPARATOR.test(title)) return true;
+  if (IN_BRACKETS.test(title) || AFTER_SEPARATOR.test(title) || NOT_THE_SONG_TITLE.test(title)) return true;
   return NOT_THE_SONG_CHANNEL.test(String(r?.artist || ''));
 }
 
