@@ -164,6 +164,8 @@ export default Object.freeze({
   'cast.err.play': 'The device couldn’t play the mix.',
   'cast.err.stream': 'The cast stream stopped.',
   'cast.err.failed': 'Couldn’t cast.',
+  'cast.err.noneFound': 'No Chromecast or Google speaker found. Check that it’s on and on the same Wi-Fi as the phone.',
+  'cast.err.timeout': 'The device didn’t answer in time. Try again, or restart the Chromecast.',
 
   // Moods (ids are the host's mood ids and are never translated)
   'mood.club.label': 'Club',

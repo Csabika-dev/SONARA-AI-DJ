@@ -8,18 +8,40 @@
 
 const IDLE = Object.freeze({ phase: 'idle', devices: [], device: '', error: null });
 
+// Nothing found after this long: say so instead of searching forever (other Wi-Fi, speaker off, multicast blocked).
+export const SEARCH_MS = 15_000;
+// Connecting (stream, encoder, Cast session, the device loading the stream) gives up after this long.
+export const CONNECT_MS = 30_000;
+
 function codeOf(err) {
   return (err && (err.code || err.reason)) || 'failed';
 }
 
+/** Rejects with code ERR_CAST_TIMEOUT when promise has not settled within ms. */
+function withTimeout(promise, ms, timers) {
+  let id = null;
+  const timeout = new Promise((_, reject) => {
+    id = timers.setTimeout(() => reject(Object.assign(new Error('The device did not answer'), { code: 'ERR_CAST_TIMEOUT' })), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => timers.clearTimeout(id));
+}
+
+const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) };
+
 /**
- * createPhoneCast({ native, link, getSubtitle? }) → { getState, subscribe, search, endSearch, castTo, stop,
+ * createPhoneCast({ native, link, getSubtitle?, timers? }) → { getState, subscribe, search, endSearch, castTo, stop,
  *   onChunk(base64), onPageEnded(reason), onNativeState(event), onDevices(event), setRunning(bool) }
  */
-export function createPhoneCast({ native, link, getSubtitle = () => '' }) {
+export function createPhoneCast({ native, link, getSubtitle = () => '', timers = realTimers }) {
   let state = { available: !!native?.isAvailable?.(), ...IDLE };
   const subs = new Set();
   let attempt = 0;
+  let searchTimer = null;
+
+  function clearSearchTimer() {
+    if (searchTimer !== null) timers.clearTimeout(searchTimer);
+    searchTimer = null;
+  }
 
   function set(patch) {
     state = { ...state, ...patch };
@@ -33,16 +55,28 @@ export function createPhoneCast({ native, link, getSubtitle = () => '' }) {
 
   async function search() {
     if (!state.available || state.phase === 'connecting' || state.phase === 'casting') return;
-    set({ phase: 'searching', error: null });
+    set({ phase: 'searching', devices: [], error: null });
+    clearSearchTimer();
+    searchTimer = timers.setTimeout(() => {
+      searchTimer = null;
+      if (state.phase !== 'searching' || state.devices.length) return;
+      Promise.resolve().then(() => native.stopDiscovery()).catch(() => {});
+      set({ ...IDLE, error: 'none-found' });
+    }, SEARCH_MS);
     try {
       const devices = await native.startDiscovery();
-      if (state.phase === 'searching') set({ devices });
+      if (state.phase === 'searching' && Array.isArray(devices) && devices.length) {
+        clearSearchTimer();
+        set({ devices });
+      }
     } catch (err) {
+      clearSearchTimer();
       set({ ...IDLE, error: codeOf(err) });
     }
   }
 
   function endSearch() {
+    clearSearchTimer();
     native.stopDiscovery();
     if (state.phase === 'searching') set({ phase: 'idle', devices: [] });
   }
@@ -50,12 +84,17 @@ export function createPhoneCast({ native, link, getSubtitle = () => '' }) {
   async function castTo(device) {
     if (!device?.id || state.phase === 'connecting' || state.phase === 'casting') return false;
     const mine = ++attempt;
+    clearSearchTimer();
     set({ phase: 'connecting', device: device.name || '', error: null });
     try {
-      const { url } = await native.openStream();
-      const page = await link.request('cast.start');
-      if (!page?.ok) throw Object.assign(new Error('the engine cannot cast'), { code: page?.reason || 'failed' });
-      const done = await native.castTo(device.id, { url, title: 'SONARA', subtitle: getSubtitle() || '' });
+      const done = await withTimeout((async () => {
+        const { url } = await native.openStream();
+        if (mine !== attempt) return null;
+        const page = await link.request('cast.start');
+        if (!page?.ok) throw Object.assign(new Error('the engine cannot cast'), { code: page?.reason || 'failed' });
+        if (mine !== attempt) return null;
+        return native.castTo(device.id, { url, title: 'SONARA', subtitle: getSubtitle() || '' });
+      })(), CONNECT_MS, timers);
       if (mine !== attempt) return false; // stopped meanwhile
       await link.request('cast.mute', { on: true });
       native.stopDiscovery();
@@ -71,6 +110,7 @@ export function createPhoneCast({ native, link, getSubtitle = () => '' }) {
 
   async function stop(reason = null) {
     attempt += 1;
+    clearSearchTimer();
     const was = state.phase;
     set({ ...IDLE, error: reason });
     if (was === 'searching') native.stopDiscovery();
@@ -100,6 +140,7 @@ export function createPhoneCast({ native, link, getSubtitle = () => '' }) {
     },
     onDevices(e) {
       if (state.phase === 'searching') set({ devices: Array.isArray(e?.devices) ? e.devices : [] });
+      if (state.devices.length) clearSearchTimer();
     },
     setRunning(running) {
       if (!running && (state.phase === 'casting' || state.phase === 'connecting')) stop('set-ended');
@@ -117,6 +158,8 @@ const ERROR_KEYS = {
   ERR_CAST_NO_DEVICE: 'cast.err.gone',
   ERR_CAST_CONNECT: 'cast.err.connect',
   ERR_CAST_LOAD: 'cast.err.play',
+  ERR_CAST_TIMEOUT: 'cast.err.timeout',
+  'none-found': 'cast.err.noneFound',
   ended: 'cast.ended',
   'set-ended': 'cast.setEnded',
   error: 'cast.err.stream',

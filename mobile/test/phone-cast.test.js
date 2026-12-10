@@ -1,7 +1,7 @@
 // "On this phone" casting: the order of the steps (stream → encoder → device → mute), and every way back.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { castMessageKey, createPhoneCast } from '../src/standalone/phoneCast.js';
+import { CONNECT_MS, SEARCH_MS, castMessageKey, createPhoneCast } from '../src/standalone/phoneCast.js';
 import en from '../src/i18n/en.js';
 import hu from '../src/i18n/hu.js';
 
@@ -96,4 +96,67 @@ test('every cast message has English and Hungarian text; a user stop says nothin
   assert.equal(castMessageKey(null), null);
   assert.equal(castMessageKey('reload'), null);
   assert.equal(castMessageKey('ERR_CAST_STOPPED'), null);
+});
+
+function fakeTimers() {
+  let seq = 0;
+  const due = new Map();
+  return {
+    setTimeout: (fn, ms) => { seq += 1; due.set(seq, { fn, ms }); return seq; },
+    clearTimeout: (id) => due.delete(id),
+    fire(ms) { for (const [id, t] of [...due]) if (t.ms === ms) { due.delete(id); t.fn(); } },
+    count: () => due.size,
+  };
+}
+
+test('a search that finds nothing ends with a message instead of spinning forever', async () => {
+  const timers = fakeTimers();
+  const log = [];
+  const native = {
+    isAvailable: () => true,
+    startDiscovery: async () => [],
+    stopDiscovery: () => log.push('endDiscover'),
+  };
+  const cast = createPhoneCast({ native, link: { request: async () => ({ ok: true }) }, timers });
+  await cast.search();
+  assert.equal(cast.getState().phase, 'searching');
+  timers.fire(SEARCH_MS);
+  await Promise.resolve();
+  assert.equal(cast.getState().phase, 'idle');
+  assert.equal(cast.getState().error, 'none-found');
+  assert.ok(log.includes('endDiscover'));
+  assert.equal(castMessageKey('none-found'), 'cast.err.noneFound');
+});
+
+test('a device found later keeps the search open', async () => {
+  const timers = fakeTimers();
+  const native = { isAvailable: () => true, startDiscovery: async () => [], stopDiscovery: () => {} };
+  const cast = createPhoneCast({ native, link: { request: async () => ({ ok: true }) }, timers });
+  await cast.search();
+  cast.onDevices({ devices: [{ id: 'r1', name: 'Kitchen' }] });
+  assert.equal(timers.count(), 0);
+  assert.equal(cast.getState().phase, 'searching');
+});
+
+test('a device that never answers gives up after the connect limit and tears down', async () => {
+  const timers = fakeTimers();
+  const log = [];
+  const native = {
+    isAvailable: () => true,
+    stopDiscovery: () => {},
+    openStream: async () => ({ url: 'http://192.168.1.9:1/live.webm?t=x' }),
+    castTo: () => new Promise(() => {}),
+    stop: async () => log.push('nativeStop'),
+  };
+  const link = { request: async (type) => { log.push(type); return { ok: true }; } };
+  const cast = createPhoneCast({ native, link, timers });
+  const result = cast.castTo({ id: 'r1', name: 'TV' });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(cast.getState().phase, 'connecting');
+  timers.fire(CONNECT_MS);
+  assert.equal(await result, false);
+  assert.equal(cast.getState().phase, 'idle');
+  assert.equal(cast.getState().error, 'ERR_CAST_TIMEOUT');
+  assert.ok(log.includes('cast.stop') && log.includes('nativeStop'));
+  assert.equal(castMessageKey('ERR_CAST_TIMEOUT'), 'cast.err.timeout');
 });

@@ -168,6 +168,8 @@ export default Object.freeze({
   'cast.err.play': 'Az eszköz nem tudta lejátszani a mixet.',
   'cast.err.stream': 'A kivetítés adatfolyama leállt.',
   'cast.err.failed': 'Nem sikerült a kivetítés.',
+  'cast.err.noneFound': 'Nem található Chromecast vagy Google hangszóró. Ellenőrizd, hogy be van-e kapcsolva, és ugyanazon a Wi-Fin van-e, mint a telefon.',
+  'cast.err.timeout': 'Az eszköz nem válaszolt időben. Próbáld újra, vagy indítsd újra a Chromecastot.',
 
   // Moods
   'mood.club.label': 'Club',

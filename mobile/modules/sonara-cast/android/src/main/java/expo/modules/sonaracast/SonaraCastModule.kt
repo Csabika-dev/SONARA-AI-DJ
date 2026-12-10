@@ -117,8 +117,12 @@ class SonaraCastModule : Module() {
       emitState("idle", reason = "ended")
     }
     override fun onSessionResuming(session: CastSession, sessionId: String) {}
-    override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {}
-    override fun onSessionResumeFailed(session: CastSession, error: Int) {}
+    // Cast may resume an earlier session to the same device instead of starting a new one: play on it too.
+    override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = loadStream(session)
+    override fun onSessionResumeFailed(session: CastSession, error: Int) {
+      failPending("ERR_CAST_CONNECT", "Could not reconnect to the device ($error)")
+      emitState("idle", reason = "connect-failed")
+    }
     override fun onSessionSuspended(session: CastSession, reason: Int) {}
   }
 
@@ -135,7 +139,12 @@ class SonaraCastModule : Module() {
       try {
         ensureCast()
         if (!discovering) {
-          router?.addCallback(selector!!, routerCallback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+          // Active scan: speakers show up in seconds instead of whenever the passive scan gets to them.
+          router?.addCallback(
+            selector!!,
+            routerCallback,
+            MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY or MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN,
+          )
           discovering = true
         }
         promise.resolve(devices())
@@ -180,7 +189,10 @@ class SonaraCastModule : Module() {
         if (current != null && current.isConnected && router?.selectedRoute?.id == route.id) {
           loadStream(current) // already connected to this device: just play the new stream
         } else {
-          router?.selectRoute(route) // → onSessionStarted → loadStream
+          val r = router!!
+          // Selecting the route that is already selected does nothing, so no session would ever start: step off it first.
+          if (r.selectedRoute.id == route.id) r.selectRoute(r.defaultRoute)
+          r.selectRoute(route) // → onSessionStarted (or onSessionResumed) → loadStream
         }
       } catch (e: Throwable) {
         if (pendingCast === promise) { pendingCast = null; pendingMedia = null }
