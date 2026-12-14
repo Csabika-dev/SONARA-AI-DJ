@@ -6,12 +6,13 @@ import { planPerformance, assessPair, MOVES } from '../src/engine/performance.js
 import { hasLowClash } from '../src/engine/fxAutomation.js';
 import { createLooperCore } from '../src/audio/looper.js';
 import { alignedStart, rebaseEvents } from '../src/providers/common.js';
+import { splitPlan, gainAt, gainLane } from '../extension-ytm/src/performer/planSplit.js';
 
 const structure = (o = {}) => ({ beatOffset: 0.4, introEnd: 15.638, outroStart: 190.876, drops: [], breakdowns: [], phraseBeats: 32, ...o });
 const track = (id, { s, ...o } = {}) => ({
   id, duration: 210, bpm: 126, key: '8A', energy: 0.6, estimated: false, structure: structure(s), ...o,
 });
-const ALL = { tempo: true, eq: true, fx: true, loops: true };
+const ALL = { tempo: true, eq: true, fx: true, loops: true, reverb: true };
 
 /** A varied set of pairs: tempos, keys, energies, short and long outros, with and without intro / drop. */
 function* pairs(n) {
@@ -127,6 +128,19 @@ test('plan B ends with the new track alone, whatever was going on', () => {
     assert.equal(last('in', 'eqLow').value, 0);
     assert.equal(last('out', 'gain').value, 0);
     assert.equal(hasLowClash(bailout.events), false);
+  }
+});
+
+test('the YouTube Music extension can play every performance: nothing it lacks is used, nothing is lost', () => {
+  const extension = { tempo: true, eq: true, fx: true }; // no looper, no reverb
+  for (const { a, b, i, options } of pairs(300)) {
+    const p = planPerformance(a, b, { ...options, capabilities: extension, seed: i });
+    const at = `pair ${i}: ${p.reason}`;
+    const split = splitPlan(p, { from: 'A', to: 'B', startEpochMs: 0 });
+    const master = p.events.filter((e) => e.deck === 'master').length;
+    assert.equal(split.A.length + split.B.length + split.actions.length, p.events.length + master, `${at}: an event was dropped`);
+    assert.ok(gainAt(gainLane(split.A), split.stopEpochMs - 1) < 0.01, `${at}: the old track is silent before it stops`);
+    assert.equal(gainAt(gainLane(split.B), split.stopEpochMs), 1, at);
   }
 });
 

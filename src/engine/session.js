@@ -166,7 +166,7 @@ export class DJSession {
   get capabilities() {
     const p = this.performer.capabilities || {};
     const c = this.catalog.capabilities || {};
-    return { tempo: Boolean(p.tempo) && c.tempo !== false, eq: Boolean(p.eq) && c.eq !== false, fx: Boolean(p.fx) && c.fx !== false, loops: Boolean(p.loops) };
+    return { tempo: Boolean(p.tempo) && c.tempo !== false, eq: Boolean(p.eq) && c.eq !== false, fx: Boolean(p.fx) && c.fx !== false, loops: Boolean(p.loops), reverb: Boolean(p.reverb) };
   }
 
   /** How early a transition is handed over: a performer that puts it on the exact beat needs a head start. */

@@ -23,7 +23,7 @@ const BEFORE_S = 8;
 const AFTER_S = 8;
 const MEDIA_LATENCY_S = 0.03; // an <audio> element needs a moment to start
 const DEFAULTS = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0, reverb: 0, loop: 0 };
-const ALL = { tempo: true, eq: true, fx: true, loops: true };
+const ALL = { tempo: true, eq: true, fx: true, loops: true, reverb: true };
 
 // --- files ---------------------------------------------------------------------------------------------------
 

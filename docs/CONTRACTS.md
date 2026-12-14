@@ -76,7 +76,7 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
   (one per slot; the session passes the last six back as `memory`), `handover` and `beat` (s), `echoTime` (s),
   `hold: { from } | null` (the outgoing track is looped and may end underneath) and `bailout: { at, maxError, events } |
   null` (replaces the rest of the plan when the beats are not locked at `at`). Extra deck params: `reverb` 0..1, `loop`
-  in seconds (0 = off; only ever *set*, never ramped). Performer capabilities: `loops`, `aligned`.
+  in seconds (0 = off; only ever *set*, never ramped). Performer capabilities: `loops`, `reverb`, `aligned`.
 - `describeTransition(plan, b)` → plain sentence for the UI ("Smooth blend into Strobe").
 
 ### `fxAutomation.js`

@@ -141,7 +141,7 @@ describe('session: start and the normal flow', () => {
     assert.equal(st.running, true);
     assert.equal(st.paused, false);
     assert.equal(st.provider, 'local');
-    assert.deepEqual(st.capabilities, { tempo: true, eq: true, fx: true, loops: false });
+    assert.deepEqual(st.capabilities, { tempo: true, eq: true, fx: true, loops: false, reverb: false });
     assert.deepEqual(st.mood, { id: 'techno', label: 'Techno' });
     assert.ok(st.track && st.track.title.startsWith('Song'));
     assert.equal(st.session.tracksPlayed, 1);

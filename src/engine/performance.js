@@ -165,7 +165,7 @@ class Score {
 // Moves. `s` = Score; m = { E entry beat, H handover beat, T end beat, L loop start, x assessment, entry, loop(beats) → s }.
 // `weight` gets { x, pre (overlap beats), entry }. Flags:
 //   flash  how much the move draws attention to itself (each transition has a budget for that)
-//   loops  needs the beat looper       plain  bread and butter: may come back sooner
+//   loops  needs the beat looper (reverb: a reverb send)       plain  bread and butter: may come back sooner
 //   ends   the current track has nothing left after it         after  works as the exit right on the handover
 
 const ENTRY = {
@@ -291,9 +291,9 @@ const TENSION = {
     flash: 0.5,
     ends: true,
     weight: ({ x }) => 0.6 + (x.goal === 'up' ? 0.5 : 0),
-    write(s, { H }) {
+    write(s, { H, hasReverb }) {
       s.ramp(H - 8, H - EDIT, 'out', 'hpf', 900, 'exp');
-      s.ramp(H - 8, H - 1, 'out', 'reverb', 0.35);
+      if (hasReverb) s.ramp(H - 8, H - 1, 'out', 'reverb', 0.35);
       s.ramp(H - 8, H - EDIT, 'out', 'eqLow', -12);
     },
   },
@@ -364,6 +364,7 @@ const EXIT = {
   },
   reverb: {
     text: 'leaves it ringing in reverb',
+    reverb: true,
     beats: 8,
     after: true,
     weight: ({ x }) => 0.8 + (x.goal !== 'up' ? 0.5 : 0) + (x.melodyOut > 0.5 ? 0.3 : 0),
@@ -448,7 +449,7 @@ function freshness(slot, name, def, memory) {
 
 function choose(slot, ctx, allowed) {
   const options = Object.entries(SLOTS[slot])
-    .filter(([name, def]) => (!def.loops || ctx.canLoop) && (def.flash ?? 0) <= ctx.budget && allowed(def, name))
+    .filter(([name, def]) => (!def.loops || ctx.canLoop) && (!def.reverb || ctx.hasReverb) && (def.flash ?? 0) <= ctx.budget && allowed(def, name))
     .map(([name, def]) => ({ name, def, w: Math.max(0, def.weight(ctx)) ** 1.6 * freshness(slot, name, def, ctx.memory) }))
     .filter((o) => o.w > 0);
   if (!options.length) throw new Conflict(`no ${slot} move fits`);
@@ -476,7 +477,7 @@ function overlapLength(x, random) {
 function compose(a, b, x, opts, random) {
   const { beat } = x.ga;
   const pre = overlapLength(x, random);
-  const ctx = { x, random, pre, memory: opts.memory, canLoop: opts.canLoop, budget: flashBudget(x.intensity) };
+  const ctx = { x, random, pre, memory: opts.memory, canLoop: opts.canLoop, hasReverb: opts.hasReverb, budget: flashBudget(x.intensity) };
   const picked = {};
 
   picked.entry = choose('entry', ctx, () => true);
@@ -507,7 +508,7 @@ function compose(a, b, x, opts, random) {
   const inCue = round3(x.gb.offset + (arrival - lead) * x.gb.beat);
 
   const s = new Score(beat);
-  const m = { E, H, T, L, x, cut, loopBeats, entry: picked.entry, loop: (beats) => beats * beat };
+  const m = { E, H, T, L, x, cut, hasReverb: opts.hasReverb, loopBeats, entry: picked.entry, loop: (beats) => beats * beat };
   s.action(E, 'in', 'play');
   s.set(E, 'in', 'gain', 0);
   s.set(E, 'in', 'eqLow', KILL);
@@ -524,7 +525,7 @@ function compose(a, b, x, opts, random) {
 /** Tempos that can't be matched: the current track performs its own ending, the next one starts on the beat it leaves. */
 function composeSolo(a, b, x, opts, random) {
   const { beat } = x.ga;
-  const ctx = { x, random, pre: 8, memory: opts.memory, canLoop: opts.canLoop, budget: flashBudget(x.intensity) };
+  const ctx = { x, random, pre: 8, memory: opts.memory, canLoop: opts.canLoop, hasReverb: opts.hasReverb, budget: flashBudget(x.intensity) };
   const H = 8;
   const picked = { entry: 'solo', setup: 'ride', handover: 'solo' };
   picked.tension = choose('tension', ctx, () => true);
@@ -534,7 +535,7 @@ function composeSolo(a, b, x, opts, random) {
   if (outStart === null) throw new Conflict('no room for this shape');
 
   const s = new Score(beat);
-  const m = { E: H, H, T, L: null, x, cut: true, entry: 'drop', loop: (beats) => beats * beat };
+  const m = { E: H, H, T, L: null, x, cut: true, hasReverb: opts.hasReverb, entry: 'drop', loop: (beats) => beats * beat };
   TENSION[picked.tension].write(s, m);
   EXIT[picked.exit].write(s, m);
   s.action(H, 'in', 'play');
@@ -614,7 +615,7 @@ function describe(picked) {
 /**
  * Plan a performance from A to B, or null when there is nothing to work with (planTransition then falls back).
  * Both tracks must be analysed. Options:
- *   capabilities  { tempo, eq, fx, loops }
+ *   capabilities  { tempo, eq, fx, loops, reverb }
  *   intensity     0..1
  *   memory        the `moves` of the last transitions, newest first: what was just done is not done again
  *   earliest      seconds into A before which nothing may start
@@ -625,7 +626,7 @@ export function planPerformance(a, b, { capabilities = {}, intensity = 0.5, memo
   if (!(a.duration > 0) || !(b.duration > 0) || (a.meter ?? 4) !== 4 || (b.meter ?? 4) !== 4) return null;
   const x = assessPair(a, b, { intensity, tempo: Boolean(capabilities.tempo) });
   const random = seeded(`${a.id}|${b.id}|${seed}`);
-  const opts = { memory, canLoop: Boolean(capabilities.loops), earliest };
+  const opts = { memory, canLoop: Boolean(capabilities.loops), hasReverb: Boolean(capabilities.reverb), earliest };
   let c = null;
   for (let attempt = 0; attempt < 12 && !c; attempt++) {
     try {

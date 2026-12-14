@@ -520,7 +520,7 @@ export function createLocalPerformer({
   return {
     /** `aligned`: transitions start on the beat grid (hand them over early); `loops`: the beat loopers are ready. */
     capabilities: {
-      tempo: true, eq: true, fx: true, aligned: true,
+      tempo: true, eq: true, fx: true, reverb: true, aligned: true,
       get loops() { return engine.canLoop?.() === true; },
     },
     load,
