@@ -202,6 +202,21 @@ describe('live view', () => {
     assert.equal(badge.textContent, 'Remix');
   });
 
+  test('the mix can be rated once there was one; a second press takes it back', async () => {
+    const { view, calls } = await makeView();
+    view.update(playing());
+    assert.equal(find(view.el, 'mix-rate').hasAttribute('hidden'), true, 'nothing to rate yet');
+    view.update(playing({ mix: { id: 2, label: 'Bass swap into x', good: null } }));
+    assert.equal(find(view.el, 'mix-rate').hasAttribute('hidden'), false);
+    const press = async (cls) => { find(view.el, cls).dispatchEvent(new Event('click')); await new Promise((r) => setTimeout(r, 0)); };
+    await press('btn-mix-good');
+    view.update(playing({ mix: { id: 2, label: 'Bass swap into x', good: true } }));
+    assert.equal(find(view.el, 'btn-mix-good').getAttribute('aria-pressed'), 'true');
+    await press('btn-mix-good');
+    await press('btn-mix-bad');
+    assert.deepEqual(calls, [['rateMix', { mix: 2, good: true }], ['rateMix', { mix: 2, undo: true }], ['rateMix', { mix: 2, good: false }]]);
+  });
+
   test('Stop needs a second press; one stray click never ends the set', async () => {
     const { view, calls } = await makeView();
     view.update(playing());

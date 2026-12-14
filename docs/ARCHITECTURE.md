@@ -155,6 +155,7 @@ Remote → host: `{ "type": "command", "id": "<uuid>", "cmd": "<name>", "args": 
 | `like` | `{ trackId?: string ≤ 128, undo?: bool }`: the listener likes the playing track (`{}` = the current track; `trackId` = a track of this set, e.g. `DJState.current.trackId`). `undo: true` removes the like. Needs a running set. `result: { trackId, title, artist, liked: true\|null, skipped: false }` |
 | `dislike` | `{ trackId?, undo? }` as `like`: dislikes the track **and skips it** when it is the playing one (a prepared next track is replaced instead; one that is already mixing in is skipped as soon as it becomes the playing track, `skipped: true`). A disliked track is not picked again unless the library would otherwise run dry. `undo: true` removes the dislike (no skip). `result: { trackId, title, artist, liked: false\|null, skipped: bool }` |
 | `ban` | `{ trackId?, undo? }` as `like`: never play this track again (not even when the library runs dry); removed from the queue (and `DJState.upcoming`) at once, skipped when playing, replaced when prepared next, skipped on arrival when already mixing in (`skipped: true`). `undo: true` lifts the ban. `result: { trackId, title, artist, liked, skipped, banned: bool }` |
+| `rateMix` | `{ good: bool, mix?: DJState.mix.id, undo?: bool }`: the last (or running) mix was good or bad. The DJ uses the moves it was made of more or less often from then on (kept in the taste profile). `undo: true` takes the rating back; `mix` refuses a press that races the next mix. `result: { mix, label, good: true\|false\|null }` |
 
 Clients should send `trackId` (from `DJState.current.trackId`) with every taste command, so a press that races a track
 change can't rate the next track; the desktop does this for Like, Dislike and Never play, and after a Dislike or
@@ -197,7 +198,9 @@ DJState = {
                       partial: bool } } | null,      // true: capture partial pass (first + last 60 s)
   // Additive (taste learning; phones may ignore it): the playing track's id and the listener's rating of it.
   // null while stopped or while no track plays yet. liked: true = liked, false = disliked, null = not rated.
-  current: { trackId: string | null, liked: true | false | null } | null
+  current: { trackId: string | null, liked: true | false | null } | null,
+  // Additive: the last (or running) performed mix, for rateMix. null when there is none (simple crossfades included).
+  mix: { id: number, label: string, good: true | false | null } | null
 }
 ```
 
@@ -278,9 +281,18 @@ mix is put together from one move per slot, and the closest style above is only 
 - **Choice**: weighted by what the analysis heard (is the ending repetitive, where do melodies or vocals overlap, do the
   bass rhythms fit, keys, energy up or down, set intensity). The moves of the last six mixes are held back, and calm
   sets have a small budget for flashy ones.
+- **The whole night** (`journey.js` `setMoment`): the budget follows the journey's energy curve. Smooth mixes while it
+  warms up, nothing big in the last six minutes before a peak, then the big moments, never two in a row. Journeys that
+  stay calm have a lower ceiling.
+- **The listener's opinion**: `rateMix` marks every move of a mix as good or bad in the taste profile; their weights
+  move between 0.4 and 2.5 times the normal one. No move ever disappears.
 - **Timing**: the new track is cued so that its drop or the end of its intro lands on the handover, which sits on a
   phrase boundary of the old track. The session hands a plan over 0.4 s early and the performer starts it on the exact
   beat. The echo follows the tempo.
+- **YouTube Music full mixing** corrects for the delay between what a deck tab reports and what is heard
+  (`src/audio/beatLag.js`, `src/providers/soundDelay.js`): it records a few seconds of a playing deck before its fader,
+  finds the beats and compares them with the beat grid. Cuts and the beat lock use the corrected position, and the next
+  tab is told to play as much earlier as tabs needed to start before. Unclear beats change nothing.
 - **Safety**: moves write onto shared automation lanes that refuse conflicts, two bass lines never play together, and
   when the beats are still more than 0.12 beats apart four beats before the handover the performer changes to a short
   echo exit (`bailout`). If no combination fits, the recipe table above applies.

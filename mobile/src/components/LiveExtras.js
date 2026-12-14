@@ -10,6 +10,7 @@ import {
   plannerLabel,
   ratingAfter,
   ratingKey,
+  mixCommand,
   tasteCommand,
   tasteToast,
 } from '../live';
@@ -117,6 +118,47 @@ export function FeedbackButtons({ state }) {
         />
       </View>
       {unsupported ? <Text style={styles.note}>{t('feedback.unsupported')}</Text> : null}
+    </View>
+  );
+}
+
+/** "How was that mix?" under the Like buttons, once there is a mix to rate (hidden with an older computer). */
+export function MixButtons({ state }) {
+  const { client, notify } = useRemote();
+  const t = useT();
+  const [busy, setBusy] = useState(null);
+  if (!mixCommand(true, state)) return null;
+  const send = async (good) => {
+    const command = mixCommand(good, state);
+    if (!command) return;
+    setBusy(good);
+    try {
+      await client.send(command.cmd, command.args);
+      notify(t(command.args.undo ? 'mix.removed' : good ? 'mix.goodToast' : 'mix.badToast'), 'ok');
+    } catch (err) {
+      notify(err && err.message ? err.message : t('common.error'), 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const pill = (good) => (
+    <Pill
+      title={t(good ? 'mix.good' : 'mix.bad')}
+      label={t(good ? 'mix.good' : 'mix.bad')}
+      active={state.mix.good === good}
+      disabled={busy !== null && busy !== good}
+      busy={busy === good}
+      onPress={() => send(good)}
+    />
+  );
+  return (
+    <View>
+      <Text style={styles.note}>{t('mix.question')}</Text>
+      <View style={styles.feedbackRow}>
+        {pill(true)}
+        <View style={{ width: space(3) }} />
+        {pill(false)}
+      </View>
     </View>
   );
 }

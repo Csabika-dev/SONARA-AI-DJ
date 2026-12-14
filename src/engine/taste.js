@@ -79,6 +79,26 @@ function cleanEntry(e) {
 
 const isEmptyEntry = (e) => e.rating === 0 && !e.banned && e.implicit === 0 && e.plays === 0 && e.skips === 0;
 
+const MOVE_KEY = /^[a-z]{1,16}:[A-Za-z]{1,24}$/;
+const MAX_MOVES = 100;
+
+/** `{ entry: 'blend', … }` (a transition plan's `moves`) → ['entry:blend', …]. */
+const moveKeys = (moves) => Object.entries(moves && typeof moves === 'object' ? moves : {})
+  .map(([slot, name]) => `${slot}:${name}`).filter((k) => MOVE_KEY.test(k));
+
+/** Ratings of DJ moves: 'slot:name' → [good, bad] counts. */
+function cleanMoves(raw) {
+  const out = new Map();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, v] of Object.entries(raw)) {
+    if (out.size >= MAX_MOVES) break;
+    if (!MOVE_KEY.test(key) || !Array.isArray(v)) continue;
+    const [good, bad] = [0, 1].map((i) => (finite(v[i]) ? clamp(Math.floor(v[i]), 0, 1e6) : 0));
+    if (good || bad) out.set(key, [good, bad]);
+  }
+  return out;
+}
+
 /** Track value −1..1: banned −1, else rating × 0.7 + implicit (±0.3). */
 export function trackValue(e) {
   if (!e) return 0;
@@ -138,12 +158,15 @@ export function utf8Length(s) {
  *  - skipped(track) / playedThrough(track): implicit signals
  *  - liked(id) → true | false | null; isBanned(id), isDisliked(id)
  *  - score(track) → −1..1 (track value, artist and genre scores mixed; 0 = no opinion)
+ *  - rateMix(moves, rating, previous) : good (true) / bad (false) / no (null) rating of a mix made of these DJ moves
+ *  - moveWeight(slot, name) → 0.4..2.5: how much more (or less) often the DJ should use that move (1 = no opinion)
  *  - toJSON() → the document saved as data/taste.json; load(doc) replaces, merge(doc) adds entries not known yet
  *  - onChange(fn) → unsubscribe
  * `track` is a Track (ARCHITECTURE §3) or at least { id, artist?, title?, genres? }.
  */
 export function createTasteModel(doc = null, { clock = { now: () => Date.now() } } = {}) {
   let tracks = new Map();
+  let moves = new Map();
   let updatedAt = 0;
   let aggregates = null; // { artists: Map, genres: Map } (lazy)
   const listeners = new Set();
@@ -235,6 +258,26 @@ export function createTasteModel(doc = null, { clock = { now: () => Date.now() }
       changed();
     },
 
+    /**
+     * A mix was good (true) or bad (false); null takes `previous`, the rating given to it before, back. The listener
+     * rates the whole mix, so every move in it gets the mark: what they really (dis)like shows over several mixes.
+     */
+    rateMix(made, rating, previous = null) {
+      for (const key of moveKeys(made)) {
+        const count = moves.get(key) ?? (moves.size < MAX_MOVES ? [0, 0] : null);
+        if (!count) continue;
+        if (typeof previous === 'boolean') count[previous ? 0 : 1] = Math.max(0, count[previous ? 0 : 1] - 1);
+        if (typeof rating === 'boolean') count[rating ? 0 : 1] += 1;
+        if (count[0] || count[1]) moves.set(key, count); else moves.delete(key);
+      }
+      changed('explicit');
+      return typeof rating === 'boolean' ? rating : null;
+    },
+    moveWeight(slot, name) {
+      const [good, bad] = moves.get(`${slot}:${name}`) ?? [0, 0];
+      return 2.5 ** ((good - bad) / (good + bad + 2));
+    },
+
     /** true = liked, false = disliked, null = no explicit rating. */
     liked(id) {
       const e = get(id);
@@ -274,6 +317,7 @@ export function createTasteModel(doc = null, { clock = { now: () => Date.now() }
           tracks: Object.fromEntries([...tracks].map(([id, e]) => [id, { ...e, genres: e.genres.slice() }])),
           artists: Object.fromEntries(artists),
           genres: Object.fromEntries(genres),
+          ...(moves.size ? { moves: Object.fromEntries([...moves].map(([k, v]) => [k, [...v]])) } : {}),
         };
       };
       let doc = build();
@@ -303,6 +347,7 @@ export function createTasteModel(doc = null, { clock = { now: () => Date.now() }
       entries.sort((a, b) => a[1].at - b[1].at);
       for (const [id, e] of entries) tracks.set(id, e);
       prune(tracks, Math.max(0, Math.min(MAX_TASTE_TRACKS, maxTracks)));
+      moves = cleanMoves(raw?.moves);
       updatedAt = finite(raw?.updatedAt) && raw.updatedAt > 0 ? Math.floor(raw.updatedAt) : 0;
       aggregates = null;
     },
@@ -316,6 +361,10 @@ export function createTasteModel(doc = null, { clock = { now: () => Date.now() }
       const theirs = other.toJSON().tracks;
       for (const [id, e] of Object.entries(theirs)) if (!mine.has(id)) tracks.set(id, cleanEntry(e));
       for (const [id, e] of mine) tracks.set(id, e);
+      for (const [key, [good, bad]] of cleanMoves(raw?.moves)) {
+        const count = moves.get(key) ?? [0, 0];
+        moves.set(key, [count[0] + good, count[1] + bad]);
+      }
       prune(tracks, MAX_TASTE_TRACKS);
       updatedAt = Math.max(updatedAt, other.updatedAt);
       aggregates = null;

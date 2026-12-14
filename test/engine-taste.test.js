@@ -318,3 +318,21 @@ describe('taste saver (web/tasteSave.js)', () => {
 });
 
 function round(x) { return Math.round(x * 1000) / 1000; }
+
+describe('taste model: mixes', () => {
+  test('rated moves are saved, loaded, merged and cleaned; their weight stays bounded', () => {
+    const m = createTasteModel();
+    assert.equal(m.moveWeight('entry', 'blend'), 1);
+    for (let i = 0; i < 50; i++) m.rateMix({ entry: 'blend', exit: 'cut' }, true);
+    assert.ok(m.moveWeight('entry', 'blend') > 2 && m.moveWeight('entry', 'blend') < 2.5);
+    const doc = sanitizeTaste(JSON.parse(JSON.stringify(m.toJSON())));
+    assert.deepEqual(doc.moves, { 'entry:blend': [50, 0], 'exit:cut': [50, 0] });
+    const later = createTasteModel();
+    later.rateMix({ entry: 'blend' }, false); // rated before the file was loaded
+    later.merge(doc);
+    assert.deepEqual(later.toJSON().moves, { 'entry:blend': [50, 1], 'exit:cut': [50, 0] });
+    const odd = sanitizeTaste({ moves: { __proto__: [1, 1], 'entry:x y': [1, 0], 'a:b': [-1, 'x'], 'a:c': 5, 'a:d': [2, 1.5] } });
+    assert.deepEqual(odd.moves, { 'a:d': [2, 1] });
+    later.rateMix(null, true);
+  });
+});

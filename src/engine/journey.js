@@ -207,6 +207,32 @@ export function targetAt(journey, elapsedMin, intensity = 0.5) {
   };
 }
 
+/**
+ * Where in the night a moment `elapsedMin` minutes in lies, for planning how big a mix may be (performance.js):
+ * { phase, level 0..1 (0 = the quietest the evening gets, 1 = its peak, less so for a journey that stays calm) }.
+ * phase: 'peak', 'before' (the peak begins within PEAK_SOON_MIN: keep something in hand), 'steady' (a journey
+ * without a real high point), otherwise 'on the way'.
+ */
+export function setMoment(journey, elapsedMin) {
+  if (!journey?.segments?.length) return null;
+  const duration = journey.durationMin || 60;
+  const at = (min) => targetAt(journey, min).energy;
+  const curve = Array.from({ length: 41 }, (_, i) => at((duration * i) / 40.001));
+  const low = Math.min(...curve), high = Math.max(...curve);
+  const energy = at(elapsedMin);
+  if (high - low < STEADY_RANGE) return { phase: 'steady', level: round3(clamp01(0.25 + energy / 2)) };
+  const heat = (min) => clamp01((at(min) - low) / (high - low));
+  const now = heat(elapsedMin);
+  let phase = 'on the way';
+  if (now >= PEAK_HEAT) phase = 'peak';
+  else for (let m = 1; m <= PEAK_SOON_MIN && phase !== 'before'; m++) if (heat(elapsedMin + m) >= PEAK_HEAT) phase = 'before';
+  return { phase, level: round3((now + energy) / 2) };
+}
+
+const STEADY_RANGE = 0.15;
+const PEAK_HEAT = 0.85;
+const PEAK_SOON_MIN = 6;
+
 // Ease in/out so energy changes feel like a DJ riding a curve rather than a straight ramp.
 function smoothstep(x) {
   const c = clamp01(x);

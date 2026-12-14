@@ -21,6 +21,8 @@ export const COMMANDS = Object.freeze([
   'setJourney', 'queueTracks',
   // Taste learning (ARCHITECTURE §4): rate the playing track (or trackId); dislike and ban also skip it.
   'like', 'dislike', 'ban',
+  // Rate the last mix (DJState.mix): the DJ uses its moves more or less often.
+  'rateMix',
   // Remix Studio phase 5 (host page, phones and MCP): render a remix or mashup, queue a ready asset, set the auto level.
   'remix.create', 'remix.enqueue', 'remix.setAuto',
   // Music source (Your music / YouTube Music / YouTube Music full mixing), switchable while stopped (MCP set_source).
@@ -229,6 +231,14 @@ function normCurrent(c, track) {
   if (!track || !isObj(c)) return track ? { trackId: null, liked: null } : null;
   const id = typeof c.trackId === 'string' && c.trackId.length <= MAX_TRACK_ID ? c.trackId : null;
   return { trackId: id, liked: c.liked === true || c.liked === false ? c.liked : null };
+}
+
+const normMixResult = (r) => ({ mix: r?.mix ?? null, label: str(r?.label).slice(0, MAX_TRACK_TEXT), good: typeof r?.good === 'boolean' ? r.good : null });
+
+/** DJState.mix: the last mix and how the listener rated it, or null. */
+function normMix(m) {
+  if (!isObj(m) || !Number.isInteger(m.id)) return null;
+  return { id: m.id, label: str(m.label).slice(0, MAX_TRACK_TEXT), good: typeof m.good === 'boolean' ? m.good : null };
 }
 
 function normCapabilities(c) {
@@ -498,6 +508,7 @@ export function createController({
       queue: running ? normQueue(s.queue) : [],
       radio: running ? normRadio(s.radio) : null,
       current: running ? normCurrent(s.current, track) : null,
+      mix: running ? normMix(s.mix) : null,
       remix: normRemix(isObj(s.remix) ? s.remix : readDirector()),
     };
   }
@@ -726,6 +737,19 @@ export function createController({
     like: (args) => rate('like', args),
     dislike: (args) => rate('dislike', args),
     ban: (args) => rate('ban', args),
+    /** { good: bool, mix?: DJState.mix.id, undo?: bool } → { mix, label, good } */
+    async rateMix(args) {
+      const ref = {};
+      if (args.undo !== undefined) ref.undo = requireBool(args.undo, 'undo');
+      if (!ref.undo) ref.good = requireBool(args.good, 'good');
+      if (args.mix !== undefined && args.mix !== null) {
+        if (!Number.isInteger(args.mix)) fail('mix must be the id in DJState.mix');
+        ref.mix = args.mix;
+      }
+      const s = requireRunning();
+      if (typeof s.rateMix !== 'function') fail(TASTE_UNAVAILABLE_MESSAGE);
+      try { return normMixResult(await s.rateMix(ref)); } catch (err) { return fail(err?.message || String(err)); }
+    },
     async start(args) {
       const s = requireSession();
       const { moodId, text } = parseMoodArgs(args, { required: false });

@@ -185,3 +185,22 @@ describe('DJState.current', () => {
     session.stop();
   });
 });
+
+describe('rateMix', () => {
+  test('validates, passes the rating on and reports DJState.mix', async () => {
+    class MixSession extends TasteSession {
+      async rateMix(ref) { this.record('rateMix', ref); this.change({ mix: { id: 3, label: 'Blend', good: ref.undo ? null : ref.good } }); return { mix: 3, label: 'Blend', good: ref.undo ? null : ref.good }; }
+    }
+    const env = setup({ SessionClass: MixSession });
+    assert.ok(COMMANDS.includes('rateMix'));
+    assert.equal((await env.controller.dispatch('rateMix', { good: true })).ok, false, 'nothing plays');
+    await playing(env);
+    assert.equal(env.controller.getState().mix, null);
+    const r = await env.controller.dispatch('rateMix', { good: false, mix: 3 });
+    assert.deepEqual(r.result, { mix: 3, label: 'Blend', good: false });
+    assert.deepEqual(env.controller.getState().mix, { id: 3, label: 'Blend', good: false });
+    assert.equal((await env.controller.dispatch('rateMix', { undo: true })).result.good, null);
+    for (const bad of [{}, { good: 'yes' }, { good: true, mix: 'x' }]) assert.equal((await env.controller.dispatch('rateMix', bad)).ok, false);
+    assert.deepEqual(env.session.calls.filter((c) => c[0] === 'rateMix').map((c) => c[1]), [{ good: false, mix: 3 }, { undo: true }]);
+  });
+});

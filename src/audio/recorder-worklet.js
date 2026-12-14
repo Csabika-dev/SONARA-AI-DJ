@@ -18,7 +18,7 @@ class SonaraRecorderProcessor extends AudioWorkletProcessor {
     this.core = createRecorderCore({
       frames,
       chunkFrames,
-      emit: (chunk, done) => this.port.postMessage({ type: 'chunk', chunk, done }, [chunk.buffer]),
+      emit: (chunk, done) => this.port.postMessage({ type: 'chunk', chunk, done, frame: this.frame }, [chunk.buffer]),
     });
     this.port.onmessage = (event) => {
       if (event.data && event.data.type === 'stop') this.stopped = true;
@@ -29,6 +29,7 @@ class SonaraRecorderProcessor extends AudioWorkletProcessor {
     if (this.stopped) return false;
     const input = (inputs && inputs[0]) || [];
     const length = (input[0] && input[0].length) || RENDER_QUANTUM;
+    this.frame ??= globalThis.currentFrame; // when the recording began, on the context's clock
     const more = this.core.process(input, length);
     if (!more) this.stopped = true;
     return more;

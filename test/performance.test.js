@@ -2,10 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planTransition, STYLES } from '../src/engine/transitions.js';
-import { planPerformance, assessPair, MOVES } from '../src/engine/performance.js';
+import { planPerformance, assessPair, flashOf, MOVES } from '../src/engine/performance.js';
 import { hasLowClash } from '../src/engine/fxAutomation.js';
 import { createLooperCore } from '../src/audio/looper.js';
 import { alignedStart, rebaseEvents } from '../src/providers/common.js';
+import { journeyFromMood, setMoment, targetAt } from '../src/engine/journey.js';
+import { createTasteModel } from '../src/engine/taste.js';
 import { splitPlan, gainAt, gainLane } from '../extension-ytm/src/performer/planSplit.js';
 
 const structure = (o = {}) => ({ beatOffset: 0.4, introEnd: 15.638, outroStart: 190.876, drops: [], breakdowns: [], phraseBeats: 32, ...o });
@@ -188,4 +190,70 @@ test('alignedStart puts beat 0 on the outgoing grid, or whole beats later when i
   assert.equal(alignedStart(plan, { now: 10, position: 50, lead: 0.05 }), 10.05, 'not about this moment: at once');
   assert.equal(alignedStart({ outStart: 100 }, { now: 10, position: 99.7, lead: 0.05 }), 10.05, 'no beat known: at once');
   assert.deepEqual(rebaseEvents([{ t: 4, value: 1 }, { t: 6, value: 2 }], 10, 15), [{ t: 0, value: 1 }, { t: 1, value: 2 }]);
+});
+
+// --- the whole night, and what the listener thinks of the mixes ---------------------------------------------
+
+
+/** Plays a 2 h journey with one mix every 4 minutes → per mix { min, phase, flash }. */
+function night(journey, seed, intensity = 0.5) {
+  const out = [];
+  let memory = [];
+  for (let min = 4; min < journey.durationMin; min += 4) {
+    const i = min + seed * 1000;
+    const now = targetAt(journey, min).energy;
+    const a = track(`a${i}`, { energy: now });
+    const b = track(`b${i}`, { energy: targetAt(journey, min + 4).energy, bpm: 124 + (i % 4), key: ['8A', '9A', '2B'][i % 3] });
+    const moment = setMoment(journey, min);
+    const p = planPerformance(a, b, { capabilities: ALL, intensity, memory, moment, seed: i });
+    memory = [p.moves, ...memory].slice(0, 6);
+    out.push({ min, phase: moment.phase, flash: flashOf(p.moves) });
+  }
+  return out;
+}
+const mean = (list) => list.reduce((s, v) => s + v, 0) / list.length;
+
+test('a whole night: smooth while it warms up, a breath before the peak, big moments at the peak', () => {
+  const journey = journeyFromMood('techno', { durationMin: 120 });
+  const all = Array.from({ length: 30 }, (_, seed) => night(journey, seed));
+  const of = (phase) => all.flat().filter((m) => m.phase === phase).map((m) => m.flash);
+  const first = all.map((n) => n[0].flash);
+  assert.ok(of('peak').length > 30 && of('before').length > 30);
+  assert.ok(Math.max(...of('before')) <= 0.5, 'nothing big right before the peak');
+  assert.ok(mean(of('peak')) > 2 * mean(first), `peak ${mean(of('peak'))}, start ${mean(first)}`);
+  assert.ok(mean(of('peak')) > 2 * mean(of('before')));
+  for (const n of all) {
+    assert.ok(n.some((m) => m.phase === 'peak' && m.flash >= 2), 'every peak gets a big moment');
+    for (let i = 1; i < n.length; i++) assert.ok(!(n[i].flash >= 2 && n[i - 1].flash >= 2), 'never two in a row');
+  }
+});
+
+test('setMoment: calm journeys stay calm, flat ones are steady, odd input is fine', () => {
+  const peakOf = (mood) => {
+    const j = journeyFromMood(mood, { durationMin: 60 });
+    return Math.max(...Array.from({ length: 60 }, (_, m) => setMoment(j, m).level));
+  };
+  assert.ok(peakOf('chill') < peakOf('techno') - 0.1, `${peakOf('chill')} < ${peakOf('techno')}`);
+  const flat = { durationMin: 60, segments: [{ from: 0, to: 1, energy: [0.6, 0.62], bpm: [120, 124], genres: ['house'] }] };
+  assert.equal(setMoment(flat, 10).phase, 'steady');
+  assert.equal(setMoment(null, 10), null);
+  for (const m of [-5, 0, 59.9, 60, 500]) assert.ok(setMoment(flat, m).level >= 0 && setMoment(flat, m).level <= 1);
+});
+
+test('moves in mixes the listener liked come more often, disliked ones less, none disappears', () => {
+  const taste = createTasteModel();
+  const count = (liking) => {
+    let n = 0;
+    for (let i = 0; i < 400; i++) {
+      const p = planPerformance(track(`a${i}`), track(`b${i}`, { key: '9A' }), { capabilities: ALL, intensity: 0.6, liking, seed: i });
+      if (p.moves.entry === 'percussion') n++;
+    }
+    return n;
+  };
+  const before = count((s, m) => taste.moveWeight(s, m));
+  for (let i = 0; i < 4; i++) taste.rateMix({ entry: 'percussion' }, true);
+  const liked = count((s, m) => taste.moveWeight(s, m));
+  for (let i = 0; i < 12; i++) taste.rateMix({ entry: 'percussion' }, false);
+  const disliked = count((s, m) => taste.moveWeight(s, m));
+  assert.ok(liked > before * 1.2 && disliked < before * 0.8 && disliked > 0, `${disliked} < ${before} < ${liked}`);
 });

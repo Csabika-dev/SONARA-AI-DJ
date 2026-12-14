@@ -165,6 +165,13 @@
 /* Crossfader: which transition, when; the rail fills over the last minute, the knob sits between A and B while mixing. */
 .xfade { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .xfade-text { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; white-space: nowrap; }
+.mix-rate { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
+.mix-rate[hidden] { display: none; }
+.mix-rate-label { margin-right: auto; min-width: 0; }
+.btn-mix { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2rem; padding: 0 var(--space-3); border: 1px solid var(--fill-2); border-radius: var(--radius-pill); background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
+.btn-mix:hover { color: var(--text-1); background: var(--fill-2); }
+.btn-mix .icon { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.btn-mix[aria-pressed="true"] { color: var(--white); background: var(--accent-strong); border-color: var(--glass-rim-accent); }
 .xfade-label { font-size: var(--fs-2xs); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-3); }
 .xfade-style { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-1); overflow: hidden; text-overflow: ellipsis; }
 .xfade-when { margin-left: auto; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); color: var(--text-2); }

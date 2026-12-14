@@ -65,6 +65,13 @@ export function ratingAfter(kind, undo, ack) {
   return kind === 'like';
 }
 
+/** The command a "Good mix" / "Bad mix" press sends (DJState.mix, same rule as the desktop), or null without a mix. */
+export function mixCommand(good, state) {
+  const mix = isObj(state) && state.running ? state.mix : null;
+  if (!isObj(mix) || !Number.isInteger(mix.id)) return null;
+  return { cmd: 'rateMix', args: mix.good === good ? { mix: mix.id, undo: true } : { mix: mix.id, good } };
+}
+
 /** Toast text for a like/dislike ack. Says when a dislike also skipped the song. */
 export function tasteToast(kind, undo, ack) {
   const r = isObj(ack) && isObj(ack.result) ? ack.result : null;

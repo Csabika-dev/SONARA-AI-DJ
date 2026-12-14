@@ -257,3 +257,44 @@ describe('session: implicit taste', () => {
     assert.equal(env.taste.entry(id).skips, 1, 'heard 5 s, not 125 s');
   });
 });
+
+describe('session: rating the mix', () => {
+  const pair = () => [makeTrack('t1'), makeTrack('t2'), makeTrack('t3')];
+
+  test('rateMix marks the moves of the last mix, can be changed and undone, and is pinned to that mix', async () => {
+    const env = setup({ tracks: pair() });
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    assert.equal(env.session.getState().mix, null);
+    await assert.rejects(env.session.rateMix({ good: true }), /no mix to rate/);
+    await playTo(env, 299);
+    const { mix } = env.session.getState();
+    assert.equal(mix.good, null);
+    assert.ok(mix.label);
+    const marks = () => env.taste.toJSON().moves;
+
+    assert.deepEqual(await env.session.rateMix({ good: true, mix: mix.id }), { mix: mix.id, label: mix.label, good: true });
+    const keys = Object.keys(marks());
+    assert.ok(keys.length >= 4 && keys.every((k) => marks()[k][0] === 1 && marks()[k][1] === 0), JSON.stringify(marks()));
+    await env.session.rateMix({ good: true });
+    assert.equal(marks()[keys[0]][0], 1, 'pressed twice counts once');
+    await env.session.rateMix({ good: false });
+    assert.deepEqual(marks()[keys[0]], [0, 1]);
+    assert.equal(env.session.getState().mix.good, false);
+    await env.session.rateMix({ undo: true });
+    assert.equal(marks(), undefined, 'nothing left');
+    await assert.rejects(env.session.rateMix({ good: true, mix: mix.id + 1 }), /next one has already begun/);
+    await assert.rejects(env.session.rateMix({}), /true or false/);
+    await env.session.stop();
+    assert.equal(env.session.getState().mix, null);
+  });
+
+  test('a mix that did not happen can not be rated', async () => {
+    const env = setup({ tracks: pair() });
+    await env.session.start({ moodId: 'techno' });
+    await flush();
+    env.performer.runTransition = () => Promise.reject(new Error('deck broke'));
+    await playTo(env, 299);
+    assert.equal(env.session.getState().mix, null);
+  });
+});

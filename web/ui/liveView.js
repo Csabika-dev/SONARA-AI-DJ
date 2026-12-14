@@ -239,11 +239,18 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   const xWhen = h('span.xfade-when.num');
   const xApproach = h('div.xfade-approach');
   const xKnob = h('div.xfade-knob');
+  // Rate the mix itself: the DJ uses its moves more (or less) often. Stays up until the next mix; a second press undoes.
+  const mixButton = (good) => h(`button.btn-mix.${good ? 'btn-mix-good' : 'btn-mix-bad'}`, { type: 'button', 'aria-pressed': 'false', onclick: () => rateMix(good) },
+    icon(good ? 'like' : 'dislike'), h('span', {}, L(good ? 'live.mixGood' : 'live.mixBad')));
+  const mixGood = mixButton(true);
+  const mixBad = mixButton(false);
+  const mixRate = h('div.mix-rate', { role: 'group', 'aria-label': L('live.mixRate'), hidden: true }, h('span.mix-rate-label', {}, L('live.mixRate')), mixGood, mixBad);
   const xfade = h('div.xfade', { 'data-phase': 'idle' },
     // No live region here: the countdown changes every second. The next deck's tag announces "Mixing in".
     h('div.xfade-text', {}, h('span.xfade-label', {}, L('live.xfade')), xStyle, xWhen),
     h('div.xfade-rail', { 'aria-hidden': 'true' },
-      h('span.xfade-end', {}, 'A'), h('div.xfade-track', {}, xApproach, xKnob), h('span.xfade-end', {}, 'B')));
+      h('span.xfade-end', {}, 'A'), h('div.xfade-track', {}, xApproach, xKnob), h('span.xfade-end', {}, 'B')),
+    mixRate);
 
   // ---- transport
   const pauseBtn = h('button.btn-round.btn-pause', { type: 'button', 'aria-keyshortcuts': 'Space', onclick: togglePause });
@@ -387,6 +394,24 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     if (undo) toast(undo.message, { action: { label: t('common.undo'), onClick: () => run(controller, undo.cmd, undo.args) } });
   }
 
+  function rateMix(good) {
+    const cmd = mixCommand(good, lastState);
+    if (cmd) run(controller, cmd.cmd, cmd.args);
+  }
+
+  function renderMix(state) {
+    const mix = state.running ? state.mix : null;
+    if (mixRate.hasAttribute('hidden') === Boolean(mix)) {
+      if (mix) mixRate.removeAttribute('hidden'); else mixRate.setAttribute('hidden', '');
+    }
+    if (!mix) return;
+    for (const [btn, good] of [[mixGood, true], [mixBad, false]]) {
+      const pressed = String(mix.good === good);
+      if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed);
+    }
+    if (mixRate.title !== mix.label) mixRate.title = mix.label;
+  }
+
   function renderTaste(state) {
     const liked = state.running ? state.current?.liked ?? null : null;
     const enabled = state.running && !!state.track;
@@ -479,6 +504,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     if (!state.running && stopArmed) disarmStop();
     renderStop();
     renderTaste(state);
+    renderMix(state);
     setSlider(volume, state.volume);
     setFlag(el, '.is-paused', state.paused);
     setFlag(el, '.is-running', state.running);
@@ -655,6 +681,12 @@ export function tasteCommand(kind, state) {
   if (trackId) args.trackId = trackId;
   if (pressed) args.undo = true;
   return { cmd: kind, args };
+}
+
+/** The command a "Good mix" / "Bad mix" press sends, pinned to the mix on screen; null without one (pure; for tests). */
+export function mixCommand(good, state) {
+  if (!state?.running || !state.mix) return null;
+  return { cmd: 'rateMix', args: state.mix.good === good ? { mix: state.mix.id, undo: true } : { mix: state.mix.id, good } };
 }
 
 /**

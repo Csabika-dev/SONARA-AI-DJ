@@ -10,7 +10,7 @@ import { BassBoostControls, EqControls, IntensityControl } from '../components/C
 import { HeroVolume } from '../components/HeroVolume';
 import { CastCard } from '../components/CastCard';
 import { GLASS_SHADOW, GlassButtonGroup, GlassLayers, GlassSurface, PressableScale } from '../components/Glass';
-import { FeedbackButtons, ListeningAhead, PlannerTag } from '../components/LiveExtras';
+import { FeedbackButtons, ListeningAhead, MixButtons, PlannerTag } from '../components/LiveExtras';
 import { Card, Divider, SectionLabel } from '../components/ui';
 import { useChromeScroll } from '../components/Chrome';
 import { PauseGlyph, PlayGlyph, SkipGlyph } from '../components/Glyphs';
@@ -180,6 +180,7 @@ export function PlayScreen({ onPickMood }) {
         ) : null}
 
         {running && track ? <FeedbackButtons state={s} /> : null}
+        {running && track ? <MixButtons state={s} /> : null}
       </Card>
 
       {/* Main control */}

@@ -14,6 +14,7 @@
 //   the status asks the user to click the SONARA icon on that deck tab.
 
 import { scheduleEvents } from '../audio/automation.js';
+import { createSoundDelay } from './soundDelay.js';
 import { beatPhaseError, phaseCorrectionRate } from '../audio/dsp-curves.js';
 import { unplayable, createListeners, isAnalysed, alignedStart, rebaseEvents } from './common.js';
 
@@ -22,6 +23,8 @@ const DECK_NEUTRAL = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 200
 const MASTER_NEUTRAL = { bassPunch: 0 };
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const LEAD_S = 0.05;
+const LISTEN_S = 6;            // how long to listen to the live deck to find its beats (soundDelay.js) …
+const LISTEN_EVERY_MS = 12_000; // … and how often
 const RESET_GLIDE_S = 0.5;
 const DUCK_S = 0.3; // fade a deck that hit an ad out over this
 const UNDUCK_S = 1; // and back in after the ad
@@ -110,6 +113,25 @@ export function createCapturePerformer({
 
   const now = () => engine.context.currentTime;
   const deckOf = (d) => engine.decks[d];
+
+  // ---- what is heard, not what the tab reports -----------------------------------------------------
+
+  const sound = createSoundDelay({
+    position: (d) => bridge.position(d),
+    rate: (d) => state[d].rate,
+    track: (d) => {
+      const st = state[d];
+      const measurable = st.playing && !st.ad && !st.ended && !st.prelisten && !pausedDecks && isAnalysed(st.track) && st.track.bpm > 0 && !bridge.isStale(d);
+      return measurable ? st.track : null;
+    },
+    record: (d, seconds) => deckOf(d).record({ seconds }),
+    now,
+    log,
+  });
+  /** Listen to the live deck now and then; during a mix the beat lock listens to the incoming one. */
+  const listenTimer = typeof deckOf('A').record === 'function'
+    ? timers.setInterval(() => { if (live && !active && !pendingTransition) sound.listen(live, LISTEN_S); }, LISTEN_EVERY_MS)
+    : null;
 
   function newDeckState() {
     return {
@@ -500,12 +522,20 @@ export function createCapturePerformer({
     const outBeat = { bpm: a.bpm, offset: a.structure?.beatOffset ?? 0 };
     const inBeat = { bpm: b.bpm, offset: b.structure?.beatOffset ?? 0 };
     let lastError = null;
+    let learned = false;
+    const began = now();
     tr.syncError = () => lastError;
     const timer = timers.setInterval(() => {
       if (tr.done || pausedDecks) return;
       if (!state[tr.from].playing || !state[tr.to].playing || state[tr.to].ad || state[tr.from].ad) return;
       if (bridge.isStale(tr.from) || bridge.isStale(tr.to)) return;
-      const err = beatPhaseError(bridge.position(tr.from), outBeat, bridge.position(tr.to), inBeat);
+      if (now() - began < 0.4) return; // the tab is still starting: its position means nothing yet
+      if (!learned && tr.playAt !== undefined && now() - tr.playAt > 0.8) {
+        learned = true;
+        sound.started(tr.to, { at: tr.playAt, cue: Number(tr.plan.inCue) || 0 });
+      }
+      if (typeof deckOf(tr.to).record === 'function') sound.listen(tr.to, Math.max(2.5, Math.min(4, 300 / b.bpm)));
+      const err = beatPhaseError(sound.heard(tr.from), outBeat, sound.heard(tr.to), inBeat);
       lastError = err;
       sendRate(tr.to, phaseCorrectionRate(baseRate, err, { gain: 0.1, maxNudge: 0.02, deadband: 0.02 }));
     }, syncIntervalMs);
@@ -609,6 +639,14 @@ export function createCapturePerformer({
     })();
   }
 
+  /** The plan's events with the incoming fader closed until its play event (it is started a little before that). */
+  function silentUntilPlay(events) {
+    const play = events.find((e) => e.deck === 'in' && e.param === 'play');
+    const first = events.filter((e) => e.deck === 'in' && e.param === 'gain').sort((x, y) => x.t - y.t)[0];
+    const open = first && first.t <= play.t + 1e-6 ? [] : [{ t: play.t, deck: 'in', param: 'gain', value: 1, ramp: 'set' }];
+    return [{ t: 0, deck: 'in', param: 'gain', value: 0, ramp: 'set' }, ...open, ...events];
+  }
+
   function startTransition(plan, from, to) {
     if (active) completeTransition(active);
     const fresh = new Map();
@@ -622,13 +660,21 @@ export function createCapturePerformer({
     }
     state[to].ducked = false;
     state[to].handedOff = false;
-    const start = alignedStart(plan, { now: now(), position: bridge.position(from), rate: state[from].rate, lead: LEAD_S });
+    const start = alignedStart(plan, { now: now(), position: sound.heard(from), rate: state[from].rate, lead: LEAD_S });
     if (plan.echoTime > 0) engine.master?.setEchoTime?.(plan.echoTime);
-    const actions = scheduleEvents(withActions(plan), makeResolver(from, to, fresh), start);
+    const early = sound.startDelay(to);
+    const events = early > 0 ? silentUntilPlay(withActions(plan)) : withActions(plan);
+    if (early > 0) deckParam(to, 'gain')?.setValueAtTime?.(0, now());
+    const actions = scheduleEvents(events, makeResolver(from, to, fresh), start);
     return new Promise((resolve, reject) => {
       const tr = { plan, from, to, start, timers: new Set(), stopSync: null, resolve, reject, done: false };
       active = tr;
-      for (const a of actions) scheduleAt(tr.timers, a.at, () => runAction(tr, a));
+      for (const a of actions) {
+        // A tab needs a moment until its sound is here: tell it to play that much earlier (its fader is closed).
+        const at = a.deck === 'in' && a.action === 'play' ? Math.max(now(), a.at - early) : a.at;
+        if (at !== a.at || (a.deck === 'in' && a.action === 'play')) tr.playAt = at;
+        scheduleAt(tr.timers, at, () => runAction(tr, a));
+      }
       if (plan.bailout) scheduleAt(tr.timers, start + plan.bailout.at, () => checkLock(tr));
     });
   }
@@ -811,6 +857,7 @@ export function createCapturePerformer({
     }
     if (seq !== st.loadSeq) throw superseded(track);
     st.loading = false;
+    sound.reset(deck);
     st.track = track;
     st.ended = false;
     const after = bridge.getState(deck);
@@ -824,7 +871,14 @@ export function createCapturePerformer({
 
   function play(deck) {
     assertDeck(deck);
-    if (!state[deck].track) throw new Error(`Deck ${deck} has no track loaded`);
+    const st = state[deck];
+    if (!st.track) throw new Error(`Deck ${deck} has no track loaded`);
+    if (!st.playing && st.stream && !pausedDecks) { // learn from this start how long the tabs take
+      const at = now(), cue = bridge.position(deck), seq = st.loadSeq, rate = st.rate;
+      timers.setTimeout(() => {
+        if (!disposed && st.playing && !st.ad && !pausedDecks && !suspended && st.loadSeq === seq && st.rate === rate) sound.started(deck, { at, cue });
+      }, 1500);
+    }
     startDeck(deck).catch((err) => fail(deck, TRACK_ERRORS.has(err.code)
       ? unplayable(`Deck ${deck} failed to play: ${err.message}`, err)
       : Object.assign(new Error(`Deck ${deck} failed to play: ${err.message}`), { code: err.code || 'PLAY_FAILED', cause: err })));
@@ -894,7 +948,7 @@ export function createCapturePerformer({
     const st = state[deck];
     if (!st.track || !Array.isArray(events) || !events.length) return;
     const rate = st.rate || 1;
-    const delay = (atTrackTime - bridge.position(deck)) / rate;
+    const delay = (atTrackTime - sound.heard(deck)) / rate;
     if (!Number.isFinite(delay) || delay < -0.5) {
       log('info', `Skipped automation on deck ${deck}: its start time has passed`);
       return;
@@ -978,6 +1032,7 @@ export function createCapturePerformer({
     cancelPendingTransition('performer disposed');
     if (active) abortTransition(active, Object.assign(new Error('performer disposed'), { code: 'ABORTED' }));
     disposed = true;
+    if (listenTimer !== null) timers.clearInterval(listenTimer);
     for (const d of DECKS) {
       cancelGlide(d);
       abortPrelisten(d);
@@ -994,6 +1049,8 @@ export function createCapturePerformer({
     /** `aligned`: transitions start on the beat grid (hand them over early); `loops`: the beat loopers are ready. */
     capabilities: {
       tempo: true, eq: true, fx: true, reverb: true, aligned: true,
+      /** Seconds before `outStart` the session should hand a plan over. */
+      get lead() { return 0.4 + Math.max(sound.startDelay('A'), sound.startDelay('B')); },
       get loops() { return engine.canLoop?.() === true; },
     },
     load,

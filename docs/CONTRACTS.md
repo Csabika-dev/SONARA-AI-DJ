@@ -72,11 +72,12 @@ Existing: `camelot.js` (`toCamelot, fromCamelot, parseCamelot, keyNameToCamelot,
   params: `gain` (0..1 linear), `eqLow`, `eqMid`, `eqHigh` (dB, −40..+6), `hpf`, `lpf` (Hz 20..20000), `echo` (send 0..1), `play` (value ignored), `stop` (value ignored), `bassPunch` (master, dB 0..3). Events sorted by `t`; plan must start the `in` deck with a `play` event and end with a `stop` on `out`.
   - Invariant (tested): at no time are both decks' `eqLow` above −10 dB while both `gain` > 0.3 (no low-frequency clash) for `blend` and `bassSwap`.
   - Without structure info: outStart = `duration_A − overlap − 8` (estimate); YouTube `crossfade` uses an equal-power gain curve over 8–14 s.
-- Option `perform: { memory, seed }` improvises the plan (`performance.js`, ARCHITECTURE §5). Same shape, plus `moves`
+- Option `perform: { memory, seed, moment?, liking? }` improvises the plan (`performance.js`, ARCHITECTURE §5). Same shape, plus `moves`
   (one per slot; the session passes the last six back as `memory`), `handover` and `beat` (s), `echoTime` (s),
   `hold: { from } | null` (the outgoing track is looped and may end underneath) and `bailout: { at, maxError, events } |
   null` (replaces the rest of the plan when the beats are not locked at `at`). Extra deck params: `reverb` 0..1, `loop`
-  in seconds (0 = off; only ever *set*, never ramped). Performer capabilities: `loops`, `reverb`, `aligned`.
+  in seconds (0 = off; only ever *set*, never ramped). Performer capabilities: `loops`, `reverb`, `aligned`,
+  `lead` (seconds before `outStart` at which an aligned performer wants the plan; default 0.4).
 - `describeTransition(plan, b)` → plain sentence for the UI ("Smooth blend into Strobe").
 
 ### `fxAutomation.js`

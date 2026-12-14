@@ -352,7 +352,8 @@ function createDeck(ctx, { mixBus, echoBus, reverbBus, openTap }) {
   // --- recorder tap ------------------------------------------------------------
   /**
    * Record this deck's input (pre-mute, pre-EQ, pre-fader) as mono. The tap never feeds the mix: it ends in a
-   * silent sink. Resolves a Float32Array of round(seconds × sampleRate) samples with `.sampleRate` set.
+   * silent sink. Resolves a Float32Array of round(seconds × sampleRate) samples with `.sampleRate` set,
+   * and `.startTime` (context time of the first sample) where the browser has AudioWorklet.
    * Rejects with `.code` 'ABORTED' (signal), 'STREAM_ENDED' (stream detached/ended), 'RECORD_TIMEOUT',
    * 'RECORDER_UNAVAILABLE'; rejections carry the samples captured so far in `err.partial`.
    */
@@ -367,6 +368,7 @@ function createDeck(ctx, { mixBus, echoBus, reverbBus, openTap }) {
     const assembler = createChunkAssembler(frames);
     return new Promise((resolve, reject) => {
       let tap = null;
+      let startedAt; // context time of the first sample (AudioWorklet only)
       let finished = false;
       let timer = null;
       const entry = { fail: (err) => finish(err) };
@@ -389,14 +391,16 @@ function createDeck(ctx, { mixBus, echoBus, reverbBus, openTap }) {
         } else {
           const samples = assembler.result();
           samples.sampleRate = ctx.sampleRate;
+          if (startedAt !== undefined) samples.startTime = startedAt;
           resolve(samples);
         }
       }
 
       recordings.add(entry);
       signal?.addEventListener?.('abort', onAbort, { once: true });
-      openTap(frames, (chunk) => {
+      openTap(frames, (chunk, startTime) => {
         if (finished) return;
+        if (startedAt === undefined) startedAt = startTime;
         assembler.push(chunk);
         if (assembler.done) finish(null);
       }).then((t) => {
@@ -526,7 +530,7 @@ function createTapFactory(ctx, { sink, workletUrl, WorkletNode }) {
     });
     node.port.onmessage = (event) => {
       const msg = event.data;
-      if (msg && msg.type === 'chunk' && msg.chunk) onChunk(msg.chunk);
+      if (msg && msg.type === 'chunk' && msg.chunk) onChunk(msg.chunk, Number.isFinite(msg.frame) ? msg.frame / ctx.sampleRate : undefined);
     };
     node.connect(sink);
     return {

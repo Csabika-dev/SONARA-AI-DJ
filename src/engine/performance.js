@@ -450,7 +450,8 @@ function freshness(slot, name, def, memory) {
 function choose(slot, ctx, allowed) {
   const options = Object.entries(SLOTS[slot])
     .filter(([name, def]) => (!def.loops || ctx.canLoop) && (!def.reverb || ctx.hasReverb) && (def.flash ?? 0) <= ctx.budget && allowed(def, name))
-    .map(([name, def]) => ({ name, def, w: Math.max(0, def.weight(ctx)) ** 1.6 * freshness(slot, name, def, ctx.memory) }))
+    .map(([name, def]) => ({ name, def, w: Math.max(0, def.weight(ctx)) ** 1.6 * freshness(slot, name, def, ctx.memory)
+      * ctx.liking(slot, name) * (ctx.big ? 1 + 1.5 * (def.flash ?? 0) : 1) }))
     .filter((o) => o.w > 0);
   if (!options.length) throw new Conflict(`no ${slot} move fits`);
   let r = ctx.random() * options.reduce((s, o) => s + o.w, 0);
@@ -460,6 +461,24 @@ function choose(slot, ctx, allowed) {
 }
 
 const flashBudget = (intensity) => (intensity < 0.35 ? 0.5 : intensity < 0.65 ? 1.5 : 2.5);
+/** How much a past transition (its `moves`) drew attention to itself. */
+export const flashOf = (moves) => Object.entries(moves ?? {}).reduce((sum, [slot, name]) => sum + (SLOTS[slot]?.[name]?.flash ?? 0), 0);
+
+/**
+ * A night has a shape: smooth mixes while it warms up, nothing spent right before the peak, then the big moments, and
+ * never two of those in a row. → { intensity, budget, big } for this transition.
+ */
+function occasion(intensity, moment, memory) {
+  if (!moment) return { intensity, budget: flashBudget(intensity), big: false };
+  const level = clamp(intensity + (clamp(moment.level) - 0.5) * 0.6);
+  let budget = flashBudget(level);
+  if (moment.phase === 'before') return { intensity: level, budget: Math.min(budget, 0.5), big: false };
+  const big = level >= 0.5 && (moment.phase === 'peak' || moment.phase === 'steady') && !memory.slice(0, 3).some((past) => flashOf(past) >= BIG);
+  if (big) budget = Math.max(budget, 3);
+  else if (flashOf(memory[0]) >= BIG) budget = Math.min(budget, 1);
+  return { intensity: level, budget, big };
+}
+const BIG = 2;
 
 /** Beats between the entry and the handover. */
 function overlapLength(x, random) {
@@ -477,7 +496,7 @@ function overlapLength(x, random) {
 function compose(a, b, x, opts, random) {
   const { beat } = x.ga;
   const pre = overlapLength(x, random);
-  const ctx = { x, random, pre, memory: opts.memory, canLoop: opts.canLoop, hasReverb: opts.hasReverb, budget: flashBudget(x.intensity) };
+  const ctx = { ...opts, x, random, pre };
   const picked = {};
 
   picked.entry = choose('entry', ctx, () => true);
@@ -525,7 +544,7 @@ function compose(a, b, x, opts, random) {
 /** Tempos that can't be matched: the current track performs its own ending, the next one starts on the beat it leaves. */
 function composeSolo(a, b, x, opts, random) {
   const { beat } = x.ga;
-  const ctx = { x, random, pre: 8, memory: opts.memory, canLoop: opts.canLoop, hasReverb: opts.hasReverb, budget: flashBudget(x.intensity) };
+  const ctx = { ...opts, x, random, pre: 8 };
   const H = 8;
   const picked = { entry: 'solo', setup: 'ride', handover: 'solo' };
   picked.tension = choose('tension', ctx, () => true);
@@ -618,19 +637,24 @@ function describe(picked) {
  *   capabilities  { tempo, eq, fx, loops, reverb }
  *   intensity     0..1
  *   memory        the `moves` of the last transitions, newest first: what was just done is not done again
+ *   moment        where in the night this is (journey.js setMoment): big moves are kept for the peak
+ *   liking        (slot, move) → weight: what the listener thinks of earlier mixes (taste.js moveWeight)
  *   earliest      seconds into A before which nothing may start
  *   seed          anything that identifies this point of the set
  */
-export function planPerformance(a, b, { capabilities = {}, intensity = 0.5, memory = [], earliest, seed = '' } = {}) {
+export function planPerformance(a, b, { capabilities = {}, intensity = 0.5, memory = [], moment = null, liking = () => 1, earliest, seed = '' } = {}) {
   if (!capabilities.eq || !capabilities.fx || !(a?.bpm > 0) || !(b?.bpm > 0) || !a.structure || !b.structure) return null;
   if (!(a.duration > 0) || !(b.duration > 0) || (a.meter ?? 4) !== 4 || (b.meter ?? 4) !== 4) return null;
-  const x = assessPair(a, b, { intensity, tempo: Boolean(capabilities.tempo) });
+  const { intensity: heat, budget, big } = occasion(intensity, moment, memory);
+  const x = assessPair(a, b, { intensity: heat, tempo: Boolean(capabilities.tempo) });
   const random = seeded(`${a.id}|${b.id}|${seed}`);
-  const opts = { memory, canLoop: Boolean(capabilities.loops), hasReverb: Boolean(capabilities.reverb), earliest };
+  const opts = { memory, liking, budget, big, canLoop: Boolean(capabilities.loops), hasReverb: Boolean(capabilities.reverb), earliest };
   let c = null;
-  for (let attempt = 0; attempt < 12 && !c; attempt++) {
+  // A big moment is worth a few more ideas until one of them really is one.
+  for (let attempt = 0; attempt < 12 && !(c && (!big || flashOf(c.picked) >= BIG)); attempt++) {
     try {
-      c = (x.matched ? compose : composeSolo)(a, b, x, opts, random);
+      const idea = (x.matched ? compose : composeSolo)(a, b, x, opts, random);
+      if (!c || flashOf(idea.picked) > flashOf(c.picked)) c = idea;
     } catch (err) {
       if (!(err instanceof Conflict)) throw err; // otherwise these moves don't go together here: decide again
     }

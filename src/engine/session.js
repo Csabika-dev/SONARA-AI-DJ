@@ -3,7 +3,7 @@
 // playback/discovery failures. Pure orchestration: all I/O goes through the injected catalog/performer/planner.
 
 import { getMood } from './moods.js';
-import { applyThemeToSpec, journeyFromMood, journeyFromSpec, parseMoodText, targetAt } from './journey.js';
+import { applyThemeToSpec, journeyFromMood, journeyFromSpec, parseMoodText, setMoment, targetAt } from './journey.js';
 import { pickNext } from './selector.js';
 import { planTransition, planInstantStart, describeTransition } from './transitions.js';
 import { planDropBuild } from './fxAutomation.js';
@@ -80,6 +80,8 @@ export class DJSession {
   #transitioning = false;
   #skipOnArrival = null; // track id disliked/banned while it was mixing in: skipped as soon as it becomes current
   #moves = [];          // what the last transitions were made of (performance.js), newest first
+  #mix = null;          // the last (or running) performed transition: { id, moves, label, good: true | false | null }
+  #mixCount = 0;
   #booting = false;
   #lastEmit = 0;
   #pauseStartedAt = 0;
@@ -170,7 +172,10 @@ export class DJSession {
   }
 
   /** How early a transition is handed over: a performer that puts it on the exact beat needs a head start. */
-  get #startLead() { return this.performer.capabilities?.aligned ? ALIGN_LEAD_S : 0; }
+  get #startLead() {
+    const c = this.performer.capabilities;
+    return c?.aligned ? (Number.isFinite(c.lead) ? c.lead : ALIGN_LEAD_S) : 0;
+  }
 
   /** Plan the journey, find and start the first track. Resolves once the first track plays (or no track could). */
   async start(options = {}) {
@@ -364,6 +369,27 @@ export class DJSession {
     const skipped = await this.#moveAway(track, where);
     this.#emit();
     return { ...this.#tasteResult(track, this.taste.liked(track.id), skipped), banned: true };
+  }
+
+  /**
+   * The last (or running) mix was good or bad: the moves it was made of are used more or less often from now on.
+   * `undo` takes the rating back. `mix` (DJState.mix.id) protects a press that races the next mix.
+   * → { mix, label, good: true | false | null }
+   */
+  async rateMix({ good, mix, undo = false } = {}) {
+    if (!this.taste?.rateMix) throw new Error('Taste learning is not available');
+    const last = this.running ? this.#mix : null;
+    if (!last) throw new Error('There is no mix to rate yet');
+    if (mix !== undefined && mix !== null && mix !== last.id) throw new Error('That mix is over: the next one has already begun');
+    if (!undo && typeof good !== 'boolean') throw new Error('good must be true or false');
+    const rating = undo ? null : good;
+    if (rating !== last.good) {
+      this.taste.rateMix(last.moves, rating, last.good);
+      last.good = rating;
+      this.#log('info', `${rating === null ? 'Mix rating removed' : rating ? 'Good mix' : 'Bad mix'}: ${last.label}`);
+    }
+    this.#emit();
+    return { mix: last.id, label: last.label, good: last.good };
   }
 
   #tasteResult(track, liked, skipped) {
@@ -678,6 +704,8 @@ export class DJSession {
       queue: this.#queue.map((t) => ({ title: t.title, artist: t.artist })),
       // Taste: the playing track's id and explicit rating (true = liked, false = disliked, null = none).
       current: cur ? { trackId: cur.track.id == null ? null : String(cur.track.id), liked: this.#likedOf(cur.track) } : null,
+      // The mix that can be rated with rateMix (performed ones only), null when there is none.
+      mix: this.running && this.#mix && this.taste?.rateMix ? { id: this.#mix.id, label: this.#mix.label, good: this.#mix.good } : null,
       // Remix Studio phase 5: { auto, pending, ready, suggestions } from the remix director (null without one).
       remix: this.#remixState(),
     };
@@ -1177,8 +1205,12 @@ export class DJSession {
         const pos = this.#position(cur.deck, cur.lastPos);
         const remainingMin = Math.max(0, a.duration - pos) / 60;
         const opts = { capabilities: this.capabilities, intensity: this.intensity };
+        const perform = {
+          memory: this.#moves, seed: this.tracksPlayed, moment: setMoment(this.journey, this.#journeyElapsedMin(remainingMin)),
+          ...(this.taste?.moveWeight ? { liking: (slot, name) => this.taste.moveWeight(slot, name) } : {}),
+        };
         const makePlan = (track) => {
-          const plan = planTransition(a, track, { ...opts, perform: { memory: this.#moves, seed: this.tracksPlayed } });
+          const plan = planTransition(a, track, { ...opts, perform });
           // Too late for the planned phrase (short track, late plan): take the next bar line instead.
           const now = this.#position(cur.deck, cur.lastPos);
           return plan.outStart >= now + MIN_LEAD_S ? plan : planTransition(a, track, { ...opts, earliest: now + MIN_LEAD_S, quick: true });
@@ -1218,11 +1250,14 @@ export class DJSession {
     if (!next || !cur || this.#transitioning) return;
     const how = { style: next.plan?.style ?? null, atMs: this.#activeMs() }; // the incoming track starts now
     this.#transitioning = true;
+    const lastMix = this.#mix;
+    this.#mix = next.plan.moves ? { id: ++this.#mixCount, moves: next.plan.moves, label: describeTransition(next.plan, next.track), good: null } : null;
     this.#setStatus(describeTransition(next.plan, next.track));
     try {
       await this.performer.runTransition(next.plan, { from: cur.deck, to: next.deck });
     } catch (e) {
       if (gen !== this.#gen) return;
+      if (this.#current === cur && this.#isPlaying(cur.deck)) this.#mix = lastMix; // this mix did not happen
       if (e?.code === 'AD' && this.#next === next && this.#current === cur && this.#isPlaying(cur.deck)) {
         // An ad is showing on the incoming deck (capture mode): the outgoing track still plays, so keep it and try
         // the transition again a little later instead of cutting into silence.
@@ -1426,6 +1461,7 @@ export class DJSession {
     this.paused = false;
     this.#pausedTotal = 0;
     this.#pauseStartedAt = 0;
+    this.#mix = null;
     this.tracksPlayed = 0;
   }
 

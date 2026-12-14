@@ -13,6 +13,7 @@ import {
   plannerLabel,
   ratingAfter,
   ratingKey,
+  mixCommand,
   tasteCommand,
   tasteToast,
 } from '../src/live.js';
@@ -111,6 +112,17 @@ describe('listeningAhead', () => {
     const v = listeningAhead({ next: { analysis: { status: 'running' } } });
     assert.equal(v.title, 'Unknown title');
     assert.equal(v.artist, '');
+  });
+});
+
+describe('mixCommand', () => {
+  test('rates the mix on screen, a second press undoes, nothing without a mix', () => {
+    const state = (good) => ({ running: true, track: { title: 'x' }, mix: { id: 4, label: 'Blend', good } });
+    assert.deepEqual(mixCommand(true, state(null)), { cmd: 'rateMix', args: { mix: 4, good: true } });
+    assert.deepEqual(mixCommand(false, state(true)), { cmd: 'rateMix', args: { mix: 4, good: false } });
+    assert.deepEqual(mixCommand(false, state(false)), { cmd: 'rateMix', args: { mix: 4, undo: true } });
+    assert.equal(mixCommand(true, { running: true, track: {} }), null);
+    assert.equal(mixCommand(true, null), null);
   });
 });
 
