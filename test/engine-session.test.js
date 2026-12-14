@@ -141,7 +141,7 @@ describe('session: start and the normal flow', () => {
     assert.equal(st.running, true);
     assert.equal(st.paused, false);
     assert.equal(st.provider, 'local');
-    assert.deepEqual(st.capabilities, { tempo: true, eq: true, fx: true });
+    assert.deepEqual(st.capabilities, { tempo: true, eq: true, fx: true, loops: false });
     assert.deepEqual(st.mood, { id: 'techno', label: 'Techno' });
     assert.ok(st.track && st.track.title.startsWith('Song'));
     assert.equal(st.session.tracksPlayed, 1);
@@ -170,7 +170,7 @@ describe('session: start and the normal flow', () => {
     const grid = phraseGrid(env.performer.decks.A.track);
     const outStart = st.transition.inSeconds; // position is 0
     assert.ok(Math.abs((outStart - grid.offset) / grid.phrase - Math.round((outStart - grid.offset) / grid.phrase)) < 1e-3);
-    assert.equal(outStart, 240, 'at the outro');
+    assert.ok(outStart >= 200 && outStart <= 240, 'the mix starts at the outro or leads up to it');
     assert.match(st.transition.label, /into Song/);
   });
 
@@ -180,10 +180,11 @@ describe('session: start and the normal flow', () => {
     await flush();
     const first = env.session.getState().track.title;
     const nextTitle = env.session.getState().upcoming[0].title;
-    playTo(env, 239.5);
+    const outStart = env.session.getState().transition.inSeconds; // position is 0
+    playTo(env, outStart - 0.5);
     await flush();
     assert.equal(env.performer.transitions.length, 0, 'not before outStart');
-    playTo(env, 240);
+    playTo(env, outStart);
     await flush();
     assert.equal(env.performer.transitions.length, 1);
     const { plan, from, to } = env.performer.transitions[0];

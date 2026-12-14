@@ -262,6 +262,36 @@ Only `4001` and `4401` (plus `1008`, `4003`, `4403`, reserved for auth) mean "pa
 | `cut` | High energy and B has a drop near its start | Hard cut on the phrase boundary straight into B's drop. |
 | `crossfade` | YouTube mode (volume is the only control) | Equal-power volume crossfade over the outro, timed from estimated outro length. |
 
+### Performed transitions (`src/engine/performance.js`)
+
+With EQ, effects and two analysed tracks in 4/4, the session does not play one of these recipes but improvises: the
+mix is put together from one move per slot, and the closest style above is only its label.
+
+| Slot | Moves |
+|---|---|
+| Entry of the new track | blend, percussion only, filter opening, off-beat chops, straight on the drop |
+| Set-up of the old one | ride, thinning out, outro loop (8 → 4 beats), beat juggle |
+| Tension | none, loop roll (1 → ½ → ¼ beat), riser, bass gap |
+| Handover | bass swap, rolling swap, bass trade |
+| Exit | fade, echo, reverb, filter sweep, cut, chops, stutter |
+
+- **Choice**: weighted by what the analysis heard (is the ending repetitive, where do melodies or vocals overlap, do the
+  bass rhythms fit, keys, energy up or down, set intensity). The moves of the last six mixes are held back, and calm
+  sets have a small budget for flashy ones.
+- **Timing**: the new track is cued so that its drop or the end of its intro lands on the handover, which sits on a
+  phrase boundary of the old track. The session hands a plan over 0.4 s early and the performer starts it on the exact
+  beat. The echo follows the tempo.
+- **Safety**: moves write onto shared automation lanes that refuse conflicts, two bass lines never play together, and
+  when the beats are still more than 0.12 beats apart four beats before the handover the performer changes to a short
+  echo exit (`bailout`). If no combination fits, the recipe table above applies.
+- **Loops** are made on the deck's output (`src/audio/looper.js`, an AudioWorklet): the track runs on underneath, and
+  files and captured tabs behave the same. Without the worklet (the phone app) the loop moves are left out.
+- **Analysis** version 3 adds a per-bar profile (`mix`: bass, melody, repetition, groove). Local tracks are analysed
+  again in the background; cached YouTube analyses work without it, with neutral assumptions.
+
+`node scripts/render-transition.mjs songA songB` writes the old recipe and several performances to audio files and
+measures them (beat error, bass clash, loudness dips). Use it to judge changes by ear.
+
 ## 6. Known limitations
 
 - YouTube mode can't beatmatch, EQ or apply effects (see §1). Some YouTube videos refuse embedding (errors 101/150); the session skips them automatically.

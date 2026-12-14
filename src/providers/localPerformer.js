@@ -4,11 +4,11 @@
 // on the AudioContext clock (so pausing = suspending the context keeps everything in step).
 
 import { scheduleEvents } from '../audio/automation.js';
-import { unplayable, withTimeout, createListeners, isAnalysed } from './common.js';
+import { unplayable, withTimeout, createListeners, isAnalysed, alignedStart, rebaseEvents } from './common.js';
 
 const DECKS = ['A', 'B'];
 // Neutral deck strip: unity fader, flat EQ, filters wide open, no echo send.
-const DECK_NEUTRAL = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0 };
+const DECK_NEUTRAL = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0, reverb: 0, loop: 0 };
 const MASTER_NEUTRAL = { bassPunch: 0 };
 const LEAD_S = 0.05; // schedule slightly ahead so the first event isn't already in the past
 const RESET_GLIDE_S = 0.5; // in-deck params glide home over this after a transition
@@ -88,16 +88,16 @@ export function createLocalPerformer({
   /** Glide audible params back to neutral (no zipper/click) after a transition left them elsewhere. */
   function glideHome(params, seconds = RESET_GLIDE_S) {
     const t = now();
-    for (const { param, neutral } of params) {
+    for (const { param, neutral, jump } of params) {
       if (!param) continue;
       const v = Number.isFinite(param.value) ? param.value : neutral;
       param.cancelScheduledValues(t);
-      param.setValueAtTime(v, t);
-      if (Math.abs(v - neutral) > 1e-3) param.linearRampToValueAtTime(neutral, t + seconds);
+      param.setValueAtTime(jump ? neutral : v, t);
+      if (!jump && Math.abs(v - neutral) > 1e-3) param.linearRampToValueAtTime(neutral, t + seconds);
     }
   }
 
-  const deckParamList = (deck) => Object.entries(DECK_NEUTRAL).map(([n, neutral]) => ({ param: deckParam(deck, n), neutral }));
+  const deckParamList = (deck) => Object.entries(DECK_NEUTRAL).map(([n, neutral]) => ({ param: deckParam(deck, n), neutral, jump: n === 'loop' })); // a loop length can't glide
   const masterParamList = () => Object.entries(MASTER_NEUTRAL).map(([n, neutral]) => ({ param: masterParam(n), neutral }));
 
   // ---- clock-based scheduling (follows the AudioContext, so it freezes while suspended) -------------
@@ -144,7 +144,10 @@ export function createLocalPerformer({
     const onEnded = () => {
       clearStall(deck);
       st().playing = false;
-      if (active && active.from === deck) return completeTransition(active); // ran out mid-transition: just finish
+      if (active && active.from === deck) {
+        // Ran out mid-transition: just finish, unless the looper keeps it sounding to the end of the plan.
+        return holdsLoop(active) ? undefined : completeTransition(active);
+      }
       endedListeners.emit(deck);
     };
     const events = { error: onError, stalled: onStall, waiting: onStall, playing: onProgress, timeupdate: onProgress, ended: onEnded };
@@ -263,14 +266,37 @@ export function createLocalPerformer({
     if (Math.abs(inDeck.position() - inCue) > 0.05) seek(to, inCue);
     setRate(to, plan.inRate || 1);
 
-    const start = now() + LEAD_S;
+    const out = deckOf(from);
+    const start = alignedStart(plan, { now: now(), position: out.position(), rate: typeof out.rate === 'function' ? out.rate() : 1, lead: LEAD_S });
+    if (plan.echoTime > 0) engine.master?.setEchoTime?.(plan.echoTime);
     const actions = scheduleEvents(withActions(plan), makeResolver(from, to, fresh), start);
 
     return new Promise((resolve, reject) => {
       const tr = { plan, from, to, start, timers: new Set(), stopSync: null, resolve, reject, done: false };
       active = tr;
       for (const a of actions) scheduleAt(tr.timers, a.at, () => runAction(tr, a));
+      if (plan.bailout) scheduleAt(tr.timers, start + plan.bailout.at, () => checkLock(tr));
     });
+  }
+
+  /** True while the outgoing track is being looped: its source may end without anybody hearing it. */
+  function holdsLoop(tr) {
+    const { hold } = tr.plan;
+    return Boolean(hold && now() >= tr.start + hold.from && deckParam(tr.from, 'loop'));
+  }
+
+  /** Shortly before the handover: beats not locked? Then change the plan (performance.js, bailoutFor). */
+  function checkLock(tr) {
+    const { bailout } = tr.plan;
+    const error = tr.syncError?.();
+    if (tr.done || !Number.isFinite(error) || Math.abs(error) <= bailout.maxError) return;
+    log('info', `Beats are ${Math.round(Math.abs(error) * 100)} % of a beat apart: leaving through the echo instead`);
+    clearBag(tr.timers);
+    const at = now() + 0.02;
+    const events = rebaseEvents(bailout.events, tr.start, at);
+    tr.plan = { ...tr.plan, settle: { ...tr.plan.settle, after: bailout.events.at(-1).t } };
+    const actions = scheduleEvents(events, makeResolver(tr.from, tr.to, new Map()), at);
+    for (const a of actions) scheduleAt(tr.timers, a.at, () => runAction(tr, a));
   }
 
   function runAction(tr, { deck, action }) {
@@ -299,8 +325,10 @@ export function createLocalPerformer({
         deckOf(tr.to),
         { bpm: a.bpm, offset: a.structure?.beatOffset ?? 0 },
         { bpm: b.bpm, offset: b.structure?.beatOffset ?? 0 },
+        { catchUp: { gain: 0.2, maxNudge: 0.02 } }, // locked well before the bass changes hands
       );
       tr.stopSync = typeof sync === 'function' ? sync : sync?.stop?.bind(sync) || null;
+      tr.syncError = typeof sync?.error === 'function' ? () => sync.error() : null;
     } catch (err) {
       log('warn', `beatSync failed: ${err.message}`);
     }
@@ -490,7 +518,11 @@ export function createLocalPerformer({
   }
 
   return {
-    capabilities: { tempo: true, eq: true, fx: true },
+    /** `aligned`: transitions start on the beat grid (hand them over early); `loops`: the beat loopers are ready. */
+    capabilities: {
+      tempo: true, eq: true, fx: true, aligned: true,
+      get loops() { return engine.canLoop?.() === true; },
+    },
     load,
     play,
     pause,

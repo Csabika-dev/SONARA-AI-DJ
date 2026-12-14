@@ -52,6 +52,16 @@ export const AnalysisSchema = z.object({
   drift: opt(z.object({ detected: z.boolean(), ms: opt(num.min(0).max(1e5)) })),
   sectionLabels: z.array(region.extend({ label: z.enum(SECTION_LABELS) })).max(512).optional(),
   vocalRegions: z.array(region).max(2000).optional(),
+  // Version 3: what the mixing needs per bar (src/analysis/mixProfile.js).
+  mix: opt(z.object({
+    origin: num.min(-60).max(60),
+    barLen: num.positive().max(60),
+    low: z.array(unit).max(2000),
+    tone: z.array(unit).max(2000),
+    repeat: z.array(unit).max(2000),
+    grooveIn: z.array(unit).max(64),
+    grooveOut: z.array(unit).max(64),
+  })),
   version: z.number().int().min(0).max(1e6).optional(),
 });
 
@@ -88,6 +98,7 @@ export function trackFieldsFromAnalysis(a) {
     meterConfidence: a.meter?.confidence ?? null,
     sectionLabels: a.sectionLabels ?? [],
     vocalRegions: a.vocalRegions ?? null,
+    mix: a.mix ?? null,
     analysisVersion: analysisVersionOf(a),
     estimated: false,
     analyzed: true,

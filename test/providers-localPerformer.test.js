@@ -52,7 +52,7 @@ test('localPerformer: load uses the tokenised track URL and leaves the idle deck
   assert.equal(performer.isPlaying('B'), false);
   assert.equal(performer.isPlaying('A'), true);
   assert.equal(engine.decks.B.rate, 1.02);
-  assert.deepEqual(performer.capabilities, { tempo: true, eq: true, fx: true });
+  assert.deepEqual({ ...performer.capabilities }, { tempo: true, eq: true, fx: true, aligned: true, loops: false }, 'loops: this fake engine has no looper');
 });
 
 test('localPerformer: runTransition maps out/in, plays B at inCue with inRate, schedules events and stops A', async () => {
@@ -284,4 +284,35 @@ test('localPerformer: reloading the incoming deck aborts a running transition', 
   await reload;
   assert.equal(performer.isPlaying('A'), true);
   assert.equal(engine.decks.B.playing, false);
+});
+
+test('localPerformer: a held loop outlives its track; without one the mix just finishes', async () => {
+  for (const hold of [{ from: 4 }, null]) {
+    const { clock, engine, performer } = await setup();
+    engine.decks.A.param = ((param, loop) => (n) => (n === 'loop' ? loop : param(n)))(engine.decks.A.param, engine.decks.A.param('eqMid'));
+    const done = performer.runTransition({ ...blendPlan(), hold }, { from: 'A', to: 'B' });
+    clock.advance(10_000);
+    engine.decks.A.element.dispatch('ended');
+    assert.equal(performer.isTransitioning(), Boolean(hold));
+    clock.advance(31_000);
+    await done;
+    assert.equal(performer.isTransitioning(), false);
+    assert.equal(performer.isPlaying('B'), true);
+  }
+});
+
+test('localPerformer: beats not locked before the handover → the rest of the plan is replaced by plan B', async () => {
+  const bailout = { at: 10, maxError: 0.12, events: [{ t: 12, deck: 'in', param: 'gain', value: 1, ramp: 'linear' }, { t: 14, deck: 'out', param: 'stop', value: 0, ramp: 'set' }] };
+  for (const [error, seconds] of [[0.3, 14], [0.02, 30], [null, 30]]) {
+    const { clock, engine, performer } = await setup();
+    engine.beatSync = () => Object.assign(() => {}, { error: () => error });
+    let finished = false;
+    const done = performer.runTransition({ ...blendPlan(), bailout }, { from: 'A', to: 'B' }).then(() => { finished = true; });
+    clock.advance((seconds - 1) * 1000);
+    await flush();
+    assert.equal(finished, false, `error ${error}: still mixing after ${seconds - 1} s`);
+    clock.advance(1200);
+    await done;
+    assert.equal(performer.isPlaying('B'), true);
+  }
 });

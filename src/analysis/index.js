@@ -10,6 +10,7 @@ import { detectVocalRegions } from './vocals.js';
 import { labelSections } from './sections.js';
 import { ANALYSIS_VERSION } from './version.js';
 import { measureLoudness } from './loudness.js';
+import { computeMixProfile, PROFILE_BANDS } from './mixProfile.js';
 import { computeEnergy, computeDanceability, computeWaveform } from './energy.js';
 
 export { FFT, getFFT, hann, stft, decimate } from './dsp.js';
@@ -63,7 +64,7 @@ export function analyzeTrack(samples, sampleRate, opts = {}) {
   const sr = sampleRate / factor;
   progress(0.25);
 
-  const features = computeFeatures(y, sr);
+  const features = computeFeatures(y, sr, { vocal: true, bands: PROFILE_BANDS });
   progress(0.5);
   const tempo = detectTempo(y, sr, { features });
   progress(0.65);
@@ -75,6 +76,7 @@ export function analyzeTrack(samples, sampleRate, opts = {}) {
   const danceability = computeDanceability(tempo);
   const vocalRegions = opts.vocals && opts.vocals.samples ? detectVocalRegions(opts.vocals.samples, opts.vocals.sampleRate) : null;
   const sectionLabels = labelSections(structure, { duration, bars, vocalRegions });
+  const mix = computeMixProfile(features, tempo, bars);
   progress(1);
 
   return {
@@ -93,6 +95,7 @@ export function analyzeTrack(samples, sampleRate, opts = {}) {
     drift: { detected: tempo.drift, ms: tempo.driftMs },
     sectionLabels,
     ...(vocalRegions ? { vocalRegions } : {}),
+    ...(mix ? { mix } : {}),
     version: ANALYSIS_VERSION,
   };
 }

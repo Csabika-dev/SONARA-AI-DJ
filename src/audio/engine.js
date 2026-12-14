@@ -13,6 +13,7 @@ import {
   recordFrameCount, recordTimeoutMs,
 } from './recorder.js';
 import { createOutputRouter } from './devices.js';
+import { LOOPER_PROCESSOR } from './looper.js';
 
 const SMOOTH = 0.03;          // seconds, time constant for click-free parameter changes
 const CLIP_RANGE = 4;         // soft clipper handles inputs up to +12 dBFS
@@ -27,7 +28,7 @@ const SEND_IDLE_MS = 500;
 // Web Audio reads Q in dB for lowpass/highpass (alpha = sin(w0) / (2·10^(Q/20))): -3.01 dB = linear 0.7071, i.e. a flat
 // Butterworth response. (0.707 *dB* would be linear 1.085, a +1.75 dB resonant bump at the cutoff.)
 const BUTTERWORTH_Q_DB = 20 * Math.log10(Math.SQRT1_2);
-const DECK_PARAM_DEFAULTS = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0 };
+const DECK_PARAM_DEFAULTS = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0, reverb: 0, loop: 0 };
 
 // ---------------------------------------------------------------------------
 // Small node helpers
@@ -147,7 +148,7 @@ const TRANSPORT_METHODS = ['play', 'pause', 'stop', 'position', 'duration', 'rat
  * → trim → EQ → HPF → LPF → fader → mix bus (+ fader → echo send). The mute gate is independent of the automated
  * params (reset() never unmutes), so a deck can be silent in the mix while it is being recorded.
  */
-function createDeck(ctx, { mixBus, echoBus, openTap }) {
+function createDeck(ctx, { mixBus, echoBus, reverbBus, openTap }) {
   const element = new Audio();
   element.crossOrigin = 'anonymous';
   element.preload = 'auto';
@@ -168,11 +169,24 @@ function createDeck(ctx, { mixBus, echoBus, openTap }) {
   const echoSend = gainNode(ctx, 0);
   chain(source, input, muteGate, trim, eqLow, eqMid, eqHigh, hpf, lpf, fader, mixBus);
   chain(fader, echoSend, echoBus);
+  const reverbSend = gainNode(ctx, 0);
+  chain(fader, reverbSend, reverbBus);
 
   const params = {
     gain: fader.gain, eqLow: eqLow.gain, eqMid: eqMid.gain, eqHigh: eqHigh.gain,
-    hpf: hpf.frequency, lpf: lpf.frequency, echo: echoSend.gain,
+    hpf: hpf.frequency, lpf: lpf.frequency, echo: echoSend.gain, reverb: reverbSend.gain,
+    loop: null, // seconds, once the looper worklet is in the chain (insertLooper)
   };
+
+  /** Put the beat looper (an AudioWorkletNode, see looper.js) between the recorder tap point and the mute gate. */
+  function insertLooper(node) {
+    const loop = node.parameters?.get('loop');
+    if (params.loop || !loop) return;
+    input.connect(node);
+    node.connect(muteGate);
+    safeDisconnect(input, muteGate);
+    params.loop = loop;
+  }
 
   // --- stream source (YouTube capture) ---------------------------------------
   let stream = null;
@@ -403,6 +417,7 @@ function createDeck(ctx, { mixBus, echoBus, openTap }) {
   /** Cancel automation and return every deck param to neutral. */
   function reset() {
     for (const [name, value] of Object.entries(DECK_PARAM_DEFAULTS)) {
+      if (!params[name]) continue;
       params[name].cancelScheduledValues(ctx.currentTime);
       params[name].setValueAtTime(value, ctx.currentTime);
     }
@@ -447,6 +462,7 @@ function createDeck(ctx, { mixBus, echoBus, openTap }) {
       return !element.paused && !element.ended;
     },
     param: (name) => params[name] ?? null,
+    insertLooper,
     reset,
     attachStream,
     detachStream: () => detachStream(),
@@ -487,6 +503,15 @@ function createTapFactory(ctx, { sink, workletUrl, WorkletNode }) {
         : Promise.resolve(false);
     }
     return modulePromise;
+  }
+
+  /** A beat looper node (see looper.js), or null when this browser has no AudioWorklet. */
+  async function createLooper() {
+    if (!(await loadWorklet())) return null;
+    return new WorkletNode(ctx, LOOPER_PROCESSOR, {
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+      channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers',
+    });
   }
 
   function workletTap(frames, onChunk) {
@@ -627,7 +652,7 @@ function createTapFactory(ctx, { sink, workletUrl, WorkletNode }) {
     throw codedError('RECORDER_UNAVAILABLE', 'No AudioWorklet or ScriptProcessor available for recording');
   }
 
-  return { open, openStereo, path: () => lastPath };
+  return { open, openStereo, createLooper, path: () => lastPath };
 }
 
 // ---------------------------------------------------------------------------
@@ -644,6 +669,19 @@ function createEchoBus(ctx, output) {
   chain(input, delay, tone, feedback, delay);
   tone.connect(output);
   return { input, delay };
+}
+
+/** Reverb shared by the decks' reverb sends (reverb exits): the tail rings on after the fader has closed. */
+function createReverbBus(ctx, output) {
+  const input = gainNode(ctx);
+  const convolver = ctx.createConvolver();
+  const [left, right] = impulseResponse(ctx.sampleRate);
+  const ir = ctx.createBuffer(2, left.length, ctx.sampleRate);
+  ir.copyToChannel(left, 0);
+  ir.copyToChannel(right, 1);
+  convolver.buffer = ir;
+  chain(input, biquad(ctx, 'highpass', 250), convolver, output); // no reverb on kick and bass
+  return { input };
 }
 
 /** Parallel bass enhancer: dry path through a 50 Hz sub shelf + saturated low band harmonics. */
@@ -797,6 +835,7 @@ export function createAudioEngine({
   chain(width.output, compressor);
   chain(sends.output, loudness, volume, limiter, limiterMakeup, safetyTrim, clipIn, clipper, clipOut, output, speakers, ctx.destination);
   const echo = createEchoBus(ctx, mixBus);
+  const reverb = createReverbBus(ctx, mixBus);
 
   const readLevelIn = createMeterTap(ctx, sends.output); // pre-normaliser, feeds loudness
   const readOutput = createMeterTap(ctx, output);
@@ -811,8 +850,8 @@ export function createAudioEngine({
   });
 
   const decks = {
-    A: createDeck(ctx, { mixBus, echoBus: echo.input, openTap: taps.open }),
-    B: createDeck(ctx, { mixBus, echoBus: echo.input, openTap: taps.open }),
+    A: createDeck(ctx, { mixBus, echoBus: echo.input, reverbBus: reverb.input, openTap: taps.open }),
+    B: createDeck(ctx, { mixBus, echoBus: echo.input, reverbBus: reverb.input, openTap: taps.open }),
   };
 
   const router = createOutputRouter({
@@ -821,6 +860,12 @@ export function createAudioEngine({
     mediaDevices: mediaDevices ?? globalThis.navigator?.mediaDevices,
     createAudioElement,
   });
+
+  // The loopers go into the signal path as soon as the worklet module has loaded; until then the decks play without.
+  for (const deck of Object.values(decks)) {
+    taps.createLooper().then((node) => { if (node) deck.insertLooper(node); })
+      .catch((err) => console.warn('[sonara] beat looper unavailable', err));
+  }
 
   // --- settings -------------------------------------------------------------
   function updateHeadroom() {
@@ -972,19 +1017,23 @@ export function createAudioEngine({
   // --- beat sync -----------------------------------------------------------
   const resolveDeck = (d) => (typeof d === 'string' ? decks[d] : d);
 
-  function beatSync(outDeck, inDeck, outBeat, inBeat) {
+  /** `catchUp`: how hard to correct while still far off (> 0.04 beats), e.g. after a slow start. */
+  function beatSync(outDeck, inDeck, outBeat, inBeat, { catchUp } = {}) {
     const out = resolveDeck(outDeck);
     const inc = resolveDeck(inDeck);
     const valid = (b) => b && Number.isFinite(b.bpm) && b.bpm > 0;
     const noop = () => {};
     noop.stop = noop;
+    noop.error = () => null;
     if (!out || !inc || !valid(outBeat) || !valid(inBeat)) return noop;
 
     const baseRate = inc.rate();
+    let lastError = null;
     const timer = setInterval(() => {
       if (!out.isPlaying() || !inc.isPlaying()) return;
       const err = beatPhaseError(out.position(), outBeat, inc.position(), inBeat);
-      const next = phaseCorrectionRate(baseRate, err);
+      lastError = err;
+      const next = phaseCorrectionRate(baseRate, err, Math.abs(err) > 0.04 ? catchUp : undefined);
       // Locked (inside the dead-band) the rate does not change: skip the call (on a stream deck every setRate is a
       // message to the performer tab, 20 per second otherwise).
       if (inc.rate() !== next) inc.setRate(next);
@@ -998,6 +1047,8 @@ export function createAudioEngine({
       inc.setRate(baseRate);
     };
     stop.stop = stop;
+    /** Last measured phase error in beats (null before the first measurement): how well the beats are locked. */
+    stop.error = () => lastError;
     return stop;
   }
 
@@ -1088,6 +1139,8 @@ export function createAudioEngine({
   const api = {
     context: ctx,
     decks,
+    /** Can both decks loop? False until the worklet has loaded, and for good where there is no AudioWorklet. */
+    canLoop: () => Boolean(decks.A.param('loop') && decks.B.param('loop')),
     master: {
       setVolume, setEq, setGraphic, setParametric, setBassBoost, setFx, applySettings,
       setCeiling,

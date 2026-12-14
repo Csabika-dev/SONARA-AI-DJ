@@ -1,12 +1,14 @@
 // AudioWorklet processors (loaded by engine.js with audioWorklet.addModule, served as a plain module from
-// /src/audio/recorder-worklet.js: no Blob URLs). Neither produces audio output.
+// /src/audio/recorder-worklet.js: no Blob URLs). The two recorders produce no audio output.
 //  - 'sonara-recorder' (deck.record): downmixes its input to mono and posts Float32Array chunks (transferred) to the
 //    main thread: { type: 'chunk', chunk, done }.
 //  - 'sonara-master-recorder' ("Record this mix" WAV fallback): open-ended stereo, posts
 //    { type: 'stereo', left, right } until it gets { type: 'stop' } (then posts the short tail and { type: 'end' }).
+//  - 'sonara-looper' (one per deck, in the signal path): beat loops and loop rolls, see looper.js.
 import {
   createRecorderCore, createStereoChunker, RECORDER_PROCESSOR, MASTER_RECORDER_PROCESSOR, RENDER_QUANTUM,
 } from './recorder.js';
+import { createLooperCore, LOOPER_PROCESSOR, MAX_LOOP_S } from './looper.js';
 
 class SonaraRecorderProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -58,5 +60,23 @@ class SonaraMasterRecorderProcessor extends AudioWorkletProcessor {
   }
 }
 
+class SonaraLooperProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [{ name: 'loop', defaultValue: 0, minValue: 0, maxValue: MAX_LOOP_S, automationRate: 'a-rate' }];
+  }
+
+  constructor() {
+    super();
+    this.core = createLooperCore({ sampleRate });
+  }
+
+  process(inputs, outputs, parameters) {
+    const output = outputs[0];
+    this.core.process(inputs[0] || [], output, parameters.loop, output[0].length);
+    return true; // a loop goes on after its source has ended
+  }
+}
+
+registerProcessor(LOOPER_PROCESSOR, SonaraLooperProcessor);
 registerProcessor(RECORDER_PROCESSOR, SonaraRecorderProcessor);
 registerProcessor(MASTER_RECORDER_PROCESSOR, SonaraMasterRecorderProcessor);

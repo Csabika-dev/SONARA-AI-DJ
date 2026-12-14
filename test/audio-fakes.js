@@ -84,7 +84,7 @@ export class FakeSinkAudio extends FakeAudio {
 }
 
 export function fakeContext({
-  sample = 0.1, sampleRate = 8000, worklet = true, scriptProcessor = true, setSinkId = false, streamDestination = true,
+  sample = 0.1, sampleRate = 8000, worklet = true, workletError = null, scriptProcessor = true, setSinkId = false, streamDestination = true,
 } = {}) {
   const ctx = {
     sampleRate, currentTime: 1, state: 'running', analyserSample: sample,
@@ -137,7 +137,7 @@ export function fakeContext({
   if (worklet) {
     ctx.audioWorklet = {
       modules: [],
-      addModule(url) { this.modules.push(url); return Promise.resolve(); },
+      addModule(url) { this.modules.push(url); return workletError ? Promise.reject(workletError) : Promise.resolve(); },
     };
   }
   if (setSinkId) {

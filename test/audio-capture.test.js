@@ -7,6 +7,7 @@ import {
   FakeNode, FakeAudio, FakeSinkAudio, FakeStream, FakeTrack, fakeContext, fakeMediaDevices, reachable,
   runScriptProcessor, WINDOWS_DEVICES_LABELLED,
 } from './audio-fakes.js';
+import { LOOPER_PROCESSOR } from '../src/audio/looper.js';
 
 // --- AudioWorklet fake backed by the real processor -------------------------------------------------------------
 const processors = {};
@@ -22,6 +23,7 @@ globalThis.AudioWorkletProcessor = class {
   }
 };
 globalThis.registerProcessor = (name, cls) => { processors[name] = cls; };
+globalThis.sampleRate = 8000; // a global in the real AudioWorkletGlobalScope
 await import('../src/audio/recorder-worklet.js');
 
 class FakeWorkletNode extends FakeNode {
@@ -37,7 +39,7 @@ class FakeWorkletNode extends FakeNode {
     new processors[name](options);
     constructingNode = null;
     ctx.nodes.push(this);
-    FakeWorkletNode.instances.push(this);
+    if (name !== LOOPER_PROCESSOR) FakeWorkletNode.instances.push(this); // these tests are about the recorders
   }
   /** Render `blocks` quanta of a constant stereo signal (L = value, R = value). */
   render(blocks, value = 0.25) {
@@ -260,11 +262,10 @@ test('record() falls back to a ScriptProcessor when AudioWorklet is unavailable'
 });
 
 test('record() also falls back when the worklet module fails to load', async () => {
-  const { engine, context } = makeEngine();
-  context.audioWorklet.addModule = () => Promise.reject(new Error('404'));
   const warn = console.warn;
   console.warn = () => {};
   try {
+    const { engine, context } = makeEngine({ ctxOpts: { workletError: new Error('404') } });
     const p = engine.decks.A.record({ seconds: 0.01 });
     await sleep(0);
     const sp = context.nodes.find((n) => n.kind === 'scriptProcessor');

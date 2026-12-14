@@ -11,6 +11,7 @@ import { bpmDiff, matchRate } from './tempo.js';
 import { harmonicScore, harmonicLabel } from './camelot.js';
 import { genreMatch } from './selector.js';
 import { hasLowClash } from './fxAutomation.js';
+import { planPerformance } from './performance.js';
 
 export const STYLES = ['blend', 'bassSwap', 'filter', 'echoOut', 'cut', 'crossfade'];
 
@@ -286,8 +287,14 @@ function eventsFor(style, beat, { quick, intensity, crossfadeLen }) {
  * Full transition plan from A (outgoing) to B (incoming). Options beyond the contract:
  *   earliest – A's current position: start on the next bar line instead of the planned phrase (skip / recovery)
  *   quick    – shorter overlaps (skip / recovery)
+ *   perform  – { memory, seed }: improvise the transition (performance.js) when both tracks are analysed and the
+ *              player has EQ and effects. The recipes in this file stay the fallback.
  */
-export function planTransition(a, b, { style, capabilities = {}, intensity = 0.5, earliest, quick = false } = {}) {
+export function planTransition(a, b, { style, capabilities = {}, intensity = 0.5, earliest, quick = false, perform } = {}) {
+  if (perform && !style && !quick && isAnalysed(a) && isAnalysed(b)) {
+    const performed = planPerformance(a, b, { capabilities, intensity, earliest, ...perform });
+    if (performed) return { label: LABELS[performed.style], ...performed };
+  }
   const caps = { tempo: Boolean(capabilities.tempo), eq: Boolean(capabilities.eq), fx: Boolean(capabilities.fx) };
   let chosen = style && STYLES.includes(style) ? { style, reason: 'Requested' } : chooseStyle(a, b, { capabilities: caps, intensity });
   if (!caps.eq && chosen.style !== 'crossfade') chosen = { style: 'crossfade', reason: 'Only volume can be controlled here' };
@@ -312,6 +319,8 @@ export function planTransition(a, b, { style, capabilities = {}, intensity = 0.5
     outStart: round3(placeOutStart(a, length, { earliest, lead })),
     inCue: inCueFor(b, chosen.style),
     duration,
+    beat,
+    echoTime: round3(beat * 0.75),
     inRate,
     settle: { rate: 1, after: round3(length), over: inRate === 1 ? 0 : round3(clamp(Math.abs(1 - inRate) * 250, 2, 16)) },
     events,

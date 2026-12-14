@@ -101,7 +101,7 @@ describe('remix jobs: lifecycle', () => {
     assert.match(world.requests[2].args.input, /vocals\.flac$/);
     assert.equal(world.requests[2].args.sampleRate, 22050);
     const source = library.analysis.get(SONG);
-    assert.equal(source.version, 2);
+    assert.equal(source.version, 3);
     assert.ok(Math.abs(source.bpm - 120) <= 1, `bpm ${source.bpm}`);
     assert.equal(source.meter.beats, 4);
     assert.ok(Array.isArray(source.sectionLabels));

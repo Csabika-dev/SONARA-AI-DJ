@@ -189,7 +189,7 @@ test('analyzer: tracks analysed by an older analysis version are re-analysed laz
   const analyzer = createAnalyzer({ api, createWorker, createOfflineContext: fakeOfflineContexts([]) });
   const tracks = [
     { id: 'old', structure: {}, estimated: false, analysisVersion: 1, energy: 0.9 },
-    { id: 'current', structure: {}, estimated: false, analysisVersion: 2 },
+    { id: 'current', structure: {}, estimated: false, analysisVersion: 3 },
     { id: 'capture', structure: {}, estimated: false }, // no version known (capture mode): never re-analysed here
     { id: 'new', energy: 0.1 },
   ];

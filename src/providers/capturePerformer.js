@@ -15,10 +15,10 @@
 
 import { scheduleEvents } from '../audio/automation.js';
 import { beatPhaseError, phaseCorrectionRate } from '../audio/dsp-curves.js';
-import { unplayable, createListeners, isAnalysed } from './common.js';
+import { unplayable, createListeners, isAnalysed, alignedStart, rebaseEvents } from './common.js';
 
 const DECKS = ['A', 'B'];
-const DECK_NEUTRAL = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0 };
+const DECK_NEUTRAL = { gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, hpf: 20, lpf: 20000, echo: 0, reverb: 0, loop: 0 };
 const MASTER_NEUTRAL = { bassPunch: 0 };
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const LEAD_S = 0.05;
@@ -182,10 +182,16 @@ export function createCapturePerformer({
   }
 
   function glideHome(params, seconds = RESET_GLIDE_S) {
-    for (const { param, neutral } of params) rampParam(param, neutral, seconds);
+    for (const { param, neutral, jump } of params) {
+      if (!jump) rampParam(param, neutral, seconds);
+      else if (param) {
+        param.cancelScheduledValues(now());
+        param.setValueAtTime(neutral, now());
+      }
+    }
   }
 
-  const deckParamList = (deck) => Object.entries(DECK_NEUTRAL).map(([n, neutral]) => ({ param: deckParam(deck, n), neutral }));
+  const deckParamList = (deck) => Object.entries(DECK_NEUTRAL).map(([n, neutral]) => ({ param: deckParam(deck, n), neutral, jump: n === 'loop' })); // a loop length can't glide
   const masterParamList = () => Object.entries(MASTER_NEUTRAL).map(([n, neutral]) => ({ param: masterParam(n), neutral }));
 
   function duck(deck) {
@@ -325,7 +331,10 @@ export function createCapturePerformer({
     const st = state[deck];
     st.playing = false;
     cancelGlide(deck);
-    if (active && active.from === deck) return completeTransition(active); // ran out mid-transition: just finish
+    if (active && active.from === deck) {
+      // Ran out mid-transition: just finish, unless the looper keeps it sounding to the end of the plan.
+      return holdsLoop(active) ? undefined : completeTransition(active);
+    }
     if (active && active.to === deck) return abortTransition(active, Object.assign(new Error('incoming track ended'), { code: 'ENDED' }));
     endedListeners.emit(deck);
   }
@@ -339,6 +348,7 @@ export function createCapturePerformer({
         return abortTransition(active, Object.assign(new Error(`An ad started on deck ${deck}`), { code: 'AD' }));
       }
       if (active && active.from === deck) {
+        if (holdsLoop(active)) return; // the loop goes on over it: nobody hears the ad
         duck(deck);
         return completeTransition(active);
       }
@@ -489,11 +499,14 @@ export function createCapturePerformer({
     const baseRate = clampRate(tr.plan.inRate || 1);
     const outBeat = { bpm: a.bpm, offset: a.structure?.beatOffset ?? 0 };
     const inBeat = { bpm: b.bpm, offset: b.structure?.beatOffset ?? 0 };
+    let lastError = null;
+    tr.syncError = () => lastError;
     const timer = timers.setInterval(() => {
       if (tr.done || pausedDecks) return;
       if (!state[tr.from].playing || !state[tr.to].playing || state[tr.to].ad || state[tr.from].ad) return;
       if (bridge.isStale(tr.from) || bridge.isStale(tr.to)) return;
       const err = beatPhaseError(bridge.position(tr.from), outBeat, bridge.position(tr.to), inBeat);
+      lastError = err;
       sendRate(tr.to, phaseCorrectionRate(baseRate, err, { gain: 0.1, maxNudge: 0.02, deadband: 0.02 }));
     }, syncIntervalMs);
     tr.stopSync = () => {
@@ -609,13 +622,35 @@ export function createCapturePerformer({
     }
     state[to].ducked = false;
     state[to].handedOff = false;
-    const start = now() + LEAD_S;
+    const start = alignedStart(plan, { now: now(), position: bridge.position(from), rate: state[from].rate, lead: LEAD_S });
+    if (plan.echoTime > 0) engine.master?.setEchoTime?.(plan.echoTime);
     const actions = scheduleEvents(withActions(plan), makeResolver(from, to, fresh), start);
     return new Promise((resolve, reject) => {
       const tr = { plan, from, to, start, timers: new Set(), stopSync: null, resolve, reject, done: false };
       active = tr;
       for (const a of actions) scheduleAt(tr.timers, a.at, () => runAction(tr, a));
+      if (plan.bailout) scheduleAt(tr.timers, start + plan.bailout.at, () => checkLock(tr));
     });
+  }
+
+  /** True while the outgoing track is being looped: its source may end without anybody hearing it. */
+  function holdsLoop(tr) {
+    const { hold } = tr.plan;
+    return Boolean(hold && now() >= tr.start + hold.from && deckParam(tr.from, 'loop'));
+  }
+
+  /** Shortly before the handover: beats not locked? Then change the plan (performance.js, bailoutFor). */
+  function checkLock(tr) {
+    const { bailout } = tr.plan;
+    const error = tr.syncError?.();
+    if (tr.done || !Number.isFinite(error) || Math.abs(error) <= bailout.maxError) return;
+    log('info', `Beats are ${Math.round(Math.abs(error) * 100)} % of a beat apart: leaving through the echo instead`);
+    clearBag(tr.timers);
+    const at = now() + 0.02;
+    const events = rebaseEvents(bailout.events, tr.start, at);
+    tr.plan = { ...tr.plan, settle: { ...tr.plan.settle, after: bailout.events.at(-1).t } };
+    const actions = scheduleEvents(events, makeResolver(tr.from, tr.to, new Map()), at);
+    for (const a of actions) scheduleAt(tr.timers, a.at, () => runAction(tr, a));
   }
 
   function runAction(tr, { deck, action }) {
@@ -956,7 +991,11 @@ export function createCapturePerformer({
 
   return {
     id: 'youtube-capture',
-    capabilities: { tempo: true, eq: true, fx: true },
+    /** `aligned`: transitions start on the beat grid (hand them over early); `loops`: the beat loopers are ready. */
+    capabilities: {
+      tempo: true, eq: true, fx: true, aligned: true,
+      get loops() { return engine.canLoop?.() === true; },
+    },
     load,
     play,
     pause,

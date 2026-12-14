@@ -16,6 +16,7 @@ const VOCAL_LO_HZ = 150, VOCAL_HI_HZ = 5000; // voice fundamentals and the forma
  * With `{ vocal: true }` (vocals.js) also, for the voice band 150 Hz–5 kHz:
  *  - vocalPower: power in the band (same scale as `power`)
  *  - flatness:   spectral flatness in the band (geometric / arithmetic mean power: ~1 noise, ~0 harmonic tones)
+ * With `{ bands: n }` (mixProfile.js) also bandPower: power in n bands spaced evenly in octaves from 40 Hz, n per frame
  */
 export function computeFeatures(x, sampleRate, opts = {}) {
   const n = 2 ** Math.max(8, Math.round(Math.log2(sampleRate * 0.046)));
@@ -33,6 +34,13 @@ export function computeFeatures(x, sampleRate, opts = {}) {
   const vocal = opts.vocal === true;
   const vLo = Math.max(1, Math.round(VOCAL_LO_HZ / binHz)), vHi = Math.min(bins - 1, Math.round(VOCAL_HI_HZ / binHz));
   const vocalPower = vocal ? new Float32Array(frames) : null, flatness = vocal ? new Float32Array(frames) : null;
+
+  const bandsN = opts.bands > 0 ? opts.bands : 0;
+  const bandPower = bandsN ? new Float32Array(frames * bandsN) : null;
+  const bandOf = bandsN ? Int16Array.from({ length: bins }, (_, k) => {
+    const x = Math.log2(Math.max(1, k * binHz) / 40) / Math.log2(sampleRate / 2 / 40);
+    return x < 0 ? 0 : Math.min(bandsN - 1, Math.floor(x * bandsN));
+  }) : null;
 
   stft(x, n, hop, (t, mag) => {
     let f = 0, lf = 0, p = 0, lp = 0, num = 0, den = 0;
@@ -71,6 +79,7 @@ export function computeFeatures(x, sampleRate, opts = {}) {
       vocalPower[t] = vp / 2;   // same scale as `power`
       flatness[t] = am > 1e-10 ? Math.min(1, Math.exp(lg / cnt) / am) : 1;
     }
+    if (bandsN) for (let k = 1, at = t * bandsN; k < bins; k++) bandPower[at + bandOf[k]] += mag[k] * mag[k];
     const tmp = prev; prev = cur; cur = tmp;
   });
 
@@ -81,5 +90,6 @@ export function computeFeatures(x, sampleRate, opts = {}) {
     frameTime: (t) => (t * hop + n / 2) / sampleRate,
     flux, lowFlux, power, lowPower, centroid,
     ...(vocal ? { vocalPower, flatness } : {}),
+    ...(bandsN ? { bandPower } : {}),
   };
 }

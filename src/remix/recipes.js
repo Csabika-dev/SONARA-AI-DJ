@@ -173,6 +173,7 @@ export function editAnalysis(source, plan, { duration } = {}) {
   if (Array.isArray(out.vocalRegions) && Array.isArray(plan?.stems) && !plan.stems.includes('vocals')) out.vocalRegions = [];
   const shift = isNum(plan?.shift) ? plan.shift : 0;
   if (shift <= 0) return out;
+  delete out.mix; // per-bar profile of the unshifted original
   const clamp = (v) => Math.max(0, Math.min(total, v));
   const move = (v) => (isNum(v) ? r6(clamp(v + shift)) : v);
   const moveSpan = (x) => ({ ...x, start: move(x.start), end: move(x.end) });

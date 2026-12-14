@@ -225,6 +225,7 @@ export function mashupAnalysis(measured, plan, instAnalysis, vocalAnalysis, { du
   const base = isObj(instAnalysis) ? JSON.parse(JSON.stringify(instAnalysis)) : {};
   const total = isNum(duration) && duration > 0 ? duration : plan.duration;
   const out = { ...base, duration: r6(total) };
+  delete out.mix; // per-bar profile of the instrumental alone
   if (isObj(measured?.loudness)) out.loudness = { ...measured.loudness };
   if (isObj(base.structure)) {
     const st = { ...base.structure };

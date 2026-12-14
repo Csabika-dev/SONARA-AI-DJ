@@ -601,6 +601,7 @@ export function shiftAnalysis(a, offset, duration) {
   return {
     ...a,
     beatOffset: Math.round(beatOffset * 1000) / 1000,
+    ...(a.mix ? { mix: { ...a.mix, origin: a.mix.origin + offset } } : {}),
     structure: {
       ...s,
       introEnd: at(s.introEnd),
@@ -678,5 +679,19 @@ export function combinePartial([first, last], windows, duration) {
       windows: windows.map((w) => ({ start: w.start, end: w.end })),
     },
     waveform: null, // only two windows were heard: no overview of the whole track
+    mix: combineMix(first.mix, last.mix, duration),
   };
+}
+
+/** The per-bar profiles of both windows on the first one's bars; what was not heard in between is null-like (0). */
+function combineMix(a, b, duration) {
+  if (!a || !b) return a || b || null;
+  const n = Math.min(2000, Math.ceil((duration - a.origin) / a.barLen));
+  const at = (field, i) => {
+    if (i < a[field].length) return a[field][i];
+    const j = Math.floor((a.origin + (i + 0.5) * a.barLen - b.origin) / b.barLen);
+    return b[field][j] ?? 0;
+  };
+  const line = (field) => Array.from({ length: n }, (_, i) => at(field, i));
+  return { ...a, low: line('low'), tone: line('tone'), repeat: line('repeat'), grooveOut: b.grooveOut };
 }

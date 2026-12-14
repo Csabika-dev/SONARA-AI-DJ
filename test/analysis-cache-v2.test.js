@@ -18,11 +18,11 @@ const V2 = Object.freeze({
   drift: { detected: false, ms: 4.2 },
   sectionLabels: [{ start: 0, end: 15.66, label: 'intro', confidence: 0.7 }, { start: 15.66, end: 200, label: 'chorus', confidence: 0.5 }],
   vocalRegions: [{ start: 20, end: 40.5, confidence: 0.9 }],
-  version: 2,
+  version: 3,
 });
 
 test('the schema accepts version-1 entries unchanged and the version-2 fields', () => {
-  assert.equal(ANALYSIS_VERSION, 2);
+  assert.equal(ANALYSIS_VERSION, 3);
   const one = validateAnalysis(JSON.parse(JSON.stringify(V1)));
   assert.ok(one.ok);
   assert.deepEqual(one.value, V1);
@@ -30,7 +30,7 @@ test('the schema accepts version-1 entries unchanged and the version-2 fields', 
   assert.ok(two.ok, two.error);
   assert.deepEqual(two.value, V2);
   assert.equal(analysisVersionOf(V1), 1);
-  assert.equal(analysisVersionOf(V2), 2);
+  assert.equal(analysisVersionOf(V2), 3);
 });
 
 test('the schema rejects bad version-2 fields and strips unknown ones', () => {
@@ -59,7 +59,7 @@ test('library fields keep beatInterval and sections and add meter, labels, vocal
   assert.equal(two.meterConfidence, 0.8);
   assert.deepEqual(two.sectionLabels, V2.sectionLabels);
   assert.deepEqual(two.vocalRegions, V2.vocalRegions);
-  assert.equal(two.analysisVersion, 2);
+  assert.equal(two.analysisVersion, 3);
 });
 
 test('mergeAnalysis preserves beatInterval and sections, so transitions read the real beat length', () => {
@@ -69,7 +69,7 @@ test('mergeAnalysis preserves beatInterval and sections, so transitions read the
   assert.equal(t.meter, 3);
   assert.deepEqual(t.vocalRegions, V2.vocalRegions);
   assert.deepEqual(t.sectionLabels, V2.sectionLabels);
-  assert.equal(t.analysisVersion, 2);
+  assert.equal(t.analysisVersion, 3);
   assert.ok(isAnalysed(t));
   // bpm is rounded for display (125); the grid uses the measured interval, not 60 / bpm.
   assert.equal(beatLength(t), 0.48);
@@ -92,7 +92,7 @@ test('needsAnalysis: unanalysed and older-version tracks; current and unversione
 });
 
 test('a re-analysis PUT keeps the stored vocal regions (they come from the vocal stem)', () => {
-  const next = { ...V1, version: 2 };
+  const next = { ...V1, version: 3 };
   assert.deepEqual(mergeStoredAnalysis(V2, next).vocalRegions, V2.vocalRegions);
   assert.equal(mergeStoredAnalysis(V1, next), next);
   assert.equal(mergeStoredAnalysis(null, next), next);

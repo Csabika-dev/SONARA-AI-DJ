@@ -22,6 +22,7 @@ const MAX_ATTEMPTS = 5;
 const REPLAY_AGE = 20;
 const STATE_INTERVAL_MS = 1000;
 const TYPICAL_TRACK_MIN = 4;
+const ALIGN_LEAD_S = 0.4; // tick() runs every 250 ms: handed over this early, a transition can start on the exact beat
 const MIN_LEAD_S = 1; // a planned transition must start at least this far ahead of the playhead
 export const QUEUE_MAX = 50; // tracks waiting from enqueue() (e.g. picked by the Claude app over MCP)
 export const SETLOG_MAX = 1000; // tracks kept for getSetlist() ("Save this set")
@@ -78,6 +79,7 @@ export class DJSession {
   #next = null;        // { deck, track, plan, follow }
   #transitioning = false;
   #skipOnArrival = null; // track id disliked/banned while it was mixing in: skipped as soon as it becomes current
+  #moves = [];          // what the last transitions were made of (performance.js), newest first
   #booting = false;
   #lastEmit = 0;
   #pauseStartedAt = 0;
@@ -164,8 +166,11 @@ export class DJSession {
   get capabilities() {
     const p = this.performer.capabilities || {};
     const c = this.catalog.capabilities || {};
-    return { tempo: Boolean(p.tempo) && c.tempo !== false, eq: Boolean(p.eq) && c.eq !== false, fx: Boolean(p.fx) && c.fx !== false };
+    return { tempo: Boolean(p.tempo) && c.tempo !== false, eq: Boolean(p.eq) && c.eq !== false, fx: Boolean(p.fx) && c.fx !== false, loops: Boolean(p.loops) };
   }
+
+  /** How early a transition is handed over: a performer that puts it on the exact beat needs a head start. */
+  get #startLead() { return this.performer.capabilities?.aligned ? ALIGN_LEAD_S : 0; }
 
   /** Plan the journey, find and start the first track. Resolves once the first track plays (or no track could). */
   async start(options = {}) {
@@ -618,7 +623,7 @@ export class DJSession {
       cur.lastPos = pos;
       this.#guard(this.#ensurePool(gen));
       if (!this.#next && !this.#transitioning && !this.#discovery.hold && !setupHold) this.#guard(this.#planNext(gen));
-      if (this.#next && !this.#transitioning && pos >= this.#next.plan.outStart) this.#guard(this.#runTransition(gen));
+      if (this.#next && !this.#transitioning && pos >= this.#next.plan.outStart - this.#startLead) this.#guard(this.#runTransition(gen));
       this.#maybeDropBuild(pos);
       this.#remixTick(false);
       if (this.clock.now() - this.#lastEmit >= STATE_INTERVAL_MS) this.#emit();
@@ -1173,7 +1178,7 @@ export class DJSession {
         const remainingMin = Math.max(0, a.duration - pos) / 60;
         const opts = { capabilities: this.capabilities, intensity: this.intensity };
         const makePlan = (track) => {
-          const plan = planTransition(a, track, opts);
+          const plan = planTransition(a, track, { ...opts, perform: { memory: this.#moves, seed: this.tracksPlayed } });
           // Too late for the planned phrase (short track, late plan): take the next bar line instead.
           const now = this.#position(cur.deck, cur.lastPos);
           return plan.outStart >= now + MIN_LEAD_S ? plan : planTransition(a, track, { ...opts, earliest: now + MIN_LEAD_S, quick: true });
@@ -1265,6 +1270,7 @@ export class DJSession {
     }
     if (gen !== this.#gen) return;
     this.#transitioning = false;
+    if (next.plan.moves) this.#moves = [next.plan.moves, ...this.#moves].slice(0, 6);
     this.#noteOutgoing(cur);
     this.#setCurrent(next.deck, next.track, gen, how);
     this.#maybeSkipOnArrival(gen);

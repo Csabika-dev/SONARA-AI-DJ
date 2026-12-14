@@ -69,7 +69,7 @@ test('without bars the stored sections are labelled; empty or bad input gives []
 test('analyzeTrack labels the synthetic DJ track and stores version, meter and drift', () => {
   const { buf, bdStart, bdEnd } = structuredTrack(SR);
   const r = analyzeTrack(buf, SR);
-  assert.equal(r.version, 2);
+  assert.equal(r.version, 3);
   assert.deepEqual(labels(r.sectionLabels), ['intro', 'verse', 'breakdown', 'drop', 'outro']);
   const bd = r.sectionLabels.find((s) => s.label === 'breakdown');
   assert.ok(Math.abs(bd.start - bdStart) < 1 && Math.abs(bd.end - bdEnd) < 2, JSON.stringify(bd));

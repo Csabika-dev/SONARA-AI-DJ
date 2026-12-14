@@ -100,8 +100,7 @@ test('openMasterPcmTap (worklet path) uses the master processor and waits for it
   const tap = await engine.openMasterPcmTap((l, r) => chunks.push([l, r]));
   assert.equal(tap.path, 'worklet');
   assert.ok(context.audioWorklet.modules[0].endsWith('/recorder-worklet.js'));
-  const node = created[0];
-  assert.equal(node.name, MASTER_RECORDER_PROCESSOR);
+  const node = created.find((n) => n.name === MASTER_RECORDER_PROCESSOR);
   assert.equal(node.options.channelCount, 2);
   node.port.onmessage({ data: { type: 'stereo', left: Float32Array.of(1), right: Float32Array.of(2) } });
   assert.equal(chunks.length, 1);

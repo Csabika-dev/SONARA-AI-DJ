@@ -83,6 +83,7 @@ export function mergeAnalysis(track, a) {
     meterConfidence: num(a.meter?.confidence) ?? null,
     sectionLabels: regions(a.sectionLabels) ?? [],
     vocalRegions: regions(a.vocalRegions),
+    mix: a.mix && Array.isArray(a.mix.repeat) ? a.mix : null,
     analysisVersion: analysisVersionOf(a),
   };
 }
@@ -94,6 +95,24 @@ function num(v) {
 function clamp01(v, fallback) {
   if (!Number.isFinite(v)) return fallback ?? null;
   return Math.min(1, Math.max(0, v));
+}
+
+/**
+ * Context time at which a transition starts, so that its beat 0 falls on track A's beat grid. The session hands a plan
+ * over a little before `plan.outStart`; `position` / `rate` are the outgoing deck's right now. Too late (a slow tick, an
+ * ad, a seek)? Then it starts a whole number of beats later, never in between.
+ */
+export function alignedStart(plan, { now, position, rate = 1, lead }) {
+  const soonest = now + lead;
+  const gap = (plan.outStart - position) / (rate > 0 ? rate : 1);
+  if (!(plan.beat > 0) || !Number.isFinite(gap) || gap > 2 || gap < -8) return soonest; // not about this moment
+  const late = Math.max(0, lead - gap);
+  return now + gap + Math.ceil(late / plan.beat - 1e-6) * plan.beat;
+}
+
+/** The events of a transition's plan B (performance.js) as seen from context time `at`, for scheduleEvents. */
+export function rebaseEvents(events, start, at) {
+  return events.map((e) => ({ ...e, t: Math.max(0, start + e.t - at) }));
 }
 
 /** Promise that rejects with `makeError()` after `ms` unless settled first. Always clears its timer. */
