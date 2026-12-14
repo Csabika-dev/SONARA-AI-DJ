@@ -9,7 +9,7 @@ import { messagesFor } from './mcp-link.js';
 export const FX_NAMES = ['reverb', 'delay', 'width', 'compressor', 'loudness', 'filter'];
 export const TOOL_NAMES = [
   'get_status', 'list_moods', 'search_library', 'search_youtube', 'start_set', 'set_source', 'stop_set', 'pause', 'resume',
-  'skip_track', 'set_vibe', 'plan_journey', 'queue_tracks', 'set_intensity', 'set_volume', 'set_sound',
+  'skip_track', 'set_vibe', 'plan_journey', 'queue_tracks', 'set_intensity', 'set_style', 'set_volume', 'set_sound',
   'set_auto_remix', 'play_remix', 'start_radio', 'stop_radio',
 ];
 export const SOURCE_IDS = ['local', 'youtube', 'youtube-capture'];
@@ -319,6 +319,13 @@ export function createTools(link) {
       description: 'How hard the set pushes, 0..1 (0.5 = as planned; higher lifts the energy curve, lower calms it).',
       inputSchema: { value: unit('Intensity 0..1') },
       async handler({ value }) { await run('setIntensity', { value }); return { ok: true }; },
+    },
+    {
+      name: 'set_style',
+      title: 'Techno style',
+      description: 'Play every song as techno from now on (club speed, live drums and bass on its own beat), starting with the playing one; "normal" plays songs as they are again. Needs local music or YouTube Music full mixing.',
+      inputSchema: { style: z.enum(['techno', 'normal']).describe('techno or normal') },
+      async handler({ style }) { const ack = await run('setStyle', { style: style === 'normal' ? null : style }); return ack.result || { ok: true }; },
     },
     {
       name: 'set_volume',

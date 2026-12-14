@@ -14,6 +14,7 @@ import {
   ratingAfter,
   ratingKey,
   mixCommand,
+  styleCommand,
   tasteCommand,
   tasteToast,
 } from '../src/live.js';
@@ -123,6 +124,16 @@ describe('mixCommand', () => {
     assert.deepEqual(mixCommand(false, state(false)), { cmd: 'rateMix', args: { mix: 4, undo: true } });
     assert.equal(mixCommand(true, { running: true, track: {} }), null);
     assert.equal(mixCommand(true, null), null);
+  });
+});
+
+describe('styleCommand', () => {
+  test('switches techno style on and off, only where the computer can do it', () => {
+    const state = (restyle) => ({ running: true, restyle });
+    assert.deepEqual(styleCommand(state({ style: null, available: true })), { cmd: 'setStyle', args: { style: 'techno' } });
+    assert.deepEqual(styleCommand(state({ style: 'techno', available: true })), { cmd: 'setStyle', args: { style: null } });
+    assert.equal(styleCommand(state({ style: null, available: false })), null);
+    assert.equal(styleCommand({ running: true }), null, 'an older computer');
   });
 });
 

@@ -217,6 +217,22 @@ describe('live view', () => {
     assert.deepEqual(calls, [['rateMix', { mix: 2, good: true }], ['rateMix', { mix: 2, undo: true }], ['rateMix', { mix: 2, good: false }]]);
   });
 
+  test('techno style: one button, with what it makes of the song', async () => {
+    const { view, calls } = await makeView();
+    view.update(playing({ restyle: { style: null, available: false, state: 'off', bpm: null } }));
+    assert.equal(find(view.el, 'style-row').hasAttribute('hidden'), true, 'this music source cannot');
+    view.update(playing({ restyle: { style: null, available: true, state: 'off', bpm: null } }));
+    assert.equal(find(view.el, 'style-row').hasAttribute('hidden'), false);
+    find(view.el, 'btn-techno').dispatchEvent(new Event('click'));
+    await new Promise((r) => setTimeout(r, 0));
+    view.update(playing({ restyle: { style: 'techno', available: true, state: 'on', bpm: 128 } }));
+    assert.ok(find(view.el, 'style-state').textContent.includes('128'));
+    assert.equal(find(view.el, 'btn-techno').getAttribute('aria-pressed'), 'true');
+    find(view.el, 'btn-techno').dispatchEvent(new Event('click'));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(calls, [['setStyle', { style: 'techno' }], ['setStyle', { style: null }]]);
+  });
+
   test('Stop needs a second press; one stray click never ends the set', async () => {
     const { view, calls } = await makeView();
     view.update(playing());

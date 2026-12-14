@@ -151,10 +151,12 @@ and a setup error (`isSetupError`) returns it to `pending`.
 ### Browser: `engine.js`
 `createAudioEngine({ context } = {})` → `AudioEngine`:
 - Graph per deck: `<audio crossOrigin="anonymous" preservesPitch=true>` → MediaElementSource → trim gain → 3 EQ filters (lowshelf 200 Hz, peaking 1 kHz Q 0.7, highshelf 3.5 kHz; gain dB = eqLow/eqMid/eqHigh; −40 dB acts as a kill) → HPF → LPF → fader gain → mix bus; plus fader → echo send → shared feedback delay → mix bus.
+- Performers with `capabilities.restyle` have `restyle(deck, { track, style, fit, rate, intensity, over })` and `drumming()` (techno style, ARCHITECTURE §5).
 - Master: mix bus → headroom pre-gain → graphic EQ (10 peaking) → 2 parametric peaking → tone (bass lowshelf 120 Hz / mid peaking 1 kHz / treble highshelf 6 kHz) → bass enhancer (parallel path: LP 120 Hz → soft-saturation waveshaper → gain, plus sub lowshelf 50 Hz) → filter FX (LPF/HPF) → stereo width (M/S matrix) → compressor → reverb (generated impulse response, wet/dry) & delay sends → loudness normaliser (slow auto-gain toward −14 LUFS-ish from RMS) → master volume → limiter (DynamicsCompressor threshold = ceiling, ratio 20, attack 1 ms) → safety trim → soft clipper (tanh, never exceeds 0 dBFS) → analyser → destination.
 - `decks: { A, B }`, each `Deck = { load(url, { cue, rate }) → Promise, play(), pause(), stop(), position(), duration(), setRate(r), isPlaying(), param(name) /* gain|eqLow|eqMid|eqHigh|hpf|lpf|echo → AudioParam */, element }`.
 - `master`: `setVolume(v)`, `setEq({bass,mid,treble})`, `setGraphic([10])`, `setParametric([...])`, `setBassBoost({enabled, amount})`, `setFx(name, {enabled, amount})`, `applySettings(SoundSettings)`, `param('bassPunch')`.
 - `meters()` → `{ peakDb, rmsDb, clipping, limiterReductionDb }` (uses `safety.js`; runs the safety monitor ~10×/s and applies its trim).
+- `songBus()` → `{ drums: GainNode, carve: [AudioParam, AudioParam] /* low cut, Hz */, level: AudioParam, pump: AudioParam }`: where the drum machine joins and what both decks do under it (before the master, so volume, limiter, recording and casting cover it).
 - `resume()` (unlock AudioContext on a user gesture), `beatSync(outDeck, inDeck, outBeat: {bpm, offset}, inBeat: {bpm, offset})` → starts a phase-lock loop nudging the incoming deck's playbackRate (±0.5 %) so beats stay aligned during the overlap; returns `stop()`.
 
 ---

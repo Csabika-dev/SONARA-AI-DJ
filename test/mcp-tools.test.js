@@ -53,7 +53,7 @@ describe('tool table', () => {
   test('exactly the contract tools, each with a title, a description and a zod shape', () => {
     const list = createTools(fakeLink());
     assert.deepEqual(list.map((t) => t.name), TOOL_NAMES);
-    assert.equal(TOOL_NAMES.length, 20);
+    assert.equal(TOOL_NAMES.length, 21);
     for (const t of list) {
       assert.ok(t.title && t.description.length > 20, t.name);
       assert.equal(typeof t.inputSchema, 'object');
@@ -136,6 +136,14 @@ describe('commands', () => {
     await call(link, 'queue_tracks', { tracks: [], replace: true });
     assert.deepEqual(link.commands.at(-1), ['queueTracks', { tracks: [], replace: true }]);
     assert.ok((await call(link, 'queue_tracks', { tracks: Array.from({ length: 21 }, () => ({ id: 'x' })) })).invalid);
+  });
+
+  test('set_style turns techno on and off', async () => {
+    const link = fakeLink();
+    await call(link, 'set_style', { style: 'techno' });
+    await call(link, 'set_style', { style: 'normal' });
+    assert.deepEqual(link.commands.slice(-2), [['setStyle', { style: 'techno' }], ['setStyle', { style: null }]]);
+    assert.ok((await call(link, 'set_style', { style: 'polka' })).invalid);
   });
 
   test('set_intensity / set_volume take 0..1', async () => {

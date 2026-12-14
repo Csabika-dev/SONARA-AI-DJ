@@ -52,7 +52,7 @@ test('localPerformer: load uses the tokenised track URL and leaves the idle deck
   assert.equal(performer.isPlaying('B'), false);
   assert.equal(performer.isPlaying('A'), true);
   assert.equal(engine.decks.B.rate, 1.02);
-  assert.deepEqual({ ...performer.capabilities }, { tempo: true, eq: true, fx: true, reverb: true, aligned: true, loops: false }, 'loops: this fake engine has no looper');
+  assert.deepEqual({ ...performer.capabilities }, { tempo: true, eq: true, fx: true, reverb: true, aligned: true, loops: false, restyle: false }, 'loops and restyle: this fake engine has no worklets');
 });
 
 test('localPerformer: runTransition maps out/in, plays B at inCue with inRate, schedules events and stops A', async () => {

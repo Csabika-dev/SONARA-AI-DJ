@@ -558,6 +558,7 @@ All inputs are zod shapes; numbers are validated by the controller too.
 | `plan_journey` | `{ spec: JourneySpecSchema, text?: string ≤ 500 }` | `setJourney`; starts the set if stopped | ack `result` |
 | `queue_tracks` | `{ tracks: [{ id, title?, artist? }] 1..20, replace?: boolean }` | `queueTracks` | ack `result` |
 | `set_intensity` | `{ value: 0..1 }` | `setIntensity` | `{ ok: true }` |
+| `set_style` | `{ style: 'techno' \| 'normal' }` | `setStyle` | `{ style: 'techno' \| null }` |
 | `set_volume` | `{ value: 0..1 }` | `setVolume` | `{ ok: true }` |
 | `set_sound` | `{ profile?: string, eq?: { bass?, mid?, treble? } (−12..12 dB), bassBoost?: { enabled?, amount? }, fx?: [{ name: FxName, enabled?, amount? }] }` | `setProfile` then `setEq` / `setBassBoost` / `setFx` in that order; stops at the first failure | `{ applied: string[] }` |
 | `set_auto_remix` | `{ level: 'off' \| 'suggest' \| 'auto' }` | `remix.setAuto` | `{ auto }` |

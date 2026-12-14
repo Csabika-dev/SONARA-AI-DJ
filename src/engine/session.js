@@ -7,6 +7,7 @@ import { applyThemeToSpec, journeyFromMood, journeyFromSpec, parseMoodText, setM
 import { pickNext } from './selector.js';
 import { planTransition, planInstantStart, describeTransition } from './transitions.js';
 import { planDropBuild } from './fxAutomation.js';
+import { RESTYLES, asPlayed, fitRestyle, onDrumGrid, toTrackTime } from './restyle.js';
 import { SKIP_EARLY_S } from './taste.js';
 
 export const STORAGE_KEY = 'sonara.session';
@@ -27,6 +28,8 @@ const MIN_LEAD_S = 1; // a planned transition must start at least this far ahead
 export const QUEUE_MAX = 50; // tracks waiting from enqueue() (e.g. picked by the Claude app over MCP)
 export const SETLOG_MAX = 1000; // tracks kept for getSetlist() ("Save this set")
 export const QUEUE_UNSUPPORTED = 'Queueing specific tracks isn\'t supported with this music source';
+export const RESTYLE_UNSUPPORTED = 'Techno style needs your own music or YouTube Music with full mixing';
+const RESTYLE_GLIDE_S = 6; // a song takes this long to reach (or leave) the style's speed
 export const RADIO_UNSUPPORTED = 'YouTube Music radio needs YouTube Music as the music source';
 const RADIO_RECENT = 10; // recently played tracks offered to discovery when the seed's radio runs out
 
@@ -82,6 +85,7 @@ export class DJSession {
   #moves = [];          // what the last transitions were made of (performance.js), newest first
   #mix = null;          // the last (or running) performed transition: { id, moves, label, good: true | false | null }
   #mixCount = 0;
+  restyle = null;       // 'techno': every song plays in this style (restyle.js), or null
   #booting = false;
   #lastEmit = 0;
   #pauseStartedAt = 0;
@@ -174,7 +178,8 @@ export class DJSession {
   /** How early a transition is handed over: a performer that puts it on the exact beat needs a head start. */
   get #startLead() {
     const c = this.performer.capabilities;
-    return c?.aligned ? (Number.isFinite(c.lead) ? c.lead : ALIGN_LEAD_S) : 0;
+    const speed = this.#current ? this.#fit(this.#current.track).rate : 1; // outStart is in track seconds
+    return c?.aligned ? (Number.isFinite(c.lead) ? c.lead : ALIGN_LEAD_S) * speed : 0;
   }
 
   /** Plan the journey, find and start the first track. Resolves once the first track plays (or no track could). */
@@ -295,9 +300,7 @@ export class DJSession {
       if (gen !== this.#gen || !this.#next || this.#transitioning) return false;
     }
     const pos = this.#position(this.#current.deck);
-    const plan = planTransition(this.#currentForPlanning(), this.#next.track, {
-      capabilities: this.capabilities, intensity: this.intensity, earliest: pos, quick: true,
-    });
+    const plan = this.#plan(this.#next.track, { capabilities: this.capabilities, intensity: this.intensity, earliest: pos, quick: true });
     this.#next.plan = plan;
     this.#setStatus(`Skipping: ${describeTransition(plan, this.#next.track)}`);
     if (pos >= plan.outStart) this.#guard(this.#runTransition(gen));
@@ -685,7 +688,7 @@ export class DJSession {
         title: t.title, artist: t.artist, artwork: t.artwork, bpm: t.bpm, key: t.key,
       })) : [],
       transition: next ? {
-        inSeconds: this.#transitioning ? 0 : Math.max(0, Math.round((next.plan.outStart - pos) * 10) / 10),
+        inSeconds: this.#transitioning ? 0 : Math.max(0, Math.round(((next.plan.outStart - pos) / this.#fit(cur.track).rate) * 10) / 10),
         style: next.plan.style,
         label: describeTransition(next.plan, next.track),
       } : null,
@@ -706,6 +709,8 @@ export class DJSession {
       current: cur ? { trackId: cur.track.id == null ? null : String(cur.track.id), liked: this.#likedOf(cur.track) } : null,
       // The mix that can be rated with rateMix (performed ones only), null when there is none.
       mix: this.running && this.#mix && this.taste?.rateMix ? { id: this.#mix.id, label: this.#mix.label, good: this.#mix.good } : null,
+      // Techno style: { style: 'techno' | null, available, state: 'off'|'waiting'|'on'|'unfit', bpm: played tempo | null }.
+      restyle: this.#restyleState(),
       // Remix Studio phase 5: { auto, pending, ready, suggestions } from the remix director (null without one).
       remix: this.#remixState(),
     };
@@ -1018,7 +1023,7 @@ export class DJSession {
     }
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const { list, exclude, history } = this.#candidates();
-      const pick = pickNext(list, {
+      const pick = this.#pick(list, {
         current: this.#current?.track ?? null, target, nextTarget, history, playedIds: exclude,
         capabilities: { tempo: this.capabilities.tempo }, rng: this.rng,
         taste: this.taste ? (t) => this.taste.score(t) : null,
@@ -1032,7 +1037,7 @@ export class DJSession {
           const remixed = { ...alt, ...(await this.catalog.prepare(alt)) };
           if (!valid()) return null;
           const plan = makePlan(remixed);
-          await this.performer.load(deck, remixed, { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? 1 });
+          await this.performer.load(deck, this.#deckTrack(remixed), { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? this.#fit(remixed).rate });
           if (!valid()) return null;
           this.#setupError = null;
           this.#log('info', `Remix instead of the original: ${remixed.title || remixed.id}`);
@@ -1058,7 +1063,7 @@ export class DJSession {
       this.#pool.set(track.id, track);
       const plan = makePlan(track);
       try {
-        await this.performer.load(deck, track, { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? 1 });
+        await this.performer.load(deck, this.#deckTrack(track), { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? this.#fit(track).rate });
       } catch (e) {
         if (!valid()) return null;
         if (this.#notTheTrack(e)) return null;
@@ -1095,7 +1100,7 @@ export class DJSession {
       this.#pool.set(track.id, track);
       const plan = makePlan(track);
       try {
-        await this.performer.load(deck, track, { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? 1 });
+        await this.performer.load(deck, this.#deckTrack(track), { cue: plan?.inCue ?? 0, rate: plan?.inRate ?? this.#fit(track).rate });
       } catch (e) {
         if (!valid()) return null;
         if (this.#notTheTrack(e)) return null;
@@ -1165,6 +1170,8 @@ export class DJSession {
     this.#current = { deck, track, startedAt: this.clock.now(), pausedBase: this.#pausedTotal, lastPos: 0, resumeTried: false, dropAfter: -Infinity };
     this.#next = null;
     this.#nextToken++;
+    this.#current.speed = how.speed ?? this.#fit(track).rate;
+    this.#applyRestyle();
     if (this.#queue.length) this.#dropQueued(track.id);
     this.#history.push(track);
     if (this.#history.length > MEMORY_TRACKS) this.#history.splice(0, this.#history.length - MEMORY_TRACKS);
@@ -1202,18 +1209,19 @@ export class DJSession {
     p = (async () => {
       try {
         const a = this.#currentForPlanning();
+        const speed = this.#fit(cur.track).rate;
         const pos = this.#position(cur.deck, cur.lastPos);
-        const remainingMin = Math.max(0, a.duration - pos) / 60;
+        const remainingMin = Math.max(0, a.duration - pos) / 60 / speed;
         const opts = { capabilities: this.capabilities, intensity: this.intensity };
         const perform = {
           memory: this.#moves, seed: this.tracksPlayed, moment: setMoment(this.journey, this.#journeyElapsedMin(remainingMin)),
           ...(this.taste?.moveWeight ? { liking: (slot, name) => this.taste.moveWeight(slot, name) } : {}),
         };
         const makePlan = (track) => {
-          const plan = planTransition(a, track, { ...opts, perform });
+          const plan = this.#plan(track, { ...opts, perform });
           // Too late for the planned phrase (short track, late plan): take the next bar line instead.
           const now = this.#position(cur.deck, cur.lastPos);
-          return plan.outStart >= now + MIN_LEAD_S ? plan : planTransition(a, track, { ...opts, earliest: now + MIN_LEAD_S, quick: true });
+          return plan.outStart >= now + MIN_LEAD_S ? plan : this.#plan(track, { ...opts, earliest: now + MIN_LEAD_S * speed, quick: true });
         };
         const valid = () => gen === this.#gen && token === this.#nextToken && this.#current === cur;
         const got = await this.#acquire(other(cur.deck), {
@@ -1248,7 +1256,7 @@ export class DJSession {
     const next = this.#next;
     const cur = this.#current;
     if (!next || !cur || this.#transitioning) return;
-    const how = { style: next.plan?.style ?? null, atMs: this.#activeMs() }; // the incoming track starts now
+    const how = { style: next.plan?.style ?? null, atMs: this.#activeMs(), speed: next.plan?.settle?.rate }; // the incoming track starts now
     this.#transitioning = true;
     const lastMix = this.#mix;
     this.#mix = next.plan.moves ? { id: ++this.#mixCount, moves: next.plan.moves, label: describeTransition(next.plan, next.track), good: null } : null;
@@ -1262,7 +1270,7 @@ export class DJSession {
         // An ad is showing on the incoming deck (capture mode): the outgoing track still plays, so keep it and try
         // the transition again a little later instead of cutting into silence.
         const pos = this.#position(cur.deck, cur.lastPos);
-        next.plan = planTransition(this.#currentForPlanning(), next.track, {
+        next.plan = this.#plan(next.track, {
           capabilities: this.capabilities, intensity: this.intensity, earliest: pos + AD_RETRY_S, quick: true,
         });
         this.#transitioning = false;
@@ -1314,7 +1322,7 @@ export class DJSession {
   /** Schedule a drop build for the next drop of the current track, when the track and intensity call for it. */
   #maybeDropBuild(pos) {
     const cur = this.#current;
-    if (!this.capabilities.fx || this.#transitioning || !cur || pos < cur.dropAfter) return;
+    if (!this.capabilities.fx || this.#transitioning || !cur || pos < cur.dropAfter || this.#fit(cur.track).ok) return; // the drum machine has its own drops
     const build = planDropBuild(cur.track, pos, { intensity: this.intensity });
     if (!build || (this.#next && build.drop + 4 >= this.#next.plan.outStart)) {
       cur.dropAfter = Infinity; // nothing (more) to build on this track unless intensity changes
@@ -1355,9 +1363,10 @@ export class DJSession {
       cur.resumeTried = true;
       this.#log('warn', `Playback error on "${cur.track.title || cur.track.id}" (${errText(err)}); resuming at ${Math.round(cur.lastPos)} s`);
       try {
-        await this.performer.load(deck, cur.track, { cue: cur.lastPos, rate: 1 });
+        await this.performer.load(deck, this.#deckTrack(cur.track), { cue: cur.lastPos, rate: this.#fit(cur.track).rate });
         if (gen !== this.#gen || this.#current !== cur) return;
         this.performer.play(deck);
+        this.#applyRestyle();
         return;
       } catch (e) {
         if (gen !== this.#gen || this.#current !== cur) return;
@@ -1375,7 +1384,8 @@ export class DJSession {
     if (gen !== this.#gen || this.#current !== cur || this.#transitioning) return;
     if (this.#next) {
       this.#log('info', 'Track ended before the planned transition: starting the next one now');
-      this.#next.plan = planInstantStart(this.#next.track, { inCue: this.#next.plan.inCue });
+      const { track, plan } = this.#next;
+      this.#next.plan = { ...toTrackTime(planInstantStart(track, { inCue: plan.inCue }), 1, this.#fit(track).rate), inCue: plan.inCue };
       return this.#runTransition(gen);
     }
     return this.#replaceCurrent(gen, cur);
@@ -1395,7 +1405,7 @@ export class DJSession {
     cur.noSignal = true; // a playback failure says nothing about the listener's taste
     if (this.#next) {
       const caps = this.capabilities;
-      const plan = planTransition(this.#currentForPlanning(), this.#next.track, {
+      const plan = this.#plan(this.#next.track, {
         style: caps.eq ? 'echoOut' : 'crossfade', capabilities: caps, intensity: this.intensity, earliest: cur.lastPos, quick: true,
       });
       this.#next.plan = { ...plan, outStart: cur.lastPos, reason: 'Recovering from a playback error' };
@@ -1431,6 +1441,89 @@ export class DJSession {
     let d = 0;
     try { d = this.performer.duration(cur.deck); } catch { /* use metadata */ }
     return d > 0 ? d : cur.track.duration > 0 ? cur.track.duration : 0;
+  }
+
+  // Techno style (restyle.js): songs are planned as the listener hears them, sped up and on the drum grid.
+
+  #fit(track) {
+    return this.restyle && this.restyleAvailable ? fitRestyle(track, this.restyle) : { ok: false, rate: 1 };
+  }
+
+  /** The track as the performer needs it: with the beats the drum machine counts. */
+  #deckTrack(track) { return onDrumGrid(track, this.#fit(track)); }
+
+  /** pickNext; in a style, songs count with the tempo they get and those that cannot take it only when nothing else is left. */
+  #pick(list, ctx) {
+    if (!this.restyle || !this.restyleAvailable) return pickNext(list, ctx);
+    const refused = (t) => ['meter', 'loose'].includes(this.#fit(t).reason);
+    const willing = list.filter((t) => !refused(t));
+    const heard = (t) => { const fit = this.#fit(t); return fit.ok ? { ...t, bpm: fit.bpm } : t; };
+    const pick = pickNext((willing.length ? willing : list).map(heard), { ...ctx, current: ctx.current && heard(ctx.current) });
+    const own = (t) => list.find((x) => x.id === t.id) ?? t;
+    return pick && { ...pick, track: own(pick.track), plan: pick.plan.map(own) };
+  }
+
+  /** planTransition from the current track to `track`; `earliest` and the result are in track seconds. */
+  #plan(track, { earliest, ...opts }) {
+    const a = this.#currentForPlanning(), from = this.#fit(a), to = this.#fit(track);
+    const plan = planTransition(asPlayed(a, from), asPlayed(track, to), { ...opts, ...(earliest === undefined ? {} : { earliest: earliest / from.rate }) });
+    return toTrackTime(plan, from.rate, to.rate);
+  }
+
+  /** Brings the playing song into the chosen style (or back): its speed, and the drums. */
+  #applyRestyle() {
+    const cur = this.#current;
+    if (!cur || !this.restyleAvailable) return;
+    const fit = this.#fit(cur.track);
+    if (!this.restyle && !cur.styled && cur.speed === 1) return;
+    try {
+      this.performer.restyle(cur.deck, {
+        track: this.#deckTrack(cur.track), style: this.restyle, fit: fit.ok ? fit : null, rate: fit.rate, intensity: this.intensity,
+        over: fit.rate === cur.speed ? null : RESTYLE_GLIDE_S,
+      });
+      cur.speed = fit.rate;
+      cur.styled = fit.ok;
+      if (this.restyle && !fit.ok) this.#log('info', `"${cur.track.title || cur.track.id}" stays as it is: ${{ meter: 'it is not in 4/4', loose: 'its beat wanders too much (played live)' }[fit.reason] ?? 'it has no analysed beat'}`);
+    } catch (e) {
+      this.#log('warn', `Restyling failed: ${errText(e)}`);
+    }
+  }
+
+  /** Can this music source play songs in another style? */
+  get restyleAvailable() {
+    return this.performer.capabilities?.restyle === true && this.capabilities.tempo && this.capabilities.eq;
+  }
+
+  /**
+   * Play every song in a style ('techno') from now on, starting with the one that is playing; null plays them as they
+   * are again. → { style }
+   */
+  async setRestyle(style) {
+    const next = style ?? null;
+    if (next !== null && !Object.hasOwn(RESTYLES, next)) throw new Error(`Unknown style "${String(next).slice(0, 30)}"`);
+    if (next && !this.restyleAvailable) throw new Error(RESTYLE_UNSUPPORTED);
+    if (next === this.restyle) return { style: next };
+    this.restyle = next;
+    this.#log('info', next ? `Songs play in ${next} style` : 'Songs play as they are');
+    if (this.running && this.#current && !this.#transitioning) {
+      this.#applyRestyle();
+      this.#invalidateNext(); // it was planned and loaded for the other speed
+      this.#guard(this.#planNext(this.#gen));
+    } // during a mix: as soon as the next song has the floor (#setCurrent)
+    this.#emit();
+    return { style: next };
+  }
+
+  #restyleState() {
+    const cur = this.#current;
+    const fit = cur ? this.#fit(cur.track) : null;
+    let drums = false;
+    try { drums = this.performer.drumming?.() === true; } catch { /* not this player */ }
+    return {
+      style: this.restyle, available: this.restyleAvailable,
+      state: !this.restyle ? 'off' : !fit ? 'waiting' : !fit.ok ? 'unfit' : drums ? 'on' : 'waiting',
+      bpm: fit?.ok ? Math.round(fit.bpm) : null,
+    };
   }
 
   /** The current track with its real (performer-measured) duration. */

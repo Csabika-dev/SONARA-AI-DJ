@@ -245,12 +245,17 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
   const mixGood = mixButton(true);
   const mixBad = mixButton(false);
   const mixRate = h('div.mix-rate', { role: 'group', 'aria-label': L('live.mixRate'), hidden: true }, h('span.mix-rate-label', {}, L('live.mixRate')), mixGood, mixBad);
+  // Techno style: the playing song, and every one after it, gets club speed, drums and a bass on its own beat.
+  const styleText = h('span.style-state', { role: 'status' });
+  const styleBtn = h('button.btn-mix.btn-techno', { type: 'button', 'aria-pressed': 'false', title: L('live.technoHint'), onclick: toggleStyle }, L('live.techno'));
+  const styleRow = h('div.mix-rate.style-row', { hidden: true }, styleText, styleBtn);
   const xfade = h('div.xfade', { 'data-phase': 'idle' },
     // No live region here: the countdown changes every second. The next deck's tag announces "Mixing in".
     h('div.xfade-text', {}, h('span.xfade-label', {}, L('live.xfade')), xStyle, xWhen),
     h('div.xfade-rail', { 'aria-hidden': 'true' },
       h('span.xfade-end', {}, 'A'), h('div.xfade-track', {}, xApproach, xKnob), h('span.xfade-end', {}, 'B')),
-    mixRate);
+    mixRate,
+    styleRow);
 
   // ---- transport
   const pauseBtn = h('button.btn-round.btn-pause', { type: 'button', 'aria-keyshortcuts': 'Space', onclick: togglePause });
@@ -399,6 +404,24 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     if (cmd) run(controller, cmd.cmd, cmd.args);
   }
 
+  function toggleStyle() {
+    const cmd = styleCommand(lastState);
+    if (cmd) run(controller, cmd.cmd, cmd.args);
+  }
+
+  function renderStyle(state) {
+    const show = Boolean(styleCommand(state));
+    if (styleRow.hasAttribute('hidden') === show) {
+      if (show) styleRow.removeAttribute('hidden'); else styleRow.setAttribute('hidden', '');
+    }
+    if (!show) return;
+    const { style, state: phase, bpm } = state.restyle;
+    const pressed = String(style !== null);
+    if (styleBtn.getAttribute('aria-pressed') !== pressed) styleBtn.setAttribute('aria-pressed', pressed);
+    const text = phase === 'on' ? t('live.technoOn', { bpm }) : phase === 'waiting' ? t('live.technoWaiting') : phase === 'unfit' ? t('live.technoUnfit') : t('live.technoOff');
+    if (styleText.textContent !== text) styleText.textContent = text;
+  }
+
   function renderMix(state) {
     const mix = state.running ? state.mix : null;
     if (mixRate.hasAttribute('hidden') === Boolean(mix)) {
@@ -505,6 +528,7 @@ export function createLiveView({ controller, moodColor, journeyFor, onChangeMood
     renderStop();
     renderTaste(state);
     renderMix(state);
+    renderStyle(state);
     setSlider(volume, state.volume);
     setFlag(el, '.is-paused', state.paused);
     setFlag(el, '.is-running', state.running);
@@ -681,6 +705,12 @@ export function tasteCommand(kind, state) {
   if (trackId) args.trackId = trackId;
   if (pressed) args.undo = true;
   return { cmd: kind, args };
+}
+
+/** The command the techno button sends; null when this music source cannot do it (pure; for tests). */
+export function styleCommand(state) {
+  if (!state?.running || !(state.restyle?.available || state.restyle?.style)) return null;
+  return { cmd: 'setStyle', args: { style: state.restyle.style ? null : 'techno' } };
 }
 
 /** The command a "Good mix" / "Bad mix" press sends, pinned to the mix on screen; null without one (pure; for tests). */

@@ -87,7 +87,7 @@ describe('MCP server over stdio, SONARA not running', () => {
   });
   after(() => mcp.stop());
 
-  test('initialize, then tools/list has the 15 tools; the guide resource and dj_set prompt exist', async () => {
+  test('initialize, then tools/list has the 21 tools; the guide resource and dj_set prompt exist', async () => {
     const init = await mcp.init();
     assert.equal(init.result.serverInfo.name, 'sonara');
     assert.match(init.result.instructions, /plan_journey/);

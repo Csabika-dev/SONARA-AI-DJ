@@ -19,9 +19,11 @@ const gridOf = (t) => ({ beatInterval: t.structure?.beatInterval > 0 ? t.structu
  * @param {(deck) => object|null} o.track  the analysed track on the deck, or null when there is nothing to measure
  * @param {(deck, seconds) => Promise<Float32Array>} o.record  resolves mono samples with sampleRate and startTime
  * @param {() => number} o.now  audio clock, s
+ * @param {boolean} [o.carry]  the delay belongs to the player (a browser tab), so it is a good guess for the next track;
+ *   false for files: there only the last few ms of this track's grid are measured, and it is good enough until then
  */
-export function createSoundDelay({ position, rate, track, record, now, log = () => {} }) {
-  const newDeck = () => ({ tracker: createLagTracker(), usual: null, starts: [], busy: false, seq: 0 });
+export function createSoundDelay({ position, rate, track, record, now, carry = true, log = () => {} }) {
+  const newDeck = () => ({ tracker: createLagTracker(carry ? undefined : { expected: 0 }), usual: null, starts: [], busy: false, seq: 0, level: 0.2 });
   const decks = { A: newDeck(), B: newDeck() };
   const other = (d) => (d === 'A' ? 'B' : 'A');
 
@@ -50,13 +52,16 @@ export function createSoundDelay({ position, rate, track, record, now, log = () 
       if (Math.abs((rate(deck) || 1) - speed) > RATE_STEADY) return false;
       // Nothing may have jumped meanwhile (a seek, an ad, a stall).
       if (Math.abs(position(deck) - reported - (now() - clock) * speed) > 0.15) return false;
+      let power = 0;
+      for (const v of samples) power += v * v;
+      d.level = Math.sqrt(power / Math.max(1, samples.length));
       const m = measureBeatLag(samples, {
         sampleRate: samples.sampleRate, position: reported + (samples.startTime - clock) * speed, rate: speed, ...gridOf(t), expected: d.tracker.expected,
       });
       const before = d.tracker.value;
       const value = d.tracker.add(m);
       if (value !== null) {
-        d.usual = d.usual === null ? value : d.usual * 0.7 + value * 0.3;
+        if (carry) d.usual = d.usual === null ? value : d.usual * 0.7 + value * 0.3;
         if (before === null) log('info', `Deck ${deck} sounds ${Math.round(value * 1000)} ms behind its tab: corrected`);
       }
       return value !== null;
@@ -81,5 +86,9 @@ export function createSoundDelay({ position, rate, track, record, now, log = () 
     d.starts = [...d.starts, Math.max(0, delay)].slice(-5);
   }
 
-  return { lag, heard, reset, listen, startDelay, started };
+  /** Is it known where this track's beat is heard? / How loud is the track (RMS of the last recording)? */
+  const known = (deck) => !carry || decks[deck].tracker.value !== null;
+  const level = (deck) => decks[deck].level;
+
+  return { lag, heard, known, level, reset, listen, startDelay, started };
 }

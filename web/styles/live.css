@@ -167,7 +167,8 @@
 .xfade-text { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; white-space: nowrap; }
 .mix-rate { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
 .mix-rate[hidden] { display: none; }
-.mix-rate-label { margin-right: auto; min-width: 0; }
+.mix-rate-label, .style-state { margin-right: auto; min-width: 0; }
+.btn-techno { flex: none; }
 .btn-mix { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2rem; padding: 0 var(--space-3); border: 1px solid var(--fill-2); border-radius: var(--radius-pill); background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
 .btn-mix:hover { color: var(--text-1); background: var(--fill-2); }
 .btn-mix .icon { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

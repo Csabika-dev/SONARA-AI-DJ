@@ -3,6 +3,7 @@
 // Pure JavaScript with every dependency injected, so it runs (and is tested) in Node without a DOM.
 
 import { matchesSpecShape, normalizeSpec } from '../src/ai/journeySpec.js';
+import { RESTYLE_IDS } from '../src/engine/restyle.js';
 import { nextAnalysisState } from './analysisTracker.js';
 
 export const MOOD_IDS = Object.freeze([
@@ -23,6 +24,8 @@ export const COMMANDS = Object.freeze([
   'like', 'dislike', 'ban',
   // Rate the last mix (DJState.mix): the DJ uses its moves more or less often.
   'rateMix',
+  // Techno style: every song plays as techno (src/engine/restyle.js), or as it is again.
+  'setStyle',
   // Remix Studio phase 5 (host page, phones and MCP): render a remix or mashup, queue a ready asset, set the auto level.
   'remix.create', 'remix.enqueue', 'remix.setAuto',
   // Music source (Your music / YouTube Music / YouTube Music full mixing), switchable while stopped (MCP set_source).
@@ -241,6 +244,15 @@ function normMix(m) {
   return { id: m.id, label: str(m.label).slice(0, MAX_TRACK_TEXT), good: typeof m.good === 'boolean' ? m.good : null };
 }
 
+/** DJState.restyle: is techno style on, and what it makes of the playing song. */
+function normRestyle(r) {
+  const o = isObj(r) ? r : {};
+  return {
+    style: typeof o.style === 'string' ? o.style : null, available: o.available === true,
+    state: ['waiting', 'on', 'unfit'].includes(o.state) ? o.state : 'off', bpm: nullableNum(o.bpm),
+  };
+}
+
 function normCapabilities(c) {
   const caps = isObj(c) ? c : {};
   return { eq: caps.eq === true, fx: caps.fx === true, tempo: caps.tempo === true };
@@ -402,6 +414,8 @@ export function createController({
 
   // ---- session
 
+  let style = null; // setStyle
+
   function attachSession(next) {
     if (sessionUnsub) sessionUnsub();
     resetAnalysis();
@@ -410,6 +424,9 @@ export function createController({
     // Carry the listener's intensity over (before subscribing: the single markDirty below covers it).
     if (next && typeof next.setIntensity === 'function') {
       try { next.setIntensity(prefs.intensity); } catch { /* not running yet is fine */ }
+    }
+    if (next && style && typeof next.setRestyle === 'function') {
+      next.setRestyle(style).catch(() => {}); // this music source cannot: its songs play as they are
     }
     if (next && taste && typeof next.setTaste === 'function') {
       try { next.setTaste(taste); } catch { /* the session keeps working without taste */ }
@@ -509,6 +526,7 @@ export function createController({
       radio: running ? normRadio(s.radio) : null,
       current: running ? normCurrent(s.current, track) : null,
       mix: running ? normMix(s.mix) : null,
+      restyle: normRestyle(s.restyle),
       remix: normRemix(isObj(s.remix) ? s.remix : readDirector()),
     };
   }
@@ -877,6 +895,15 @@ export function createController({
       sound = { ...sound, volume: value };
       master()?.setVolume(value);
       saveSound();
+    },
+    /** { style: 'techno' | null } → { style } */
+    async setStyle(args) {
+      if (args.style !== null && !RESTYLE_IDS.includes(args.style)) fail(`style must be null or one of: ${RESTYLE_IDS.join(', ')}`);
+      const s = requireSession();
+      if (typeof s.setRestyle !== 'function') fail('Styles are not available on this host');
+      try { await s.setRestyle(args.style); } catch (err) { return fail(err?.message || String(err)); }
+      style = args.style; // kept when the music source changes
+      return { style };
     },
     setIntensity(args) {
       const value = requireUnit(args.value, 'value');

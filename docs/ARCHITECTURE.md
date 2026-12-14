@@ -156,6 +156,7 @@ Remote → host: `{ "type": "command", "id": "<uuid>", "cmd": "<name>", "args": 
 | `dislike` | `{ trackId?, undo? }` as `like`: dislikes the track **and skips it** when it is the playing one (a prepared next track is replaced instead; one that is already mixing in is skipped as soon as it becomes the playing track, `skipped: true`). A disliked track is not picked again unless the library would otherwise run dry. `undo: true` removes the dislike (no skip). `result: { trackId, title, artist, liked: false\|null, skipped: bool }` |
 | `ban` | `{ trackId?, undo? }` as `like`: never play this track again (not even when the library runs dry); removed from the queue (and `DJState.upcoming`) at once, skipped when playing, replaced when prepared next, skipped on arrival when already mixing in (`skipped: true`). `undo: true` lifts the ban. `result: { trackId, title, artist, liked, skipped, banned: bool }` |
 | `rateMix` | `{ good: bool, mix?: DJState.mix.id, undo?: bool }`: the last (or running) mix was good or bad. The DJ uses the moves it was made of more or less often from then on (kept in the taste profile). `undo: true` takes the rating back; `mix` refuses a press that races the next mix. `result: { mix, label, good: true\|false\|null }` |
+| `setStyle` | `{ style: 'techno' \| null }`: play every song as techno from now on, starting with the playing one, or as it is again (§5, "Techno style"). Refused where `DJState.restyle.available` is false. `result: { style }` |
 
 Clients should send `trackId` (from `DJState.current.trackId`) with every taste command, so a press that races a track
 change can't rate the next track; the desktop does this for Like, Dislike and Never play, and after a Dislike or
@@ -200,7 +201,10 @@ DJState = {
   // null while stopped or while no track plays yet. liked: true = liked, false = disliked, null = not rated.
   current: { trackId: string | null, liked: true | false | null } | null,
   // Additive: the last (or running) performed mix, for rateMix. null when there is none (simple crossfades included).
-  mix: { id: number, label: string, good: true | false | null } | null
+  mix: { id: number, label: string, good: true | false | null } | null,
+  // Additive: techno style (setStyle). state: 'waiting' = finding the beat, 'on' = the drums play, 'unfit' = this song
+  // plays as it is. bpm: the tempo it is brought to.
+  restyle: { style: 'techno' | null, available: bool, state: 'off' | 'waiting' | 'on' | 'unfit', bpm: number | null }
 }
 ```
 
@@ -289,6 +293,14 @@ mix is put together from one move per slot, and the closest style above is only 
 - **Timing**: the new track is cued so that its drop or the end of its intro lands on the handover, which sits on a
   phrase boundary of the old track. The session hands a plan over 0.4 s early and the performer starts it on the exact
   beat. The echo follows the tempo.
+- **Techno style** (`src/engine/restyle.js`, `src/audio/drumMachine.js`, `src/providers/beatLayer.js`): any analysed 4/4
+  song is brought to 127..134 BPM (pitch kept; slow songs may count double; any two songs in that range can be beat-matched), loses its low end and ducks under a
+  synthesised kick, with clap, hats, breaks where the song is quiet, and an off-beat bass on the root of its key.
+  Transitions are planned in played time and translated back, so the DJ mixes the songs as if they had always been that
+  fast, and the drums run on through the mix (they pause while an echo out or a cut changes the tempo). On a YouTube Music
+  tab the drum machine only starts once the song's beat has been heard (`soundDelay.js`); it listens again every 10 s and follows slowly; without a clear beat for 30 s it goes silent. Songs in 3/4 and live recordings that wander more than 90 ms off a
+  constant beat play as they are.
+  `scripts/render-techno.mjs` renders a song this way to a file. Not in the embedded YouTube player or the phone app.
 - **YouTube Music full mixing** corrects for the delay between what a deck tab reports and what is heard
   (`src/audio/beatLag.js`, `src/providers/soundDelay.js`): it records a few seconds of a playing deck before its fader,
   finds the beats and compares them with the beat grid. Cuts and the beat lock use the corrected position, and the next

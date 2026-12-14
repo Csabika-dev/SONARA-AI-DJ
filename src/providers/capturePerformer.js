@@ -14,6 +14,7 @@
 //   the status asks the user to click the SONARA icon on that deck tab.
 
 import { scheduleEvents } from '../audio/automation.js';
+import { createBeatLayer } from './beatLayer.js';
 import { createSoundDelay } from './soundDelay.js';
 import { beatPhaseError, phaseCorrectionRate } from '../audio/dsp-curves.js';
 import { unplayable, createListeners, isAnalysed, alignedStart, rebaseEvents } from './common.js';
@@ -128,6 +129,20 @@ export function createCapturePerformer({
     now,
     log,
   });
+  // ---- techno style: a drum machine on the beat of the live song (beatLayer.js) ---------------------
+
+  let beats = null;
+  /** Finding the beat needs recordings with exact times, so an AudioWorklet, like the loopers (not in the phone app). */
+  const canRestyle = () => typeof engine.songBus === 'function' && typeof deckOf('A').record === 'function' && engine.canLoop?.() === true;
+  const layer = () => (beats ??= createBeatLayer({
+    engine, sound, timers, log,
+    rate: (d) => state[d].rate,
+    isPlaying: (d) => { const st = state[d]; return st.playing && !st.ad && !st.ended && !pausedDecks && !bridge.isStale(d) && bridge.getState(d)?.playing === true; },
+    isMixing: () => active !== null,
+    /** Two songs at different speeds (an echo out, a cut): drums would fit only one of them. */
+    isClashing: () => active !== null && state[active.to].playing && !active.matched,
+  }));
+
   /** Listen to the live deck now and then; during a mix the beat lock listens to the incoming one. */
   const listenTimer = typeof deckOf('A').record === 'function'
     ? timers.setInterval(() => { if (live && !active && !pendingTransition) sound.listen(live, LISTEN_S); }, LISTEN_EVERY_MS)
@@ -517,7 +532,8 @@ export function createCapturePerformer({
   function startBeatSync(tr) {
     const a = state[tr.from].track;
     const b = state[tr.to].track;
-    if (!canBeatSync(a, b, tr.plan.inRate)) return;
+    if (!canBeatSync(a, b, (tr.plan.inRate || 1) / (state[tr.from].rate || 1))) return;
+    tr.matched = true;
     const baseRate = clampRate(tr.plan.inRate || 1);
     const outBeat = { bpm: a.bpm, offset: a.structure?.beatOffset ?? 0 };
     const inBeat = { bpm: b.bpm, offset: b.structure?.beatOffset ?? 0 };
@@ -931,6 +947,7 @@ export function createCapturePerformer({
     if (abortPrelisten(deck)) bridge.pause(deck).catch(() => {}).then(() => unmuteAfterPrelisten(deck));
     stopDeck(deck);
     state[deck].track = null;
+    if (DECKS.every((d) => !state[d].playing)) beats?.stop(0.1);
   }
 
   /** Reopen a deck the catalog muted for a pre-listen that was aborted (unless a new pre-listen claimed it). */
@@ -1027,11 +1044,25 @@ export function createCapturePerformer({
     return t?.duration || 0;
   }
 
+  /**
+   * Play the song on `deck` in a style from now on (src/engine/restyle.js): `track` with its drum grid, `fit` = how it
+   * becomes the style, `over` = seconds to reach the new speed (null: it already has it or is on its way there).
+   * Without `fit` the drums stop and the song goes to `rate`.
+   */
+  function restyle(deck, { track, style = null, fit = null, rate = 1, intensity = 0.5, over = null } = {}) {
+    assertDeck(deck);
+    if (track && state[deck].track) state[deck].track = track;
+    if (over !== null) glideRate(deck, rate, now(), over);
+    if (fit?.ok && canRestyle()) layer().start(deck, track, { style, fit, intensity });
+    else beats?.stop();
+  }
+
   function dispose() {
     if (disposed) return;
     cancelPendingTransition('performer disposed');
     if (active) abortTransition(active, Object.assign(new Error('performer disposed'), { code: 'ABORTED' }));
     disposed = true;
+    beats?.stop(0.05);
     if (listenTimer !== null) timers.clearInterval(listenTimer);
     for (const d of DECKS) {
       cancelGlide(d);
@@ -1049,6 +1080,7 @@ export function createCapturePerformer({
     /** `aligned`: transitions start on the beat grid (hand them over early); `loops`: the beat loopers are ready. */
     capabilities: {
       tempo: true, eq: true, fx: true, reverb: true, aligned: true,
+      get restyle() { return canRestyle(); },
       /** Seconds before `outStart` the session should hand a plan over. */
       get lead() { return 0.4 + Math.max(sound.startDelay('A'), sound.startDelay('B')); },
       get loops() { return engine.canLoop?.() === true; },
@@ -1080,6 +1112,9 @@ export function createCapturePerformer({
     track: (deck) => (assertDeck(deck), state[deck].track),
     hasAd: (deck) => (assertDeck(deck), state[deck].ad),
     isTransitioning: () => !!active,
+    restyle,
+    /** Is the drum machine playing (it waits until it has found the beat)? */
+    drumming: () => Boolean(beats?.playing),
     dispose,
   };
 }

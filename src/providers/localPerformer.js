@@ -4,6 +4,8 @@
 // on the AudioContext clock (so pausing = suspending the context keeps everything in step).
 
 import { scheduleEvents } from '../audio/automation.js';
+import { createBeatLayer } from './beatLayer.js';
+import { createSoundDelay } from './soundDelay.js';
 import { unplayable, withTimeout, createListeners, isAnalysed, alignedStart, rebaseEvents } from './common.js';
 
 const DECKS = ['A', 'B'];
@@ -53,6 +55,30 @@ export function createLocalPerformer({
   function assertDeck(deck) {
     if (!DECKS.includes(deck)) throw new Error(`Unknown deck "${deck}" (expected A or B)`);
   }
+
+  /** Where a song's beats really are (its grid and the media element can both be a little off). */
+  const sound = createSoundDelay({
+    position: (d) => deckOf(d).position(),
+    rate: (d) => state[d].rate,
+    track: (d) => (state[d].playing && !pausedDecks && isAnalysed(state[d].track) && state[d].track.bpm > 0 ? state[d].track : null),
+    record: (d, seconds) => deckOf(d).record({ seconds }),
+    now,
+    carry: false,
+  });
+
+  // ---- techno style: a drum machine on the beat of the live song (beatLayer.js) ---------------------
+
+  let beats = null;
+  /** Finding the beat needs recordings with exact times, so an AudioWorklet, like the loopers (not in the phone app). */
+  const canRestyle = () => typeof engine.songBus === 'function' && typeof deckOf('A').record === 'function' && engine.canLoop?.() === true;
+  const layer = () => (beats ??= createBeatLayer({
+    engine, sound, timers, log,
+    rate: (d) => state[d].rate,
+    isPlaying: (d) => state[d].playing && !pausedDecks && deckOf(d).isPlaying(),
+    isMixing: () => active !== null,
+    /** Two songs at different speeds (an echo out, a cut): drums would fit only one of them. */
+    isClashing: () => active !== null && state[active.to].playing && !active.matched,
+  }));
 
   // ---- parameters --------------------------------------------------------------------------------
 
@@ -318,7 +344,8 @@ export function createLocalPerformer({
   function startBeatSync(tr) {
     const a = state[tr.from].track;
     const b = state[tr.to].track;
-    if (!canBeatSync(a, b, tr.plan.inRate)) return;
+    if (!canBeatSync(a, b, (tr.plan.inRate || 1) / (state[tr.from].rate || 1))) return;
+    tr.matched = true;
     try {
       const sync = engine.beatSync(
         deckOf(tr.from),
@@ -436,6 +463,7 @@ export function createLocalPerformer({
     if (seq !== st.loadSeq) throw Object.assign(new Error(`Load of "${track.title}" superseded`), { code: 'SUPERSEDED' });
 
     st.loading = false;
+    sound.reset(deck);
     st.track = track;
     if (deckOf(deck).isPlaying()) deckOf(deck).pause(); // idle deck waits cued and paused
     setRate(deck, rate);
@@ -480,6 +508,7 @@ export function createLocalPerformer({
     if (pausedDecks) pausedDecks = pausedDecks.filter((d) => d !== deck);
     stopDeck(deck);
     state[deck].track = null;
+    if (DECKS.every((d) => !state[d].playing)) beats?.stop(0.1);
   }
 
   /**
@@ -506,7 +535,21 @@ export function createLocalPerformer({
     st.automation = { endAt: start + span };
   }
 
+  /**
+   * Play the song on `deck` in a style from now on (src/engine/restyle.js): `track` with its drum grid, `fit` = how it
+   * becomes the style, `over` = seconds to reach the new speed (null: it already has it or is on its way there).
+   * Without `fit` the drums stop and the song goes to `rate`.
+   */
+  function restyle(deck, { track, style = null, fit = null, rate = 1, intensity = 0.5, over = null } = {}) {
+    assertDeck(deck);
+    if (track && state[deck].track) state[deck].track = track;
+    if (over !== null) glideRate(deck, rate, now(), over);
+    if (fit?.ok && canRestyle()) layer().start(deck, track, { style, fit, intensity });
+    else beats?.stop();
+  }
+
   function dispose() {
+    beats?.stop(0.05);
     if (active) abortTransition(active, Object.assign(new Error('performer disposed'), { code: 'ABORTED' }));
     for (const d of DECKS) {
       clearStall(d);
@@ -521,6 +564,7 @@ export function createLocalPerformer({
     /** `aligned`: transitions start on the beat grid (hand them over early); `loops`: the beat loopers are ready. */
     capabilities: {
       tempo: true, eq: true, fx: true, reverb: true, aligned: true,
+      get restyle() { return canRestyle(); },
       get loops() { return engine.canLoop?.() === true; },
     },
     load,
@@ -537,6 +581,9 @@ export function createLocalPerformer({
     onEnded: (fn) => endedListeners.add(fn),
     track: (deck) => (assertDeck(deck), state[deck].track),
     isTransitioning: () => !!active,
+    restyle,
+    /** Is the drum machine playing (it waits until it has found the beat)? */
+    drumming: () => Boolean(beats?.playing),
     dispose,
   };
 }

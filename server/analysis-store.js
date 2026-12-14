@@ -95,6 +95,7 @@ export function trackFieldsFromAnalysis(a) {
       sections: s.sections ?? [],
     },
     meter: a.meter?.beats ?? 4,
+    driftMs: a.drift?.ms ?? 0,
     meterConfidence: a.meter?.confidence ?? null,
     sectionLabels: a.sectionLabels ?? [],
     vocalRegions: a.vocalRegions ?? null,

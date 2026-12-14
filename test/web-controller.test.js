@@ -25,7 +25,7 @@ const DJSTATE_KEYS = ['running', 'paused', 'provider', 'capabilities', 'mood', '
   // Taste learning (ARCHITECTURE §4 DJState.current: { trackId, liked } | null).
   'current', 'remix',
   // YouTube Music radio mode: the seed song { id, title, artist } | null.
-  'radio', 'mix'];
+  'radio', 'mix', 'restyle'];
 const sorted = (o) => Object.keys(o).sort();
 
 describe('DJState assembly', () => {

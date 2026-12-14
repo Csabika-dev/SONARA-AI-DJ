@@ -51,6 +51,7 @@ The Windows downloads update themselves like any other copy (see [Updates](#upda
 - **📱 Android phone remote** - pair with a QR code, then start, stop, skip, change mood, volume, intensity and sound over your Wi-Fi. Lock-screen controls and hardware volume keys work too.
 - **📴 Phone on its own** - the phone mixes a set by itself, from its own music folder or YouTube Music, with an optional on-device AI planner. No computer needed (experimental).
 - **🚗 Drive screen and Android Auto** - a big-button screen for a car mount, and SONARA moods and controls in Android Auto, with voice search (experimental).
+- **⚡ Techno style** - one button turns any song into techno while it plays: club speed, live drums and bass on its beat. Works with your own music and YouTube Music with full mixing.
 - **🦊 SONARA for YouTube Music** - a separate Chrome and Firefox extension that turns music.youtube.com itself into a two-deck DJ. No server, no account.
 - **🌍 English and Hungarian** - the whole desktop page and the phone app, switchable at any time.
 - **💸 Free** - open source (GPL-3.0), no ads, no account. Everything runs at home.
@@ -374,7 +375,7 @@ Choose the source on the **Start** screen.
 |---|---|---|---|
 | Where the music comes from | Files in your music folder, streamed by the local server | YouTube Music songs in the official YouTube player | Two YouTube Music tabs (**SONARA Deck A / B**) whose live audio the SONARA Capture extension passes to SONARA |
 | Needs | Nothing extra | Nothing extra | Chrome 116+ with [SONARA Capture](extension/README.md), one click per deck each session; YouTube Premium recommended |
-| Beatmatching and tempo change | Yes (pitch-preserving: blends beatmatch over tempo gaps up to about 6 %, the deck rate stays within ±8 %) | No | Yes (the tab's own pitch-preserving rate) |
+| Beatmatching and tempo change | Yes (pitch-preserving: blends beatmatch over tempo gaps up to about 6 %, the deck rate stays within ±8 %, except in techno style) | No | Yes (the tab's own pitch-preserving rate) |
 | BPM, key and structure | Measured by SONARA | Estimated from the genre (marked as estimated) | Measured by a fast "pre-listen" of the next track on the idle deck |
 | Transitions | Blend, bass swap, filter, echo out, cut | Volume crossfade | Blend, bass swap, filter, echo out, cut |
 | EQ, effects, profiles, recording | Yes | No (the Sound drawer explains why) | Yes |
@@ -421,7 +422,7 @@ Choose the source on the **Start** screen.
 
 ### Claude app (MCP)
 
-SONARA includes an MCP server, so Claude Desktop or Claude Code can DJ with your normal Claude plan and no API key. Its 17 tools read the status and moods, search your library and YouTube, start, stop, pause, resume and skip, set the vibe, intensity, volume and sound, queue tracks, hand over a complete journey that Claude designs, and control auto remix and remixes. This is separate from the **Describe a vibe** box, which never uses the Claude app.
+SONARA includes an MCP server, so Claude Desktop or Claude Code can DJ with your normal Claude plan and no API key. Its 21 tools read the status and moods, search your library and YouTube, start, stop, pause, resume and skip, set the vibe, intensity, volume and sound, queue tracks, hand over a complete journey that Claude designs, and control auto remix and remixes. This is separate from the **Describe a vibe** box, which never uses the Claude app.
 
 **Claude Desktop:** edit `claude_desktop_config.json` (Windows: `%APPDATA%\Claude\claude_desktop_config.json`, macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`, or **Settings → Developer → Edit Config**), add the `sonara` entry with the real path to your SONARA folder, then fully quit and reopen Claude Desktop:
 

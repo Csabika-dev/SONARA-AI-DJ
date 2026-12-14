@@ -10,7 +10,7 @@ import {
   plannerLabel,
   ratingAfter,
   ratingKey,
-  mixCommand,
+  mixCommand, styleCommand,
   tasteCommand,
   tasteToast,
 } from '../live';
@@ -118,6 +118,35 @@ export function FeedbackButtons({ state }) {
         />
       </View>
       {unsupported ? <Text style={styles.note}>{t('feedback.unsupported')}</Text> : null}
+    </View>
+  );
+}
+
+/** Techno style on or off, with what it makes of the playing song (hidden where the music source cannot do it). */
+export function StyleButton({ state }) {
+  const { client, notify } = useRemote();
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const command = styleCommand(state);
+  if (!command) return null;
+  const { state: phase, bpm, style } = state.restyle;
+  const press = async () => {
+    setBusy(true);
+    try {
+      await client.send(command.cmd, command.args);
+    } catch (err) {
+      notify(err && err.message ? err.message : t('common.error'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const note = phase === 'on' ? t('style.on', { bpm }) : phase === 'waiting' ? t('style.waiting') : phase === 'unfit' ? t('style.unfit') : t('style.off');
+  return (
+    <View>
+      <Text style={styles.note}>{note}</Text>
+      <View style={styles.feedbackRow}>
+        <Pill title={t('style.techno')} label={t('style.techno')} active={Boolean(style)} busy={busy} onPress={press} />
+      </View>
     </View>
   );
 }

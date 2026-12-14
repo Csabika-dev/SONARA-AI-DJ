@@ -80,6 +80,7 @@ export function mergeAnalysis(track, a) {
       sections: regions(s.sections) ?? [],
     },
     meter: a.meter?.beats === 3 ? 3 : 4,
+    driftMs: Number.isFinite(a.drift?.ms) ? a.drift.ms : 0, // how far a live band wanders off the constant beat grid
     meterConfidence: num(a.meter?.confidence) ?? null,
     sectionLabels: regions(a.sectionLabels) ?? [],
     vocalRegions: regions(a.vocalRegions),

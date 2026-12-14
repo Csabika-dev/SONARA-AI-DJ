@@ -805,6 +805,8 @@ export function createAudioEngine({
   const toneTreble = biquad(ctx, 'highshelf', 6000);
   const enhancer = createBassEnhancer(ctx);
   const punch = biquad(ctx, 'lowshelf', 100); // master 'bassPunch' (dB) for drops
+  const songs = gainNode(ctx); // both decks, before the drum machine joins them (songBus)
+  songs.connect(mixBus);
   const fxLpf = biquad(ctx, 'lowpass', 20000);
   const fxHpf = biquad(ctx, 'highpass', 20);
   const width = createWidth(ctx);
@@ -854,8 +856,8 @@ export function createAudioEngine({
   });
 
   const decks = {
-    A: createDeck(ctx, { mixBus, echoBus: echo.input, reverbBus: reverb.input, openTap: taps.open }),
-    B: createDeck(ctx, { mixBus, echoBus: echo.input, reverbBus: reverb.input, openTap: taps.open }),
+    A: createDeck(ctx, { mixBus: songs, echoBus: echo.input, reverbBus: reverb.input, openTap: taps.open }),
+    B: createDeck(ctx, { mixBus: songs, echoBus: echo.input, reverbBus: reverb.input, openTap: taps.open }),
   };
 
   const router = createOutputRouter({
@@ -869,6 +871,24 @@ export function createAudioEngine({
   for (const deck of Object.values(decks)) {
     taps.createLooper().then((node) => { if (node) deck.insertLooper(node); })
       .catch((err) => console.warn('[sonara] beat looper unavailable', err));
+  }
+
+  // --- techno style (src/audio/drumMachine.js) ------------------------------
+  let styleBus = null;
+  /**
+   * The drum bus and the controls for what the songs do under the drums: { drums, carve: [two low cuts], level, pump }.
+   * The filters join the signal path with the first call; all start neutral.
+   */
+  function songBus() {
+    if (!styleBus) {
+      const cuts = [biquad(ctx, 'highpass', 20), biquad(ctx, 'highpass', 20)];
+      const level = gainNode(ctx), pump = gainNode(ctx), drums = gainNode(ctx);
+      chain(songs, ...cuts, level, pump, mixBus);
+      safeDisconnect(songs, mixBus);
+      drums.connect(mixBus);
+      styleBus = { drums, carve: cuts.map((f) => f.frequency), level: level.gain, pump: pump.gain };
+    }
+    return styleBus;
   }
 
   // --- settings -------------------------------------------------------------
@@ -1155,6 +1175,7 @@ export function createAudioEngine({
     meters: () => ({ ...meterState }),
     resume: () => ctx.resume(),
     beatSync,
+    songBus,
     /** Route the master output to `deviceId` ('' = system default). Resolves `{ deviceId, label, path }`. */
     setOutputDevice: (deviceId) => router.setOutputDevice(deviceId),
     /** `[{ deviceId, label, groupId, isDefault, labelled }]`, system default first. */

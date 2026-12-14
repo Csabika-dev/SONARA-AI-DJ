@@ -65,6 +65,13 @@ export function ratingAfter(kind, undo, ack) {
   return kind === 'like';
 }
 
+/** The command the techno button sends (DJState.restyle, same rule as the desktop), or null when it cannot be used. */
+export function styleCommand(state) {
+  const r = isObj(state) && state.running ? state.restyle : null;
+  if (!isObj(r) || !(r.available === true || r.style)) return null;
+  return { cmd: 'setStyle', args: { style: r.style ? null : 'techno' } };
+}
+
 /** The command a "Good mix" / "Bad mix" press sends (DJState.mix, same rule as the desktop), or null without a mix. */
 export function mixCommand(good, state) {
   const mix = isObj(state) && state.running ? state.mix : null;
