@@ -283,3 +283,30 @@ describe('session: techno style', () => {
     assert.deepEqual([first.calls, second.calls], [['techno'], ['techno']]);
   });
 });
+
+test('beat layer: holds its beat while the song jumps back underneath a loop', () => {
+  const { ctx, bus } = studio();
+  let jump = 0;
+  let tick = null;
+  const layer = createBeatLayer({
+    engine: { context: ctx, songBus: () => bus }, rate: () => 1, isMixing: () => false, isPlaying: () => true,
+    sound: { heard: () => ctx.currentTime - jump, known: () => true, level: () => 0.1, listen() {} },
+    timers: { setInterval: (fn) => { tick = fn; return 1; }, clearInterval: () => { tick = null; } },
+  });
+  const s = song({ structure: { ...song().structure, beatOffset: 0 } });
+  let stopped = 0;
+  const run = (n) => { for (let i = 0; i < n; i++) { tick(); if (!layer.playing) stopped++; ctx.currentTime += 0.05; } };
+  layer.start('A', s, { style: 'techno', fit: { ok: true, rate: 1, fold: 1, bpm: 100 }, intensity: 0.5 });
+  run(60);
+  stopped = 0;
+  layer.hold(true);
+  jump = 50.37; // the song is somewhere else for a moment (a seek on its way)...
+  run(30);
+  jump = 48; // ...and lands 20 bars back, on the beat
+  layer.hold(false);
+  run(60);
+  assert.equal(stopped, 0, 'the drums never stopped');
+  jump = 48.3; // half a beat off
+  run(30);
+  assert.ok(stopped > 0, 'without the hold a song off the beat stops them');
+});

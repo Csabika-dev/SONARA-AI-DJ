@@ -16,6 +16,7 @@
 import { scheduleEvents } from '../audio/automation.js';
 import { createBeatLayer } from './beatLayer.js';
 import { createSoundDelay } from './soundDelay.js';
+import { createRewinder } from './rewind.js';
 import { beatPhaseError, phaseCorrectionRate } from '../audio/dsp-curves.js';
 import { unplayable, createListeners, isAnalysed, alignedStart, rebaseEvents } from './common.js';
 
@@ -1057,6 +1058,29 @@ export function createCapturePerformer({
     else beats?.stop();
   }
 
+  /**
+   * Jump the live song back from track time `at` to `to` (downbeats, `bar` s apart; src/engine/encore.js) without
+   * a gap: the next one is not ready yet. Resolves once the song plays on from `to` → { offMs, bars }.
+   */
+  function rewind(deck, plan) {
+    assertDeck(deck);
+    const st = state[deck];
+    if (active || pendingTransition) return Promise.reject(Object.assign(new Error('A transition is running'), { code: 'ABORTED' }));
+    if (!st.playing || st.ad || st.prelisten) return Promise.reject(Object.assign(new Error(`Deck ${deck} is not playing a song`), { code: 'ABORTED' }));
+    const track = st.track;
+    return rewinder(deck, plan, { cancelled: () => disposed || pausedDecks !== null || active !== null || state[deck].track?.id !== track?.id || !state[deck].playing });
+  }
+
+  const rewinder = createRewinder({
+    now, timers,
+    heard: (d) => sound.heard(d),
+    rate: (d) => state[d].rate,
+    loopParam: (d) => deckParam(d, 'loop'),
+    seek: (d, seconds) => bridge.seek(d, seconds),
+    setRate: (d, r) => { if (!state[d].glide) sendRate(d, r, { force: true }); },
+    hold: (on) => beats?.hold(on),
+  });
+
   function dispose() {
     if (disposed) return;
     cancelPendingTransition('performer disposed');
@@ -1095,6 +1119,7 @@ export function createCapturePerformer({
     isPlaying: (deck) => (assertDeck(deck), state[deck].playing && !pausedDecks),
     runTransition,
     automate,
+    rewind,
     onError: (fn) => errorListeners.add(fn),
     onEnded: (fn) => endedListeners.add(fn),
     onStatus: (fn) => statusListeners.add(fn),

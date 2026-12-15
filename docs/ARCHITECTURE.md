@@ -301,6 +301,14 @@ mix is put together from one move per slot, and the closest style above is only 
   tab the drum machine only starts once the song's beat has been heard (`soundDelay.js`); it listens again every 10 s and follows slowly; without a clear beat for 30 s it goes silent. Songs in 3/4 and live recordings that wander more than 90 ms off a
   constant beat play as they are.
   `scripts/render-techno.mjs` renders a song this way to a file. Not in the embedded YouTube player or the phone app.
+- **Playing on** (`src/engine/encore.js`, `src/providers/rewind.js`): when the next song is still not ready about 40 s
+  before the end of this one (a long pre-listen on YouTube Music), the session plans a jump back on the song's own
+  beat, from its outro (or shortly before its end) to a drop or whole phrases 45..150 s earlier, and brings it into
+  techno style meanwhile when it fits. The performer does the jump under a one-bar slip loop: the song is moved
+  underneath, set right to within 15 ms of the beat that goes on in the loop (another seek, or a moment a little faster
+  or slower, which nobody hears then), and the loop lets go on a downbeat; the drums keep their beat meanwhile. Up to
+  three times a song; a next song that turns up first is mixed in as planned. Needs the beat loopers (not the embedded
+  YouTube player or the phone app) and a steady beat.
 - **YouTube Music full mixing** corrects for the delay between what a deck tab reports and what is heard
   (`src/audio/beatLag.js`, `src/providers/soundDelay.js`): it records a few seconds of a playing deck before its fader,
   finds the beats and compares them with the beat grid. Cuts and the beat lock use the corrected position, and the next

@@ -345,6 +345,8 @@ export default Object.freeze({
   'msg.skippingChoosing': 'Ugrás: választjuk a következő számot',
   'msg.skipping': 'Ugrás: {a}',
   'msg.waitingAd': 'Várunk, amíg véget ér a reklám, utána: {a}',
+  'msg.encoreTechno': 'A következő dal még nincs kész: ez szól tovább, techno stílusban',
+  'msg.encore': 'A következő dal még nincs kész: ez szól tovább',
   'msg.playing': 'Most szól: {a}',
   'msg.pickingFirst': 'Választjuk az első számot…',
   'msg.savedJourney': 'Mentett ív',

@@ -1129,6 +1129,8 @@ export default {
   'msg.skippingChoosing': 'Ugrás: választjuk a következő számot',
   'msg.skipping': 'Ugrás \u2013 {a}',
   'msg.waitingAd': 'Megvárjuk a reklám végét \u2013 {a}',
+  'msg.encoreTechno': 'A következő dal még nincs kész: ez szól tovább, techno stílusban',
+  'msg.encore': 'A következő dal még nincs kész: ez szól tovább',
   'msg.playing': 'Most szól: {a}',
   'msg.pickingFirst': 'Választjuk az első számot\u2026',
   'msg.savedJourney': 'Mentett ív',

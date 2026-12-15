@@ -340,6 +340,8 @@ export default Object.freeze({
   'msg.skippingChoosing': 'Skipping: choosing the next track',
   'msg.skipping': 'Skipping: {a}',
   'msg.waitingAd': 'Waiting for an ad to finish before {a}',
+  'msg.encoreTechno': 'The next song is not ready yet: playing this one on in techno style',
+  'msg.encore': 'The next song is not ready yet: playing this one on',
   'msg.playing': 'Playing {a}',
   'msg.pickingFirst': 'Picking the first track…',
   'msg.savedJourney': 'Saved journey',

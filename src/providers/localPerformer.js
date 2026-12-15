@@ -6,6 +6,7 @@
 import { scheduleEvents } from '../audio/automation.js';
 import { createBeatLayer } from './beatLayer.js';
 import { createSoundDelay } from './soundDelay.js';
+import { createRewinder } from './rewind.js';
 import { unplayable, withTimeout, createListeners, isAnalysed, alignedStart, rebaseEvents } from './common.js';
 
 const DECKS = ['A', 'B'];
@@ -548,6 +549,28 @@ export function createLocalPerformer({
     else beats?.stop();
   }
 
+  /**
+   * Jump the playing song back from track time `at` to `to` (downbeats, `bar` s apart; src/engine/encore.js) without
+   * a gap: the next one is not ready yet. Resolves once the song plays on from `to` → { offMs, bars }.
+   */
+  function rewind(deck, plan) {
+    assertDeck(deck);
+    if (active) return Promise.reject(Object.assign(new Error('A transition is running'), { code: 'ABORTED' }));
+    if (!state[deck].playing) return Promise.reject(Object.assign(new Error(`Deck ${deck} is not playing`), { code: 'ABORTED' }));
+    const track = state[deck].track;
+    return rewinder(deck, plan, { cancelled: () => pausedDecks !== null || active !== null || state[deck].track?.id !== track?.id || !state[deck].playing });
+  }
+
+  const rewinder = createRewinder({
+    now, timers,
+    heard: (d) => sound.heard(d),
+    rate: (d) => state[d].rate,
+    loopParam: (d) => deckParam(d, 'loop'),
+    seek: (d, seconds) => seek(d, seconds),
+    setRate: (d, r) => { if (!state[d].glide) setRate(d, r); },
+    hold: (on) => beats?.hold(on),
+  });
+
   function dispose() {
     beats?.stop(0.05);
     if (active) abortTransition(active, Object.assign(new Error('performer disposed'), { code: 'ABORTED' }));
@@ -577,6 +600,7 @@ export function createLocalPerformer({
     isPlaying: (deck) => (assertDeck(deck), state[deck].playing && !pausedDecks),
     runTransition,
     automate,
+    rewind,
     onError: (fn) => errorListeners.add(fn),
     onEnded: (fn) => endedListeners.add(fn),
     track: (deck) => (assertDeck(deck), state[deck].track),

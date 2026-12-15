@@ -8,6 +8,7 @@ import { pickNext } from './selector.js';
 import { planTransition, planInstantStart, describeTransition } from './transitions.js';
 import { planDropBuild } from './fxAutomation.js';
 import { RESTYLES, asPlayed, fitRestyle, onDrumGrid, toTrackTime } from './restyle.js';
+import { planEncore } from './encore.js';
 import { SKIP_EARLY_S } from './taste.js';
 
 export const STORAGE_KEY = 'sonara.session';
@@ -30,6 +31,11 @@ export const SETLOG_MAX = 1000; // tracks kept for getSetlist() ("Save this set"
 export const QUEUE_UNSUPPORTED = 'Queueing specific tracks isn\'t supported with this music source';
 export const RESTYLE_UNSUPPORTED = 'Techno style needs your own music or YouTube Music with full mixing';
 const RESTYLE_GLIDE_S = 6; // a song takes this long to reach (or leave) the style's speed
+// The next song is not ready near the end of this one (encore.js): it jumps back and plays on, in techno style if it fits.
+const ENCORE_LEAD_S = 40;   // decide this long before the jump (real seconds), so the style has time to come in
+const ENCORE_CALL_S = 1.5;  // hand the jump to the performer this long before it
+const ENCORE_MAX = 3;       // per song: then it ends, as it would have
+const ENCORE_STYLE = 'techno';
 export const RADIO_UNSUPPORTED = 'YouTube Music radio needs YouTube Music as the music source';
 const RADIO_RECENT = 10; // recently played tracks offered to discovery when the seed's radio runs out
 
@@ -81,6 +87,8 @@ export class DJSession {
   #current = null;     // { deck, track, startedAt, lastPos, resumeTried, dropAfter }
   #next = null;        // { deck, track, plan, follow }
   #transitioning = false;
+  #rewinding = false;   // a song jumps back on its beat (encore)
+  #drums = false;       // the performer's drum machine was started for the current song
   #skipOnArrival = null; // track id disliked/banned while it was mixing in: skipped as soon as it becomes current
   #moves = [];          // what the last transitions were made of (performance.js), newest first
   #mix = null;          // the last (or running) performed transition: { id, moves, label, good: true | false | null }
@@ -652,7 +660,8 @@ export class DJSession {
       cur.lastPos = pos;
       this.#guard(this.#ensurePool(gen));
       if (!this.#next && !this.#transitioning && !this.#discovery.hold && !setupHold) this.#guard(this.#planNext(gen));
-      if (this.#next && !this.#transitioning && pos >= this.#next.plan.outStart - this.#startLead) this.#guard(this.#runTransition(gen));
+      if (this.#next && !this.#transitioning && !this.#rewinding && pos >= this.#next.plan.outStart - this.#startLead) this.#guard(this.#runTransition(gen));
+      this.#maybeEncore(pos, gen);
       this.#maybeDropBuild(pos);
       this.#remixTick(false);
       if (this.clock.now() - this.#lastEmit >= STATE_INTERVAL_MS) this.#emit();
@@ -1446,7 +1455,8 @@ export class DJSession {
   // Techno style (restyle.js): songs are planned as the listener hears them, sped up and on the drum grid.
 
   #fit(track) {
-    return this.restyle && this.restyleAvailable ? fitRestyle(track, this.restyle) : { ok: false, rate: 1 };
+    const style = this.restyle ?? (this.#current?.track === track ? this.#current.encoreStyle : null);
+    return style && this.restyleAvailable ? fitRestyle(track, style) : { ok: false, rate: 1 };
   }
 
   /** The track as the performer needs it: with the beats the drum machine counts. */
@@ -1475,17 +1485,63 @@ export class DJSession {
     const cur = this.#current;
     if (!cur || !this.restyleAvailable) return;
     const fit = this.#fit(cur.track);
-    if (!this.restyle && !cur.styled && cur.speed === 1) return;
+    if (!this.restyle && !cur.encoreStyle && !cur.styled && cur.speed === 1 && !this.#drums) return;
     try {
       this.performer.restyle(cur.deck, {
-        track: this.#deckTrack(cur.track), style: this.restyle, fit: fit.ok ? fit : null, rate: fit.rate, intensity: this.intensity,
+        track: this.#deckTrack(cur.track), style: this.restyle ?? cur.encoreStyle ?? null, fit: fit.ok ? fit : null, rate: fit.rate, intensity: this.intensity,
         over: fit.rate === cur.speed ? null : RESTYLE_GLIDE_S,
       });
       cur.speed = fit.rate;
       cur.styled = fit.ok;
+      this.#drums = fit.ok;
       if (this.restyle && !fit.ok) this.#log('info', `"${cur.track.title || cur.track.id}" stays as it is: ${{ meter: 'it is not in 4/4', loose: 'its beat wanders too much (played live)' }[fit.reason] ?? 'it has no analysed beat'}`);
     } catch (e) {
       this.#log('warn', `Restyling failed: ${errText(e)}`);
+    }
+  }
+
+  /**
+   * Near the end of the song and nothing to mix into yet (the next one is still being listened to or analysed):
+   * plan a jump back on its beat (encore.js), bring the song into techno style meanwhile if it is not, and hand the
+   * jump to the performer just before it. Up to ENCORE_MAX times a song; a next song that turns up first wins.
+   */
+  #maybeEncore(pos, gen) {
+    const cur = this.#current;
+    if (!cur || this.#next || this.#transitioning || this.#rewinding || (cur.encores ?? 0) >= ENCORE_MAX) return;
+    if (typeof this.performer.rewind !== 'function' || this.capabilities.loops !== true) return;
+    const speed = this.#fit(cur.track).rate || 1;
+    if (cur.encore) {
+      if (pos > cur.encore.at) cur.encore = null; // missed (paused, replanned): plan it again
+      else if ((cur.encore.at - pos) / speed <= ENCORE_CALL_S) this.#guard(this.#encore(gen, cur));
+      return;
+    }
+    const plan = planEncore(this.#currentForPlanning(), { from: pos + (RESTYLE_GLIDE_S + 4) * speed });
+    if (!plan || (plan.at - pos) / speed > ENCORE_LEAD_S) return;
+    cur.encore = plan;
+    const techno = !this.restyle && !cur.encoreStyle && this.restyleAvailable && fitRestyle(cur.track, ENCORE_STYLE).ok;
+    if (techno) {
+      cur.encoreStyle = ENCORE_STYLE;
+      this.#applyRestyle();
+    }
+    const styled = Boolean(this.restyle || cur.encoreStyle) && this.#fit(cur.track).ok;
+    this.#log('info', `The next song is not ready: "${cur.track.title || cur.track.id}" goes back ${Math.round(plan.at - plan.to)} s at ${Math.round(plan.at)} s${techno ? ', in techno style' : ''}`);
+    this.#setStatus(styled ? 'The next song is not ready yet: playing this one on in techno style' : 'The next song is not ready yet: playing this one on');
+  }
+
+  async #encore(gen, cur) {
+    const plan = cur.encore;
+    cur.encore = null;
+    cur.encores = (cur.encores ?? 0) + 1;
+    this.#rewinding = true;
+    try {
+      const done = await this.performer.rewind(cur.deck, plan);
+      if (gen === this.#gen && this.#current === cur) {
+        this.#log('info', `Back at ${Math.round(plan.to)} s on the beat${Number.isFinite(done?.offMs) ? ` (${done.offMs} ms off)` : ''}`);
+      }
+    } catch (e) {
+      if (gen === this.#gen) this.#log('warn', `Could not play the song on: ${errText(e)}`);
+    } finally {
+      this.#rewinding = false;
     }
   }
 

@@ -30,6 +30,11 @@ export function createBeatLayer({ engine, sound, rate, isPlaying, isMixing, isCl
   function tick() {
     if (!on) return;
     const { deck, grid } = on;
+    if (on.hold) { // the song jumps underneath a loop (rewind.js): keep the beat that goes on in the loop
+      const { beat, at, bpm } = on.hold;
+      machine.follow({ beat: beat + ((engine.context.currentTime - at) * bpm) / 60, bpm, steady: true });
+      return;
+    }
     if (!isPlaying(deck)) { machine.rest(0.1); return; }
     if (isClashing()) { machine.rest(0.3); return; } // back on the first bar of the new song
     const now = engine.context.currentTime, known = sound.known(deck);
@@ -60,6 +65,14 @@ export function createBeatLayer({ engine, sound, rate, isPlaying, isMixing, isCl
       on = { deck, part, grid: { bpm: 60 / interval, offset: g.structure.beatOffset ?? 0 }, unsure: null, listenAt: 0, told: machine.playing };
       machine.setPart(part);
       timer ??= timers.setInterval(tick, TICK_MS);
+    },
+    /** While true the drums go on at their own beat and ignore where the song is (it jumps back on a loop). */
+    hold(yes) {
+      if (!on) return;
+      if (!yes) { on.hold = null; return; }
+      if (on.hold || !machine.playing) return;
+      const speed = rate(on.deck) || 1;
+      on.hold = { beat: ((sound.heard(on.deck) - on.grid.offset) * on.grid.bpm) / 60, at: engine.context.currentTime, bpm: on.grid.bpm * speed };
     },
     stop(seconds = 1.5) {
       on = null;

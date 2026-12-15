@@ -52,6 +52,7 @@ The Windows downloads update themselves like any other copy (see [Updates](#upda
 - **📴 Phone on its own** - the phone mixes a set by itself, from its own music folder or YouTube Music, with an optional on-device AI planner. No computer needed (experimental).
 - **🚗 Drive screen and Android Auto** - a big-button screen for a car mount, and SONARA moods and controls in Android Auto, with voice search (experimental).
 - **⚡ Techno style** - one button turns any song into techno while it plays: club speed, live drums and bass on its beat. Works with your own music, and with YouTube Music with full mixing **(experimental)**.
+- **🔁 Plays on when the next song is late** - if the next song is still being prepared near the end, SONARA jumps back on the beat to an earlier part of the same song and plays it again, in techno style when it fits, instead of going silent.
 - **🦊 SONARA for YouTube Music** - a separate Chrome and Firefox extension that turns music.youtube.com itself into a two-deck DJ. No server, no account.
 - **🌍 English and Hungarian** - the whole desktop page and the phone app, switchable at any time.
 - **💸 Free** - open source (GPL-3.0), no ads, no account. Everything runs at home.

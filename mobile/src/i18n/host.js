@@ -21,6 +21,8 @@ const PATTERNS = [
   [/^Skipping: choosing the next track$/, 'msg.skippingChoosing'],
   [/^Skipping: (.+)$/s, 'msg.skipping', ['transition']],
   [/^Waiting for an ad to finish before (.+)$/s, 'msg.waitingAd', ['transition']],
+  [/^The next song is not ready yet: playing this one on in techno style$/, 'msg.encoreTechno'],
+  [/^The next song is not ready yet: playing this one on$/, 'msg.encore'],
   [/^Playing (.+)$/s, 'msg.playing', ['raw']],
   [/^Picking the first track…$/, 'msg.pickingFirst'],
   // Transition sentences (src/engine/transitions.js describeTransition)
