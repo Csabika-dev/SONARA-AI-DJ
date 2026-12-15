@@ -516,7 +516,7 @@ PowerShell example: `$env:YOUTUBE_API_KEY="..."; npm start`.
 
 ## 🗺️ Roadmap
 
-0.7.0 shipped automatic updates, performance tiers, graphics-first AI and remixes, faster analysis, the phone on its own, the Drive screen and Android Auto (experimental), and NVIDIA ARM support (experimental, not yet run on real hardware). What comes next is open.
+Next is **SONARA 2.0**: a DJ, not a playlist. Vocal-aware mixing, smarter drops and build-ups, genre-aware mixing, mixes that adjust while they play, more effects, mashups inside a set and two-deck waveforms. What is done, partly done and still open: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Ideas and suggestions are welcome; open an issue.
 
