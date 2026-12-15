@@ -15,7 +15,7 @@ Pick a mood (or describe one in your own words) and press **START**. SONARA plan
 
 > Not affiliated with or endorsed by YouTube, Google, Anthropic, NVIDIA or Intel. YouTube, YouTube Music and the music you play belong to their rights holders. SONARA does not include or redistribute any music.
 
-**About the labels below:** the latest release is **0.8.3**. Items marked **(experimental)** are built but not yet confirmed on real hardware, so expect rough edges. Items marked **(off by default)** have to be switched on.
+**About the labels below:** the latest release is **0.9.0**. Items marked **(experimental)** are built but not yet confirmed on real hardware, so expect rough edges. Items marked **(off by default)** have to be switched on.
 
 ## Install
 
@@ -51,7 +51,7 @@ The Windows downloads update themselves like any other copy (see [Updates](#upda
 - **📱 Android phone remote** - pair with a QR code, then start, stop, skip, change mood, volume, intensity and sound over your Wi-Fi. Lock-screen controls and hardware volume keys work too.
 - **📴 Phone on its own** - the phone mixes a set by itself, from its own music folder or YouTube Music, with an optional on-device AI planner. No computer needed (experimental).
 - **🚗 Drive screen and Android Auto** - a big-button screen for a car mount, and SONARA moods and controls in Android Auto, with voice search (experimental).
-- **⚡ Techno style** - one button turns any song into techno while it plays: club speed, live drums and bass on its beat. Works with your own music and YouTube Music with full mixing.
+- **⚡ Techno style** - one button turns any song into techno while it plays: club speed, live drums and bass on its beat. Works with your own music, and with YouTube Music with full mixing **(experimental)**.
 - **🦊 SONARA for YouTube Music** - a separate Chrome and Firefox extension that turns music.youtube.com itself into a two-deck DJ. No server, no account.
 - **🌍 English and Hungarian** - the whole desktop page and the phone app, switchable at any time.
 - **💸 Free** - open source (GPL-3.0), no ads, no account. Everything runs at home.
@@ -158,7 +158,7 @@ The Android app is **SONARA Remote**. Every release has a ready-to-install `sona
 3. If Play Protect warns about an unknown developer, tap *More details → Install anyway*. The app isn't in the Play Store.
 4. Pair it with SONARA on your computer: see [Pair your phone](#pair-your-phone).
 
-The 0.8.3 APK includes the remote, phone-only mode, the Drive screen, Android Auto and automatic updates. Phone-only mode, the Drive screen and Android Auto are experimental.
+The 0.9.0 APK includes the remote, phone-only mode, the Drive screen, Android Auto and automatic updates. Phone-only mode, the Drive screen and Android Auto are experimental.
 
 **Updating:** install the newer APK over the old one; the pairing is kept. If Android refuses ("App not installed"), uninstall SONARA Remote first and pair again. Each release also has `sonara-remote.apk.sha256` to check the download.
 
